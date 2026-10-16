@@ -38,7 +38,8 @@ class RealtimeChannel(
     private val supabaseUrl: String,
     private val anonKey: String,
     private val getLatestLocationFallback: suspend (String) -> ProviderLocation?,
-    private val getLatestMessagesFallback: (suspend (String) -> List<JobMessage>)? = null
+    private val getLatestMessagesFallback: (suspend (String) -> List<JobMessage>)? = null,
+    private val accessTokenProvider: (() -> String?)? = null
 ) {
     private var webSocket: WebSocket? = null
     private val scope = CoroutineScope(Dispatchers.IO + Job())
@@ -71,9 +72,18 @@ class RealtimeChannel(
     }
 
     fun subscribe() {
-        val wsUrl = supabaseUrl
-            .replace("https://", "wss://")
-            .replace("http://", "ws://") + "/realtime/v1/websocket?apikey=$anonKey&vsn=1.0.0"
+        val token = accessTokenProvider?.invoke()?.takeIf { it.isNotBlank() }
+        val wsUrl = buildString {
+            append(
+                supabaseUrl
+                    .replace("https://", "wss://")
+                    .replace("http://", "ws://")
+            )
+            append("/realtime/v1/websocket?apikey=$anonKey&vsn=1.0.0")
+            if (token != null) {
+                append("&token=$token")
+            }
+        }
 
         val request = Request.Builder()
             .url(wsUrl)
@@ -115,12 +125,16 @@ class RealtimeChannel(
 
     private fun joinChannel(ws: WebSocket) {
         try {
+            val token = accessTokenProvider?.invoke()?.takeIf { it.isNotBlank() }
             // Join using both the named channel topic and the table config to ensure Phoenix multiplexing succeeds
             val channelTopic = if (topic.startsWith("realtime:")) topic else "realtime:$topic"
             val joinPayload = JSONObject().apply {
                 put("topic", channelTopic)
                 put("event", "phx_join")
                 put("payload", JSONObject().apply {
+                    if (token != null) {
+                        put("access_token", token)
+                    }
                     put("config", JSONObject().apply {
                         val changes = org.json.JSONArray().apply {
                             put(JSONObject().apply {
@@ -150,6 +164,9 @@ class RealtimeChannel(
                     put("topic", tableTopic)
                     put("event", "phx_join")
                     put("payload", JSONObject().apply {
+                        if (token != null) {
+                            put("access_token", token)
+                        }
                         put("config", JSONObject().apply {
                             val changes = org.json.JSONArray().apply {
                                 put(JSONObject().apply {
@@ -316,7 +333,8 @@ class RealtimeClient(
     private val supabaseUrl: String,
     private val anonKey: String,
     private val getLatestLocationFallback: suspend (String) -> ProviderLocation?,
-    private val getLatestMessagesFallback: (suspend (String) -> List<JobMessage>)? = null
+    private val getLatestMessagesFallback: (suspend (String) -> List<JobMessage>)? = null,
+    private val accessTokenProvider: (() -> String?)? = null
 ) {
     fun channel(topic: String): RealtimeChannel {
         return RealtimeChannel(
@@ -325,7 +343,8 @@ class RealtimeClient(
             supabaseUrl = supabaseUrl,
             anonKey = anonKey,
             getLatestLocationFallback = getLatestLocationFallback,
-            getLatestMessagesFallback = getLatestMessagesFallback
+            getLatestMessagesFallback = getLatestMessagesFallback,
+            accessTokenProvider = accessTokenProvider
         )
     }
 }

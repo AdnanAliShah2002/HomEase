@@ -2347,14 +2347,22 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
                             if (status.equals("SEARCHING", ignoreCase = true)) {
                                 _fullscreenPingJob.value = savedEntity
+                                if (_currentDestination.value == AppNavDestination.PROVIDER_HOME) {
+                                    _currentDestination.value = AppNavDestination.PROVIDER_JOB_ACCEPT
+                                }
                             } else {
                                 // Status changed away from searching (e.g. accepted, cancelled, on_the_way)
                                 // If this was currently pinging the provider on screen, dismiss it immediately
                                 if (_fullscreenPingJob.value?.remoteId == entity.remoteId || _fullscreenPingJob.value?.id == localId) {
                                     _fullscreenPingJob.value = null
+                                    if (_currentDestination.value == AppNavDestination.PROVIDER_JOB_ACCEPT) {
+                                        _currentDestination.value = AppNavDestination.PROVIDER_HOME
+                                    }
                                 }
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) {
+                            android.util.Log.e("HomeaseViewModel", "Error processing realtime job event", e)
+                        }
                     }
                 }
 
@@ -2369,7 +2377,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                             if (jobsResult.isSuccess) {
                                 val jobList = jobsResult.getOrThrow()
                                 val openRemoteIds = jobList.mapNotNull { it.optString("id").takeIf { id -> id.isNotBlank() } }
-                                repository.reconcileOpenJobs(openRemoteIds)
+                                if (openRemoteIds.isNotEmpty()) {
+                                    repository.reconcileOpenJobs(openRemoteIds)
+                                }
 
                                 for (jobObj in jobList) {
                                     val remoteId = jobObj.optString("id")
@@ -2380,11 +2390,16 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
                                     if (isNew && initialLoadDone) {
                                         _fullscreenPingJob.value = savedEntity
+                                        if (_currentDestination.value == AppNavDestination.PROVIDER_HOME) {
+                                            _currentDestination.value = AppNavDestination.PROVIDER_JOB_ACCEPT
+                                        }
                                     }
                                 }
                                 initialLoadDone = true
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) {
+                            android.util.Log.e("HomeaseViewModel", "Error polling open jobs", e)
+                        }
                         delay(25000L) // 25 second safety net
                     }
                 }

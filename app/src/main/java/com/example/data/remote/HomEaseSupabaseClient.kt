@@ -117,7 +117,8 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
             supabaseUrl = SUPABASE_URL,
             anonKey = SUPABASE_ANON_KEY,
             getLatestLocationFallback = { jobId -> getProviderLocation(jobId) },
-            getLatestMessagesFallback = { jobId -> getJobMessages(jobId) }
+            getLatestMessagesFallback = { jobId -> getJobMessages(jobId) },
+            accessTokenProvider = { getSession()?.accessToken?.takeIf { isTokenValid(it) } }
         )
     }
 
@@ -139,7 +140,7 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
 
     @Synchronized
     fun getSession(): SupabaseSession? {
-        if (inMemorySession == null) {
+        if (inMemorySession == null || inMemorySession?.accessToken.isNullOrBlank()) {
             loadSessionFromPrefs()
         }
         return inMemorySession
@@ -274,7 +275,9 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
             val hasRefresh = !getSession()?.refreshToken.isNullOrBlank()
             if (!sessionToken.isNullOrBlank() && !isTokenValid(sessionToken)) {
                 android.util.Log.w("HomEaseSupabaseClient", "Session token expired; hasRefreshToken=$hasRefresh")
-                clearInvalidToken(purgeRefresh = !hasRefresh)
+                if (!hasRefresh) {
+                    clearInvalidToken(purgeRefresh = true)
+                }
             }
             SUPABASE_ANON_KEY
         }
@@ -1009,10 +1012,23 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 url += "&or=(category_id.eq.$encodedCat,category.eq.$encodedCat)"
             }
             val requestBuilder = Request.Builder().url(url)
-            getAuthHeaders().forEach { (k, v) -> requestBuilder.addHeader(k, v) }
+            getValidAuthHeaders().forEach { (k, v) -> requestBuilder.addHeader(k, v) }
 
-            val response = client.newCall(requestBuilder.build()).execute()
+            var response = client.newCall(requestBuilder.build()).execute()
+
+            // 401 recovery: if token expired, refresh and retry once
+            if (response.code == 401 && !getSession()?.refreshToken.isNullOrBlank()) {
+                android.util.Log.i("HomEaseSupabaseClient", "getOpenJobs received 401; refreshing token and retrying")
+                val refreshed = refreshSession().getOrNull()
+                if (refreshed != null && refreshed.accessToken.isNotBlank()) {
+                    val retryBuilder = Request.Builder().url(url)
+                    getValidAuthHeaders().forEach { (k, v) -> retryBuilder.addHeader(k, v) }
+                    response = client.newCall(retryBuilder.build()).execute()
+                }
+            }
+
             val bodyString = response.body?.string().orEmpty()
+            android.util.Log.d("HomEaseSupabaseClient", "getOpenJobs: HTTP ${response.code}, count=${if (response.isSuccessful) JSONArray(bodyString).length() else -1}")
 
             if (response.isSuccessful) {
                 val array = JSONArray(bodyString)
@@ -1025,6 +1041,7 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 Result.failure(IOException("Failed to query open jobs (HTTP ${response.code}): $bodyString"))
             }
         } catch (e: Exception) {
+            android.util.Log.e("HomEaseSupabaseClient", "getOpenJobs exception", e)
             Result.failure(e)
         }
     }
