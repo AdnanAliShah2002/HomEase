@@ -213,16 +213,31 @@ on public.service_providers for update
 using (auth.uid() = id)
 with check (auth.uid() = id);
 
--- Prevent providers from altering their own status directly via trigger instead of recursive RLS
+-- Prevent providers from altering their own status or verification/rating fields directly
 create or replace function public.prevent_provider_self_approval()
-returns trigger as $$
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  jwt_role text := coalesce(auth.jwt() ->> 'role', current_setting('role', true));
+  is_admin boolean := exists (
+    select 1 from public.admin_users where id = auth.uid() and is_active = true
+  );
 begin
-  if new.status is distinct from old.status and (auth.jwt() ->> 'role') != 'service_role' then
+  if jwt_role != 'service_role' and not is_admin then
+    new.id := old.id;
     new.status := old.status;
+    new.reviewed_by := old.reviewed_by;
+    new.reviewed_at := old.reviewed_at;
+    new.avg_rating := old.avg_rating;
+    new.total_jobs := old.total_jobs;
   end if;
+  new.updated_at := now();
   return new;
 end;
-$$ language plpgsql security definer;
+$$;
 
 drop trigger if exists trg_prevent_provider_self_approval on public.service_providers;
 create trigger trg_prevent_provider_self_approval
@@ -232,7 +247,7 @@ for each row execute function public.prevent_provider_self_approval();
 drop policy if exists "Providers can insert own profile" on public.service_providers;
 create policy "Providers can insert own profile"
 on public.service_providers for insert
-with check (auth.uid() = id);
+with check (auth.uid() = id and status = 'pending');
 
 -- Sensitive fields are NEVER exposed directly via SELECT on service_providers.
 -- Customers read approved providers strictly through `public.public_provider_profiles`.
@@ -381,11 +396,18 @@ create index if not exists idx_app_themes_is_active on public.app_themes(is_acti
 -- Enable RLS
 alter table public.app_themes enable row level security;
 
--- Allow anonymous and authenticated read access for active themes
+-- Allow anonymous and authenticated read access for active themes; admin-only mutations
+drop policy if exists "Allow managing app_themes" on public.app_themes;
 drop policy if exists "Allow public read of active themes" on public.app_themes;
 create policy "Allow public read of active themes"
   on public.app_themes for select
   using (true);
+drop policy if exists "Admins can manage app_themes" on public.app_themes;
+create policy "Admins can manage app_themes"
+  on public.app_themes for all
+  to authenticated
+  using (exists (select 1 from public.admin_users where id = auth.uid() and is_active = true))
+  with check (exists (select 1 from public.admin_users where id = auth.uid() and is_active = true));
 
 -- Insert default Option D "Coral Sunset" theme
 insert into public.app_themes (name, primary_color, accent_color, background_color, text_color, is_active)

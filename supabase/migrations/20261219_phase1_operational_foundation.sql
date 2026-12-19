@@ -12,21 +12,47 @@
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
--- 1. Canonical Service Taxonomy (Non-destructive; preserves legacy IDs)
+-- 1. Canonical Service Taxonomy (Non-destructive; compatible with live uuid+slug schema)
 -- ----------------------------------------------------------------------------
 create table if not exists public.service_categories (
-  id text primary key,
-  display_name_en text not null,
-  display_name_ur text not null,
-  default_booking_type text not null default 'custom_quote'
-    check (default_booking_type in ('instant', 'diagnostic', 'custom_quote')),
-  default_diagnostic_fee_rs int not null default 0,
-  price_min_rs int not null default 300,
-  price_max_rs int not null default 2000,
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  slug text not null unique,
+  icon text not null default 'Wrench',
+  pricing_type text not null default 'fixed'
+    check (pricing_type in ('hourly', 'fixed', 'per_unit')),
+  price_range_min numeric not null default 300,
+  price_range_max numeric not null default 2000,
+  reference_price_text text not null default 'Rs 300 - 2,000',
+  is_featured boolean not null default false,
+  is_popular boolean not null default false,
   is_active boolean not null default true,
-  sort_order int not null default 100,
-  updated_at timestamptz not null default now()
+  display_order integer not null default 100,
+  created_at timestamptz not null default now()
 );
+
+-- Extend live service_categories non-destructively for Phase 1 booking types & bilingual labels
+alter table public.service_categories add column if not exists display_name_en text;
+alter table public.service_categories add column if not exists display_name_ur text;
+alter table public.service_categories add column if not exists default_booking_type text not null default 'custom_quote';
+alter table public.service_categories add column if not exists default_diagnostic_fee_rs int not null default 0;
+alter table public.service_categories add column if not exists price_min_rs int not null default 300;
+alter table public.service_categories add column if not exists price_max_rs int not null default 2000;
+alter table public.service_categories add column if not exists sort_order int not null default 100;
+alter table public.service_categories add column if not exists updated_at timestamptz not null default now();
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'service_categories_default_booking_type_check'
+      and conrelid = 'public.service_categories'::regclass
+  ) then
+    alter table public.service_categories
+      add constraint service_categories_default_booking_type_check
+      check (default_booking_type in ('instant', 'diagnostic', 'custom_quote'));
+  end if;
+end $$;
 
 alter table public.service_categories enable row level security;
 
@@ -35,25 +61,39 @@ create policy "Public can read service categories"
   on public.service_categories for select
   using (true);
 
-insert into public.service_categories (id, display_name_en, display_name_ur, default_booking_type, default_diagnostic_fee_rs, price_min_rs, price_max_rs, is_active, sort_order)
+insert into public.service_categories (
+  slug, name, display_name_en, display_name_ur, icon, pricing_type,
+  price_range_min, price_range_max, reference_price_text,
+  default_booking_type, default_diagnostic_fee_rs, price_min_rs, price_max_rs,
+  is_featured, is_popular, is_active, display_order, sort_order
+)
 values
-  ('plumbing',         'Plumbing & Water',   'پلمبنگ اور پانی',     'custom_quote', 300,  300, 2000, true,  1),
-  ('electrical',       'Electrical & Power', 'بجلی اور پاور',       'custom_quote', 300,  300, 2000, true,  2),
-  ('ac_repair',        'AC & Climate',       'اے سی اور کلائمیٹ',   'instant',      400, 1200, 2000, true,  3),
-  ('appliance_repair', 'Appliance Repair',   'گھریلو آلات کی مرمت', 'diagnostic',   400,  400, 2500, true,  4),
-  ('dry_cleaning',     'Laundry & Ironing',  'لانڈری اور استری',    'instant',        0,   40,  150, false, 90),
-  ('cleaning',         'Home Cleaning',      'گھر کی صفائی',        'instant',        0, 1500, 3500, false, 91),
-  ('car_care',         'Car Care',           'گاڑی کی سروس',        'instant',        0,  500, 1500, false, 92),
-  ('carpentry',        'Carpentry',          'بڑھئی کا کام',        'custom_quote', 300,  400, 2500, false, 93),
-  ('painting',         'Painting & Polish',  'پینٹنگ اور پالش',     'custom_quote', 300, 1500, 6000, false, 94)
-on conflict (id) do update set
+  ('plumbing',         'Plumbing & Water',   'Plumbing & Water',   'پلمبنگ اور پانی',     'Droplets',    'fixed',    300,  2000, 'Rs 300 - 2,000',   'custom_quote', 300,  300, 2000, true,  true,  true,  1,  1),
+  ('electrical',       'Electrical & Power', 'Electrical & Power', 'بجلی اور پاور',       'Zap',         'fixed',    300,  2000, 'Rs 300 - 2,000',   'custom_quote', 300,  300, 2000, true,  true,  true,  2,  2),
+  ('ac_repair',        'AC & Climate',       'AC & Climate',       'اے سی اور کلائمیٹ',   'Snowflake',   'per_unit', 1200, 2000, 'Rs 1,200 - 2,000', 'instant',      400, 1200, 2000, true,  true,  true,  3,  3),
+  ('appliance_repair', 'Appliance Repair',   'Appliance Repair',   'گھریلو آلات کی مرمت', 'Wrench',      'fixed',    400,  2500, 'Rs 400 - 2,500',   'diagnostic',   400,  400, 2500, true,  true,  true,  4,  4),
+  ('dry_cleaning',     'Laundry & Ironing',  'Laundry & Ironing',  'لانڈری اور استری',    'Shirt',       'per_unit', 40,   150,  'Rs 40 - 150',      'instant',        0,   40,  150, false, false, false, 90, 90),
+  ('cleaning',         'Home Cleaning',      'Home Cleaning',      'گھر کی صفائی',        'Sparkles',    'fixed',    1500, 3500, 'Rs 1,500 - 3,500', 'instant',        0, 1500, 3500, false, false, false, 91, 91),
+  ('car_care',         'Car Care',           'Car Care',           'گاڑی کی سروس',        'Car',         'fixed',    500,  1500, 'Rs 500 - 1,500',   'instant',        0,  500, 1500, false, false, false, 92, 92),
+  ('carpentry',        'Carpentry',          'Carpentry',          'بڑھئی کا کام',        'Hammer',      'fixed',    400,  2500, 'Rs 400 - 2,500',   'custom_quote', 300,  400, 2500, false, false, false, 93, 93),
+  ('painting',         'Painting & Polish',  'Painting & Polish',  'پینٹنگ اور پالش',     'Paintbrush',  'fixed',    1500, 6000, 'Rs 1,500 - 6,000', 'custom_quote', 300, 1500, 6000, false, false, false, 94, 94)
+on conflict (slug) do update set
+  name = excluded.name,
   display_name_en = excluded.display_name_en,
   display_name_ur = excluded.display_name_ur,
+  icon = excluded.icon,
+  pricing_type = excluded.pricing_type,
+  price_range_min = excluded.price_range_min,
+  price_range_max = excluded.price_range_max,
+  reference_price_text = excluded.reference_price_text,
   default_booking_type = excluded.default_booking_type,
   default_diagnostic_fee_rs = excluded.default_diagnostic_fee_rs,
   price_min_rs = excluded.price_min_rs,
   price_max_rs = excluded.price_max_rs,
+  is_featured = excluded.is_featured,
+  is_popular = excluded.is_popular,
   is_active = excluded.is_active,
+  display_order = excluded.display_order,
   sort_order = excluded.sort_order,
   updated_at = now();
 
@@ -252,8 +292,11 @@ set search_path = public
 as $$
 declare
   jwt_role text := coalesce(auth.jwt() ->> 'role', current_setting('role', true));
+  is_admin boolean := exists (
+    select 1 from public.admin_users where id = auth.uid() and is_active = true
+  );
 begin
-  if jwt_role != 'service_role' then
+  if jwt_role != 'service_role' and not is_admin then
     new.id := old.id;
     new.status := old.status;
     new.reviewed_by := old.reviewed_by;
@@ -388,6 +431,11 @@ create policy "Users delete own device tokens"
 drop policy if exists "Allow reading job offers" on public.job_offers;
 drop policy if exists "Allow inserting job offers" on public.job_offers;
 drop policy if exists "Allow updating job offers" on public.job_offers;
+drop policy if exists "Customers can view offers on their jobs" on public.job_offers;
+drop policy if exists "Customers can update offer status" on public.job_offers;
+drop policy if exists "Providers can insert offers on open jobs" on public.job_offers;
+drop policy if exists "Providers can update own pending offers" on public.job_offers;
+drop policy if exists "Providers can view own offers" on public.job_offers;
 drop policy if exists "Participants can read job offers" on public.job_offers;
 drop policy if exists "Approved providers can submit job offers" on public.job_offers;
 drop policy if exists "Authorized participants can update job offers" on public.job_offers;
@@ -685,7 +733,7 @@ end;
 $$;
 
 revoke all on function public.accept_job_offer_atomic(uuid, uuid, uuid, text, text, int) from public, anon;
-grant execute on function public.accept_job_offer_atomic(uuid, uuid, uuid, text, text, int) to authenticated;
+grant execute on function public.accept_job_offer_atomic(uuid, uuid, uuid, text, text, int) to authenticated, service_role;
 
 -- B) Secure accept_job_direct_atomic (approved provider accepts job at customer's budget)
 create or replace function public.accept_job_direct_atomic(
@@ -759,7 +807,7 @@ end;
 $$;
 
 revoke all on function public.accept_job_direct_atomic(uuid) from public, anon;
-grant execute on function public.accept_job_direct_atomic(uuid) to authenticated;
+grant execute on function public.accept_job_direct_atomic(uuid) to authenticated, service_role;
 
 -- C) Secure diagnostic repair quote approval by customer
 create or replace function public.approve_job_quote_atomic(
@@ -813,7 +861,7 @@ end;
 $$;
 
 revoke all on function public.approve_job_quote_atomic(uuid, int) from public, anon;
-grant execute on function public.approve_job_quote_atomic(uuid, int) to authenticated;
+grant execute on function public.approve_job_quote_atomic(uuid, int) to authenticated, service_role;
 
 -- ----------------------------------------------------------------------------
 -- 12. Prevent duplicate ratings & restrict ratings to completed/awaiting jobs
@@ -939,3 +987,64 @@ exception when others then
   return new;
 end;
 $$;
+
+-- ----------------------------------------------------------------------------
+-- 15. Reconcile remaining permissive policies discovered in live DB audit
+-- ----------------------------------------------------------------------------
+-- A) app_themes: public read allowed, mutations strictly active admins only
+alter table public.app_themes enable row level security;
+drop policy if exists "Allow managing app_themes" on public.app_themes;
+drop policy if exists "Admins can manage app_themes" on public.app_themes;
+create policy "Admins can manage app_themes"
+  on public.app_themes for all
+  to authenticated
+  using (exists (select 1 from public.admin_users where id = auth.uid() and is_active = true))
+  with check (exists (select 1 from public.admin_users where id = auth.uid() and is_active = true));
+
+-- B) profiles: remove public read/insert policies; restrict strictly to owner
+alter table public.profiles enable row level security;
+drop policy if exists "Enable insert for signup" on public.profiles;
+drop policy if exists "Enable read access for users" on public.profiles;
+drop policy if exists "Users can view own legacy profile" on public.profiles;
+drop policy if exists "Users can insert own legacy profile" on public.profiles;
+drop policy if exists "Users can update own legacy profile" on public.profiles;
+create policy "Users can view own legacy profile"
+  on public.profiles for select
+  to authenticated
+  using (auth.uid() = id);
+create policy "Users can insert own legacy profile"
+  on public.profiles for insert
+  to authenticated
+  with check (auth.uid() = id);
+create policy "Users can update own legacy profile"
+  on public.profiles for update
+  to authenticated
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
+
+-- C) issue_reports: remove wide-open insert policy; bind reporter_id to auth.uid()
+alter table public.issue_reports enable row level security;
+drop policy if exists "Users can submit issue reports" on public.issue_reports;
+drop policy if exists "Users can view own issue reports" on public.issue_reports;
+create policy "Users can submit issue reports"
+  on public.issue_reports for insert
+  to authenticated
+  with check (auth.uid() = reporter_id);
+create policy "Users can view own issue reports"
+  on public.issue_reports for select
+  to authenticated
+  using (auth.uid() = reporter_id);
+
+-- D) admin_users: prevent non-admins from enumerating active admin emails
+alter table public.admin_users enable row level security;
+drop policy if exists "Active admins can read all admins" on public.admin_users;
+
+-- E) otp_codes: ensure RLS enabled with zero client-facing policies (service_role only)
+alter table public.otp_codes enable row level security;
+
+-- F) jobs insert policy: require authenticated role matching customer_id
+drop policy if exists "Customers can insert own jobs" on public.jobs;
+create policy "Customers can insert own jobs"
+  on public.jobs for insert
+  to authenticated
+  with check (auth.uid() = customer_id);
