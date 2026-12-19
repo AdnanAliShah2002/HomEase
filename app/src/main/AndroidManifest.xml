@@ -37,20 +37,10 @@
             </intent-filter>
         </service>
 
-        <!-- Completely disable Firebase automatic background messaging service and registration in streaming/sandbox environments -->
-        <service
-            android:name="com.google.firebase.messaging.FirebaseMessagingService"
-            android:enabled="false"
-            tools:replace="android:enabled" />
-
-        <receiver
-            android:name="com.google.firebase.iid.FirebaseInstanceIdReceiver"
-            android:enabled="false"
-            tools:replace="android:enabled" />
-
+        <!-- Firebase Cloud Messaging background delivery enabled for job alerts, offers, status & chat -->
         <meta-data
             android:name="firebase_messaging_auto_init_enabled"
-            android:value="false" />
+            android:value="true" />
         <meta-data
             android:name="firebase_analytics_collection_deactivated"
             android:value="true" />

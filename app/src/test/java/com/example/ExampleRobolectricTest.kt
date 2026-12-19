@@ -62,10 +62,13 @@ class ExampleRobolectricTest {
   @Test
   fun `verify service catalog categories exist`() {
     val categories = ServiceCatalog.categories
-    assertTrue(categories.isNotEmpty())
+    assertEquals(4, categories.size)
     assertNotNull(categories.find { it.id == "plumbing" })
     assertNotNull(categories.find { it.id == "electrical" })
-    assertNotNull(categories.find { it.id == "carpentry" })
+    assertNotNull(categories.find { it.id == "ac_repair" })
+    assertNotNull(categories.find { it.id == "appliance_repair" })
+    assertTrue(ServiceCatalog.isLegacyCategory("carpentry"))
+    assertNotNull(ServiceCatalog.findCategory("carpentry"))
   }
 
   @Test
@@ -207,11 +210,11 @@ class ExampleRobolectricTest {
     assertEquals(300, plumbing.priceMin)
     assertEquals(2000, plumbing.priceMax)
 
-    val laundry = allCategories.find { it.id == "dry_cleaning" }
-    assertNotNull(laundry)
-    assertEquals(false, laundry!!.isEstimateOnly)
-    assertEquals(40, laundry.priceMin)
-    assertEquals(150, laundry.priceMax)
+    val acRepair = allCategories.find { it.id == "ac_repair" }
+    assertNotNull(acRepair)
+    assertEquals(false, acRepair!!.isEstimateOnly)
+    assertEquals(1200, acRepair.priceMin)
+    assertEquals(2000, acRepair.priceMax)
 
     val electrical = allCategories.find { it.id == "electrical" }
     assertNotNull(electrical)

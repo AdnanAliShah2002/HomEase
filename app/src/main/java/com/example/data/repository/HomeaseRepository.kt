@@ -188,25 +188,6 @@ class HomeaseRepository(private val database: AppDatabase) {
         )
         offerDao.markOfferAccepted(offer.id)
         offerDao.expireOtherOffersForRequest(requestId, offer.id)
-
-        // Seed initial provider location nearby the customer so live tracking map works immediately
-        try {
-            val req = requestDao.getRequestById(requestId)
-            val baseLat = req?.lat ?: 31.5204
-            val baseLng = req?.lng ?: 74.3587
-            locationDao.upsertLocation(
-                ProviderLocationEntity(
-                    jobId = requestId.toString(),
-                    providerId = offer.providerPhone,
-                    lat = baseLat + 0.012,
-                    lng = baseLng + 0.009,
-                    heading = 45.0,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        } catch (_: Exception) {
-            // Ignore if error
-        }
     }
 
     suspend fun customerSelectOffer(offer: JobOfferEntity) {

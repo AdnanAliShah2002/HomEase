@@ -78,7 +78,11 @@ data class ServiceRequestEntity(
     val remoteId: String? = null,
     val cancelledBy: String? = null,
     val cancellationReason: String? = null,
-    val cancelledAt: Long? = null
+    val cancelledAt: Long? = null,
+    val bookingType: String = "custom_quote", // instant | diagnostic | custom_quote
+    val diagnosticFeeRs: Int = 0,
+    val quotedRepairPriceRs: Int? = null,
+    val quoteApprovedAt: Long? = null
 ) {
     val latitude: Double? get() = lat
     val longitude: Double? get() = lng

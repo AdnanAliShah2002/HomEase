@@ -460,22 +460,18 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     suspend fun getUserProfile(userId: String): Result<JSONObject?> = withContext(Dispatchers.IO) {
         try {
             val url = "$SUPABASE_URL/rest/v1/users?id=eq.$userId&select=*"
-            val requestBuilder = Request.Builder().url(url)
-            getValidAuthHeaders().forEach { (k, v) -> requestBuilder.addHeader(k, v) }
-
-            val response = client.newCall(requestBuilder.build()).execute()
-            val bodyString = response.body?.string().orEmpty()
-
-            if (response.isSuccessful) {
-                val array = JSONArray(bodyString)
-                if (array.length() > 0) {
-                    Result.success(array.getJSONObject(0))
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder().url(url).apply { headers.forEach { (k, v) -> addHeader(k, v) } }.build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { response ->
+                val bodyString = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val array = JSONArray(bodyString)
+                    Result.success(if (array.length() > 0) array.getJSONObject(0) else null)
                 } else {
-                    // Empty list returned by Supabase when RLS filters out unauthorized rows
-                    Result.success(null)
+                    Result.failure(IOException("Failed to fetch user profile (HTTP ${response.code}): $bodyString"))
                 }
-            } else {
-                Result.failure(IOException("Failed to fetch user profile (HTTP ${response.code}): $bodyString"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -572,21 +568,18 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     suspend fun getProviderOwnProfile(providerId: String): Result<JSONObject?> = withContext(Dispatchers.IO) {
         try {
             val url = "$SUPABASE_URL/rest/v1/service_providers?id=eq.$providerId&select=*"
-            val requestBuilder = Request.Builder().url(url)
-            getValidAuthHeaders().forEach { (k, v) -> requestBuilder.addHeader(k, v) }
-
-            val response = client.newCall(requestBuilder.build()).execute()
-            val bodyString = response.body?.string().orEmpty()
-
-            if (response.isSuccessful) {
-                val array = JSONArray(bodyString)
-                if (array.length() > 0) {
-                    Result.success(array.getJSONObject(0))
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder().url(url).apply { headers.forEach { (k, v) -> addHeader(k, v) } }.build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { response ->
+                val bodyString = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val array = JSONArray(bodyString)
+                    Result.success(if (array.length() > 0) array.getJSONObject(0) else null)
                 } else {
-                    Result.success(null)
+                    Result.failure(IOException("Failed to fetch provider profile (HTTP ${response.code})"))
                 }
-            } else {
-                Result.failure(IOException("Failed to fetch provider profile (HTTP ${response.code})"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -714,7 +707,8 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     suspend fun upsertUser(user: UserEntity): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val formattedPhone = if (user.phone.startsWith("+")) user.phone else "+${user.phone}"
-            val currentUserId = getSession()?.userId ?: UUID.randomUUID().toString()
+            val currentUserId = getSession()?.userId?.takeIf { isValidUuid(it) }
+                ?: return@withContext Result.failure(SessionExpiredException("Please sign in to save your profile."))
 
             val payload = JSONObject().apply {
                 put("id", currentUserId)
@@ -722,7 +716,6 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 put("full_name", user.name)
                 put("city", user.cityArea)
                 put("role", user.role.lowercase())
-                put("is_verified", true)
             }
 
             val url = "$SUPABASE_URL/rest/v1/users"
@@ -769,7 +762,8 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 }
             }
 
-            val currentUserId = getSession()?.userId ?: UUID.randomUUID().toString()
+            val currentUserId = getSession()?.userId?.takeIf { isValidUuid(it) }
+                ?: return@withContext Result.failure(SessionExpiredException("Please sign in before submitting provider registration."))
 
             // Fetch stored FCM token if available
             val fcmTokenVal = context?.getSharedPreferences("homease_prefs", Context.MODE_PRIVATE)
@@ -994,15 +988,19 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
             if (imageBytes.isEmpty()) return@withContext imageUriString
 
             val sanitizedPhone = phone.replace("+", "").replace(" ", "").trim()
-            val filename = "${folder}/${sanitizedPhone}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
+            val ownerPrefix = getSession()?.userId?.takeIf { isValidUuid(it) }
+                ?: return@withContext imageUriString
+            val filename = "${ownerPrefix}/${folder}/${sanitizedPhone}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
 
             val uploadUrl = "$SUPABASE_URL/storage/v1/object/$STORAGE_BUCKET/$filename"
+            val headersResult = requireValidAuthHeaders()
+            if (headersResult.isFailure) return@withContext imageUriString
             val requestBuilder = Request.Builder()
                 .url(uploadUrl)
                 .addHeader("Content-Type", "image/jpeg")
                 .post(imageBytes.toRequestBody(JPEG_MEDIA_TYPE))
 
-            getValidAuthHeaders().forEach { (k, v) ->
+            headersResult.getOrThrow().forEach { (k, v) ->
                 if (!k.equals("Content-Type", ignoreCase = true)) {
                     requestBuilder.addHeader(k, v)
                 }
@@ -1095,7 +1093,10 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         fullAddress: String,
         budgetRs: Int,
         lat: Double? = null,
-        lng: Double? = null
+        lng: Double? = null,
+        bookingType: String = "custom_quote",
+        diagnosticFeeRs: Int = 0,
+        clientRequestId: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val url = "$SUPABASE_URL/rest/v1/jobs"
@@ -1115,6 +1116,13 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                     put("full_address", fullAddress)
                     put("budget_rs", budgetRs)
                     put("status", "searching")
+                    put("booking_type", bookingType)
+                    if (diagnosticFeeRs > 0) {
+                        put("diagnostic_fee_rs", diagnosticFeeRs)
+                    }
+                    if (!clientRequestId.isNullOrBlank() && isValidUuid(clientRequestId)) {
+                        put("client_request_id", clientRequestId)
+                    }
                     if (lat != null && !lat.isNaN()) {
                         put("lat", lat)
                     }
@@ -1450,51 +1458,29 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         priceRs: Int
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val session = getSession()
-            val resolvedProviderId = (providerId ?: session?.userId)?.takeIf { isValidUuid(it) }
-
-            val isoNow = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                timeZone = java.util.TimeZone.getTimeZone("UTC")
-            }.format(java.util.Date())
-
-            val jobPayload = JSONObject().apply {
-                put("status", "accepted")
-                if (!resolvedProviderId.isNullOrBlank()) {
-                    put("provider_id", resolvedProviderId)
-                }
-                put("provider_phone", providerPhone)
-                put("provider_name", providerName)
-                put("agreed_price_rs", priceRs)
-                put("status_updated_at", isoNow)
-            }
-            val jobUrl = "$SUPABASE_URL/rest/v1/jobs?id=eq.$jobId&status=eq.searching"
-            val execResult = executeAuthenticated { headers ->
+            // Primary path: atomic server-side RPC verifying approval, category & authoritative budget_rs
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/accept_job_direct_atomic"
+            val rpcPayload = JSONObject().apply { put("p_job_id", jobId) }
+            val rpcExec = executeAuthenticated { headers ->
                 Request.Builder()
-                    .url(jobUrl)
-                    .addHeader("Prefer", "return=representation")
-                    .patch(jobPayload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .url(rpcUrl)
+                    .post(rpcPayload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
                     .build()
             }
-            if (execResult.isFailure) {
-                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            if (rpcExec.isFailure) {
+                return@withContext Result.failure(rpcExec.exceptionOrNull() ?: SessionExpiredException())
             }
-            execResult.getOrThrow().use { jobResp ->
-                val body = jobResp.body?.string().orEmpty()
-                if (!jobResp.isSuccessful && jobResp.code !in 200..204) {
-                    return@withContext Result.failure(IOException("Failed to accept job in Supabase (HTTP ${jobResp.code}): $body"))
+            rpcExec.getOrThrow().use { rpcResp ->
+                val body = rpcResp.body?.string().orEmpty().trim()
+                if (rpcResp.isSuccessful || rpcResp.code in 200..204) {
+                    return@withContext if (body.equals("true", ignoreCase = true)) {
+                        Result.success(Unit)
+                    } else {
+                        Result.failure(IllegalStateException("Job is no longer open or was already claimed by another provider"))
+                    }
                 }
-
-                val affectedArray = try {
-                    JSONArray(body)
-                } catch (_: Exception) {
-                    JSONArray()
-                }
-                if (affectedArray.length() == 0) {
-                    return@withContext Result.failure(IllegalStateException("Job is no longer open or was already claimed by another provider"))
-                }
-
-                Result.success(Unit)
+                Result.failure(IOException("Failed to accept job in Supabase (HTTP ${rpcResp.code}): $body"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -1662,12 +1648,17 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 put("fcm_token", fcmToken)
                 put("categories", categoriesJson)
                 put("is_online", isOnline)
+                getSession()?.userId?.takeIf { isValidUuid(it) }?.let { put("user_id", it) }
                 put("updated_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
                     timeZone = java.util.TimeZone.getTimeZone("UTC")
                 }.format(java.util.Date()))
             }
 
-            val authHeaders = getValidAuthHeaders()
+            val headersResult = requireValidAuthHeaders()
+            if (headersResult.isFailure) {
+                return@withContext Result.failure(headersResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            val authHeaders = headersResult.getOrThrow()
             val requestBuilder = Request.Builder()
                 .url(url)
                 .addHeader("Prefer", "resolution=merge-duplicates")
@@ -1713,12 +1704,17 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 put("table", table)
                 put("record", record)
             }
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            getValidAuthHeaders().forEach { (k, v) -> reqBuilder.addHeader(k, v) }
-
-            client.newCall(reqBuilder.build()).execute().close()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(url)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().close()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -2039,36 +2035,87 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         }
     }
 
+    suspend fun reportJobDispute(
+        jobId: String,
+        reporterRole: String,
+        category: String,
+        description: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val reporterId = getSession()?.userId?.takeIf { isValidUuid(it) }
+                ?: return@withContext Result.failure(SessionExpiredException("Please sign in to report an issue."))
+            val payload = JSONObject().apply {
+                put("job_id", jobId)
+                put("reporter_id", reporterId)
+                put("reporter_role", reporterRole.lowercase())
+                put("category", category)
+                put("description", description)
+                put("status", "open")
+            }
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url("$SUPABASE_URL/rest/v1/job_disputes")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { resp ->
+                if (resp.isSuccessful || resp.code in 200..204) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IOException("Failed to submit dispute (HTTP ${resp.code}): ${resp.body?.string().orEmpty()}"))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /**
      * Fetches a short-lived Agora RTC voice token from the secure Supabase Edge Function
      * (/functions/v1/generate-agora-token) to keep the Agora master certificate off the client binary.
      */
-    suspend fun fetchAgoraToken(channelName: String, uid: Int = 0): Result<String?> = withContext(Dispatchers.IO) {
+    suspend fun fetchAgoraToken(channelName: String, uid: Int = 0, jobId: String = ""): Result<String?> = withContext(Dispatchers.IO) {
         try {
             val url = "$SUPABASE_URL/functions/v1/generate-agora-token"
             val payload = JSONObject().apply {
                 put("channelName", channelName)
                 put("uid", uid)
+                if (jobId.isNotBlank()) put("jobId", jobId)
             }.toString()
 
-            val requestBuilder = Request.Builder()
-                .url(url)
-                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-
-            getValidAuthHeaders().forEach { (k, v) -> requestBuilder.addHeader(k, v) }
-
-            val response = client.newCall(requestBuilder.build()).execute()
-            if (response.isSuccessful) {
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(url)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { response ->
                 val bodyStr = response.body?.string().orEmpty()
-                val json = JSONObject(bodyStr)
-                val token = json.optString("token").ifBlank { null }
-                Result.success(token)
-            } else {
-                Result.success(null)
+                if (response.isSuccessful) {
+                    val json = JSONObject(bodyStr)
+                    val token = json.optString("token").ifBlank { null }
+                    if (token != null) Result.success(token)
+                    else Result.failure(IOException(json.optString("error", "Voice token service returned empty token.")))
+                } else {
+                    val err = try {
+                        JSONObject(bodyStr).optString("error", "Voice token service unavailable (HTTP ${response.code})")
+                    } catch (_: Exception) {
+                        "Voice token service unavailable (HTTP ${response.code})"
+                    }
+                    Result.failure(IOException(err))
+                }
             }
         } catch (e: Exception) {
             android.util.Log.w("HomEaseSupabaseClient", "Could not fetch remote Agora token: ${e.message}")
-            Result.success(null)
+            Result.failure(IOException("Voice calling unavailable: ${e.message}", e))
         }
     }
 }

@@ -157,13 +157,18 @@ insert into storage.buckets (id, name, public)
 values ('provider-documents', 'provider-documents', false)
 on conflict (id) do nothing;
 
-create policy "Allow upload to provider-documents"
+-- Scoped to authenticated provider's own folder: {auth.uid()}/...
+drop policy if exists "Allow upload to provider-documents" on storage.objects;
+drop policy if exists "Allow read provider-documents" on storage.objects;
+create policy "Providers upload own documents"
   on storage.objects for insert
-  with check (bucket_id = 'provider-documents');
+  to authenticated
+  with check (bucket_id = 'provider-documents' and (storage.foldername(name))[1] = auth.uid()::text);
 
-create policy "Allow read provider-documents"
+create policy "Providers read own documents"
   on storage.objects for select
-  using (bucket_id = 'provider-documents');
+  to authenticated
+  using (bucket_id = 'provider-documents' and (storage.foldername(name))[1] = auth.uid()::text);
 
 -- ========================================================================
 -- ROW LEVEL SECURITY (RLS) POLICIES
@@ -229,15 +234,14 @@ create policy "Providers can insert own profile"
 on public.service_providers for insert
 with check (auth.uid() = id);
 
+-- Sensitive fields are NEVER exposed directly via SELECT on service_providers.
+-- Customers read approved providers strictly through `public.public_provider_profiles`.
 drop policy if exists "Customers can view approved provider public info" on public.service_providers;
-create policy "Customers can view approved provider public info"
-on public.service_providers for select
-using (status = 'approved');
 
 -- Public view exposing only safe public fields for customers browsing providers
--- Sensitive fields (CNIC number, CNIC photos, reference info, payout details) are hidden
+-- Sensitive fields (CNIC number, CNIC photos, reference info, payout details, FCM token) are hidden
 create or replace view public.public_provider_profiles as
-select id, full_name, profile_photo_url, service_categories, avg_rating, total_jobs, bio, business_name
+select id, full_name, profile_photo_url, service_categories, avg_rating, total_jobs, bio, business_name, city_area, years_of_experience, is_online
 from public.service_providers
 where status = 'approved';
 
@@ -292,19 +296,41 @@ using (status = 'searching')
 with check (auth.uid() = provider_id);
 
 -- ------------------------------------------------------------------------
--- 3b. `job_offers` Policies
+-- 3b. `job_offers` Policies (See migration 20261219_phase1_operational_foundation.sql)
 -- ------------------------------------------------------------------------
 drop policy if exists "Allow reading job offers" on public.job_offers;
-create policy "Allow reading job offers" on public.job_offers
-  for select using (true);
-
 drop policy if exists "Allow inserting job offers" on public.job_offers;
-create policy "Allow inserting job offers" on public.job_offers
-  for insert with check (true);
-
 drop policy if exists "Allow updating job offers" on public.job_offers;
-create policy "Allow updating job offers" on public.job_offers
-  for update using (true) with check (true);
+create policy "Participants can read job offers"
+  on public.job_offers for select
+  to authenticated
+  using (
+    auth.uid() = provider_id
+    or exists (select 1 from public.jobs j where j.id = job_offers.job_id and j.customer_id = auth.uid())
+  );
+
+create policy "Approved providers can submit job offers"
+  on public.job_offers for insert
+  to authenticated
+  with check (
+    auth.uid() = provider_id
+    and status = 'pending'
+    and offer_price_rs > 0
+    and exists (select 1 from public.service_providers sp where sp.id = auth.uid() and sp.status = 'approved')
+    and exists (select 1 from public.jobs j where j.id = job_offers.job_id and j.status = 'searching' and j.customer_id is distinct from auth.uid())
+  );
+
+create policy "Authorized participants can update job offers"
+  on public.job_offers for update
+  to authenticated
+  using (
+    (auth.uid() = provider_id and status = 'pending')
+    or exists (select 1 from public.jobs j where j.id = job_offers.job_id and j.customer_id = auth.uid())
+  )
+  with check (
+    (auth.uid() = provider_id and status in ('pending', 'withdrawn'))
+    or (status = 'rejected' and exists (select 1 from public.jobs j where j.id = job_offers.job_id and j.customer_id = auth.uid()))
+  );
 
 -- ------------------------------------------------------------------------
 -- 4. `job_ratings` Policies
@@ -514,13 +540,27 @@ create index if not exists idx_device_tokens_online on public.device_tokens(is_o
 alter table public.users add column if not exists fcm_token text;
 alter table public.service_providers add column if not exists fcm_token text;
 
+alter table public.device_tokens add column if not exists user_id uuid references auth.users(id) on delete cascade;
 alter table public.device_tokens enable row level security;
 
 drop policy if exists "Allow public upsert own device token" on public.device_tokens;
-create policy "Allow public upsert own device token"
-  on public.device_tokens for all
-  using (true)
-  with check (true);
+create policy "Users read own device tokens"
+  on public.device_tokens for select
+  to authenticated
+  using (auth.uid() = user_id);
+create policy "Users insert own device tokens"
+  on public.device_tokens for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+create policy "Users update own device tokens"
+  on public.device_tokens for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+create policy "Users delete own device tokens"
+  on public.device_tokens for delete
+  to authenticated
+  using (auth.uid() = user_id);
 
 -- Enable Realtime for instant jobs & offers notifications
 alter publication supabase_realtime add table public.jobs;

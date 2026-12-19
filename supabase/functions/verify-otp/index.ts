@@ -63,6 +63,18 @@ serve(async (req) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
+  // Legacy VerifyWay verification is retained strictly for reference and disabled by default.
+  // Primary authentication uses Firebase Phone Auth + firebase-auth-exchange.
+  if (Deno.env.get('ALLOW_LEGACY_VERIFYWAY_OTP') !== 'true') {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        error: 'Legacy VerifyWay OTP verification is disabled. Use Firebase Phone Auth.',
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 410 }
+    )
+  }
+
   try {
     const { phone, code } = await req.json()
     const formattedPhone = phone.startsWith("+") ? phone : `+${phone}`

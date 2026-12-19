@@ -9,8 +9,8 @@ class AgoraTokenBuilderTest {
 
     @Test
     fun testBuildTokenGeneratesValidFormat() {
-        val appId = "3014ea1db0a84f5ca24477ad98c0f495"
-        val certificate = "bbd579b06ed04b1a9e07fd2cdd694996"
+        val appId = "0123456789abcdef0123456789abcdef"
+        val certificate = "fedcba9876543210fedcba9876543210"
         val channelName = "test_channel"
 
         val token = AgoraTokenBuilder.buildToken(

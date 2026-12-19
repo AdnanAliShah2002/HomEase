@@ -1138,7 +1138,9 @@ fun CustomerRequestFlowScreen(
                         customerAskingPrice = budget,
                         status = "SEARCHING",
                         lat = requestLat,
-                        lng = requestLng
+                        lng = requestLng,
+                        bookingType = currentCat.defaultBookingType.wireValue,
+                        diagnosticFeeRs = if (currentCat.defaultBookingType.wireValue == "diagnostic") currentCat.defaultDiagnosticFeeRs else 0
                     )
                     onSubmitRequest(req)
                 },

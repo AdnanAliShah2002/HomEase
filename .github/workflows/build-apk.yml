@@ -19,24 +19,38 @@ jobs:
           distribution: 'temurin'
 
       - name: Write google-services.json
-        run: echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
-
-      - name: Generate debug keystore
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          keytool -genkeypair -v \
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::Missing GOOGLE_SERVICES_JSON repository secret."
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
+      - name: Restore stable debug signing keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing DEBUG_KEYSTORE_BASE64 repository secret. Do not regenerate ephemeral keystores because Firebase Phone Auth requires stable SHA-1/SHA-256 fingerprints."
+            exit 1
+          fi
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          keytool -list -v \
             -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+            -storepass "${DEBUG_STORE_PASSWORD:-android}" \
+            -alias "${DEBUG_KEY_ALIAS:-androiddebugkey}" | grep -E "Alias name:|SHA1:|SHA256:"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build debug APK
+        env:
+          DEBUG_KEYSTORE_PATH: ${{ github.workspace }}/debug.keystore
+          DEBUG_STORE_PASSWORD: ${{ secrets.DEBUG_STORE_PASSWORD || 'android' }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS || 'androiddebugkey' }}
+          DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD || 'android' }}
         run: ./gradlew assembleDebug
 
       - name: Upload APK artifact
@@ -44,3 +58,7 @@ jobs:
         with:
           name: homease-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Clean up sensitive build artifacts
+        if: always()
+        run: rm -f debug.keystore app/google-services.json

@@ -54,7 +54,6 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
 
     companion object {
         const val AGORA_APP_ID = "3014ea1db0a84f5ca24477ad98c0f495"
-        const val AGORA_APP_CERTIFICATE = "bbd579b06ed04b1a9e07fd2cdd694996"
 
         @Volatile
         private var INSTANCE: AgoraVoiceManager? = null
@@ -247,31 +246,22 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
     private suspend fun resolveRtcToken(
         supabaseClient: HomEaseSupabaseClient?,
         channelName: String,
+        jobId: String,
         uid: Int = 0
-    ): String? {
-        // 1. Primary secure path: Fetch short-lived token from Supabase Edge Function
-        val remoteToken = try {
-            supabaseClient?.fetchAgoraToken(channelName, uid)?.getOrNull()
-        } catch (e: Exception) {
-            Log.w(TAG, "Edge function token fetch failed: ${e.message}")
-            null
+    ): Result<String> {
+        if (supabaseClient == null) {
+            return Result.failure(IllegalStateException("Voice calling requires an authenticated server session."))
         }
-
+        val tokenResult = supabaseClient.fetchAgoraToken(channelName, uid, jobId)
+        val remoteToken = tokenResult.getOrNull()
         if (!remoteToken.isNullOrBlank()) {
-            Log.d(TAG, "Acquired secure server-minted Agora RTC token from Supabase")
-            return remoteToken
+            Log.d(TAG, "Acquired server-minted Agora RTC token from Supabase")
+            return Result.success(remoteToken)
         }
-
-        // 2. Local fallback token generator (Development / Offline test fallback)
-        if (AGORA_APP_CERTIFICATE.isNotBlank()) {
-            return AgoraTokenBuilder.buildToken(
-                appId = AGORA_APP_ID,
-                appCertificate = AGORA_APP_CERTIFICATE,
-                channelName = channelName,
-                uid = uid
-            )
-        }
-        return null
+        return Result.failure(
+            tokenResult.exceptionOrNull()
+                ?: IllegalStateException("Voice calling token service is unavailable. Please use Direct Cellular Call.")
+        )
     }
 
     fun startCall(
@@ -328,8 +318,16 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
                     publishMicrophoneTrack = true
                 }
 
-                val token = resolveRtcToken(supabaseClient, channelName, 0)
-                Log.d(TAG, "Joining Agora channel $channelName with token: ${if (token != null) "TOKEN_ACQUIRED" else "NULL"}")
+                val tokenResult = resolveRtcToken(supabaseClient, channelName, jobId, 0)
+                if (tokenResult.isFailure) {
+                    val err = tokenResult.exceptionOrNull()?.message
+                        ?: "Voice calling is unavailable right now. Use Direct Cellular Call."
+                    Log.e(TAG, "Agora token acquisition failed: $err")
+                    handleConnectionFailed(err)
+                    return@launch
+                }
+                val token = tokenResult.getOrThrow()
+                Log.d(TAG, "Joining Agora channel $channelName with server-minted token")
                 val joinResult = rtcEngine?.joinChannel(token, channelName, 0, options) ?: -1
                 if (joinResult < 0) {
                     Log.e(TAG, "joinChannel failed with code: $joinResult")
@@ -377,8 +375,16 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
                     publishMicrophoneTrack = true
                 }
 
-                val token = resolveRtcToken(supabaseClient, channelName, 0)
-                Log.d(TAG, "Joining Agora incoming channel $channelName with token: ${if (token != null) "TOKEN_ACQUIRED" else "NULL"}")
+                val tokenResult = resolveRtcToken(supabaseClient, channelName, jobId, 0)
+                if (tokenResult.isFailure) {
+                    val err = tokenResult.exceptionOrNull()?.message
+                        ?: "Voice calling is unavailable right now. Use Direct Cellular Call."
+                    Log.e(TAG, "Agora incoming token acquisition failed: $err")
+                    handleConnectionFailed(err)
+                    return@launch
+                }
+                val token = tokenResult.getOrThrow()
+                Log.d(TAG, "Joining Agora incoming channel $channelName with server-minted token")
                 val joinResult = rtcEngine?.joinChannel(token, channelName, 0, options) ?: -1
                 if (joinResult < 0) {
                     Log.e(TAG, "joinChannel for incoming call failed with code: $joinResult")

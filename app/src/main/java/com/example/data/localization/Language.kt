@@ -189,21 +189,26 @@ object Strings {
         "ratings_stub_desc" to "Review system will be available upon final job payment.",
         "payment_placeholder" to "Payment method: Pay upon completion (Cash / EasyPaisa / JazzCash)",
 
-        // Categories Names
-        "cat_plumbing" to "Plumbing",
-        "cat_plumbing_desc" to "Leaks, taps, pipes, water motors",
-        "cat_electrical" to "Electrical",
-        "cat_electrical_desc" to "Fans, wiring, switchboards, UPS",
+        // Core 4 Active Verticals
+        "cat_plumbing" to "Plumbing & Water",
+        "cat_plumbing_desc" to "Leaks, taps, pipes, drains, water motors & geysers",
+        "cat_electrical" to "Electrical & Power",
+        "cat_electrical_desc" to "Fans, wiring, switchboards, breakers & UPS",
+        "cat_ac_repair" to "AC & Climate",
+        "cat_ac_repair_desc" to "AC service, gas refill, cooling & climate repair",
+        "cat_appliance_repair" to "Appliance Repair",
+        "cat_appliance_repair_desc" to "Fridge, washing machine, microwave & dispenser",
+
+        // Booking Types (Phase 1 Model Foundation)
+        "booking_type_instant" to "Instant Booking",
+        "booking_type_diagnostic" to "Diagnostic Visit",
+        "booking_type_custom_quote" to "Custom Quote",
+
+        // Legacy Categories (preserved for historical bookings display only)
         "cat_carpentry" to "Carpentry",
         "cat_carpentry_desc" to "Furniture, doors, locks, wooden repairs",
-        "cat_dry_cleaning" to "Dry Cleaning",
-        "cat_dry_cleaning_desc" to "Suits, blankets, laundry bundles",
         "cat_car_care" to "Car Care",
         "cat_car_care_desc" to "Home car wash, oil change, tuning",
-        "cat_ac_repair" to "AC Servicing",
-        "cat_ac_repair_desc" to "AC service, gas refill, master cleaning",
-        "cat_appliance_repair" to "Appliance Repair",
-        "cat_appliance_repair_desc" to "Fridge, washing machine, microwave, oven",
         "cat_dry_cleaning" to "Laundry & Ironing",
         "cat_dry_cleaning_desc" to "Wash & iron, dry cleaning, suits, bedsheets",
         "cat_painting" to "Painting & Polish",
@@ -531,19 +536,26 @@ object Strings {
         "ratings_stub_desc" to "ادائیگی کے بعد ریٹنگ کا آپشن میسر ہوگا۔",
         "payment_placeholder" to "طریقۂ ادائیگی: کام مکمل ہونے پر کیش یا ایزی پیسہ / جاز کیش",
 
-        // Categories Names
-        "cat_plumbing" to "پلمبنگ (نلکا سازی)",
-        "cat_plumbing_desc" to "نلکے، پائپ، موٹر اور لیکج ٹھیک کروائیں",
-        "cat_electrical" to "بجلی کا کام (الیکٹریشن)",
-        "cat_electrical_desc" to "پنکھے، وائرنگ، بورڈ، یو پی ایس سروس",
+        // Core 4 Active Verticals
+        "cat_plumbing" to "پلمبنگ اور پانی",
+        "cat_plumbing_desc" to "نلکے، پائپ، ڈرین، موٹر، گیزر اور لیکج ٹھیک کروائیں",
+        "cat_electrical" to "بجلی اور پاور",
+        "cat_electrical_desc" to "پنکھے، وائرنگ، بورڈ، بریکر اور یو پی ایس سروس",
+        "cat_ac_repair" to "اے سی اور کلائمیٹ",
+        "cat_ac_repair_desc" to "اے سی سروس، گیس چارجنگ اور کولنگ مرمت",
+        "cat_appliance_repair" to "گھریلو آلات کی مرمت",
+        "cat_appliance_repair_desc" to "فریج، واشنگ مشین، مائیکروویو اور ڈسپنسر",
+
+        // Booking Types (Phase 1 Model Foundation)
+        "booking_type_instant" to "فوری بکنگ",
+        "booking_type_diagnostic" to "معائنہ وزٹ",
+        "booking_type_custom_quote" to "اپنی پیشکش",
+
+        // Legacy Categories (preserved for historical bookings display only)
         "cat_carpentry" to "بڑھئی کا کام (کارپینٹر)",
         "cat_carpentry_desc" to "فرنیچر، دروازے، تالے، الماریاں",
         "cat_car_care" to "گاڑی کی سروس",
         "cat_car_care_desc" to "گھر پر کار واش، آئل چینج، بریک سروس",
-        "cat_ac_repair" to "اے سی سروس اور گیس",
-        "cat_ac_repair_desc" to "اے سی سروس، گیس چارجنگ اور مرمت",
-        "cat_appliance_repair" to "گھریلو آلات کی مرمت",
-        "cat_appliance_repair_desc" to "فریج، واشنگ مشین، مائیکروویو اور اون",
         "cat_dry_cleaning" to "لانڈری اور استری",
         "cat_dry_cleaning_desc" to "دھلائی، استری اور ڈرائی کلیننگ",
         "cat_painting" to "پینٹنگ اور پالش",

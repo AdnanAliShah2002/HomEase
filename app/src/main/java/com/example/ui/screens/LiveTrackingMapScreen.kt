@@ -150,33 +150,30 @@ fun LiveTrackingMapScreen(
     val customerLat = job.lat ?: 33.6844
     val customerLng = job.lng ?: 73.0479
 
-    // Initial provider position: use job coordinates as approximate starting point
-    // until real tracking data arrives
-    val initialProviderLat = customerLat - 0.008 // ~0.9km away
-    val initialProviderLng = customerLng - 0.006
+    // Collect real live location from Supabase Realtime channel / Room cache (null until real GPS arrives)
+    val latestLocationState by viewModel.getLiveTrackingLocationFlow(canonicalJobId)
+        .collectAsState(initial = null)
+    val hasLiveProviderLocation = latestLocationState != null &&
+        !(latestLocationState!!.lat == 0.0 && latestLocationState!!.lng == 0.0)
+    val latestLocation = latestLocationState ?: ProviderLocation(
+        jobId = canonicalJobId,
+        providerId = job.selectedProviderPhone ?: "",
+        lat = customerLat,
+        lng = customerLng,
+        heading = null,
+        updatedAt = null
+    )
 
-    // Collect latest live location from Supabase Realtime channel or local simulation
-    val latestLocation by viewModel.getLiveTrackingLocationFlow(canonicalJobId)
-        .collectAsState(
-            initial = ProviderLocation(
-                jobId = canonicalJobId,
-                providerId = job.selectedProviderPhone ?: "",
-                lat = initialProviderLat,
-                lng = initialProviderLng,
-                heading = 45.0,
-                updatedAt = ""
-            )
-        )
+    // Smooth continuous interpolation of confirmed provider coordinates
+    val animatedLat = remember { Animatable(latestLocation.lat.toFloat()) }
+    val animatedLng = remember { Animatable(latestLocation.lng.toFloat()) }
+    val animatedHeading = remember { Animatable((latestLocation.heading ?: 0.0).toFloat()) }
 
-    // Smooth continuous interpolation of provider coordinates
-    val animatedLat = remember { Animatable(initialProviderLat.toFloat()) }
-    val animatedLng = remember { Animatable(initialProviderLng.toFloat()) }
-    val animatedHeading = remember { Animatable(45f) }
-
-    LaunchedEffect(latestLocation) {
-        val targetLat = latestLocation.lat.toFloat()
-        val targetLng = latestLocation.lng.toFloat()
-        val targetHeading = (latestLocation.heading ?: 45.0).toFloat()
+    LaunchedEffect(latestLocationState) {
+        val realLoc = latestLocationState ?: return@LaunchedEffect
+        val targetLat = realLoc.lat.toFloat()
+        val targetLng = realLoc.lng.toFloat()
+        val targetHeading = (realLoc.heading ?: 0.0).toFloat()
 
         // Interpolate smoothly over 1800ms
         launch {
@@ -199,9 +196,10 @@ fun LiveTrackingMapScreen(
         }
     }
 
-    // Straight-line fallback distance
-    val haversineDistanceKm = remember(animatedLat.value, animatedLng.value) {
-        calculateHaversineDistanceKm(
+    // Straight-line fallback distance (only meaningful when real GPS is available)
+    val haversineDistanceKm = remember(animatedLat.value, animatedLng.value, hasLiveProviderLocation) {
+        if (!hasLiveProviderLocation) 0.0
+        else calculateHaversineDistanceKm(
             lat1 = animatedLat.value.toDouble(),
             lon1 = animatedLng.value.toDouble(),
             lat2 = customerLat,
@@ -209,13 +207,14 @@ fun LiveTrackingMapScreen(
         )
     }
 
-    // Real Driving Route & ETA fetched from Geoapify Routing API
+    // Real Driving Route & ETA fetched from Geoapify Routing API only when live GPS is present
     var geoapifyRoute by remember { mutableStateOf<GeoapifyRoute?>(null) }
 
-    LaunchedEffect(latestLocation.lat, latestLocation.lng) {
+    LaunchedEffect(latestLocationState?.lat, latestLocationState?.lng) {
+        val realLoc = latestLocationState ?: return@LaunchedEffect
         val route = GeoapifyService.getDrivingRoute(
-            startLat = latestLocation.lat,
-            startLng = latestLocation.lng,
+            startLat = realLoc.lat,
+            startLng = realLoc.lng,
             destLat = customerLat,
             destLng = customerLng
         )
@@ -252,23 +251,20 @@ fun LiveTrackingMapScreen(
     var zoomLevel by remember { mutableIntStateOf(16) }
     var isDragging by remember { mutableStateOf(false) }
 
-    var centerLat by remember { mutableDoubleStateOf((customerLat + initialProviderLat) / 2.0) }
-    var centerLng by remember { mutableDoubleStateOf((customerLng + initialProviderLng) / 2.0) }
+    var centerLat by remember { mutableDoubleStateOf((customerLat + latestLocation.lat) / 2.0) }
+    var centerLng by remember { mutableDoubleStateOf((customerLng + latestLocation.lng) / 2.0) }
 
     // When provider coordinates update and user is not manually dragging, keep map centered
-    LaunchedEffect(latestLocation.lat, latestLocation.lng) {
+    LaunchedEffect(latestLocationState) {
+        val realLoc = latestLocationState ?: return@LaunchedEffect
         if (!isDragging) {
-            centerLat = (customerLat + latestLocation.lat) / 2.0
-            centerLng = (customerLng + latestLocation.lng) / 2.0
+            centerLat = (customerLat + realLoc.lat) / 2.0
+            centerLng = (customerLng + realLoc.lng) / 2.0
         }
     }
 
-    // Auto-toggle to ARRIVED if provider reaches within 50m
-    LaunchedEffect(displayDistanceKm) {
-        if (displayDistanceKm <= 0.05 && job.status.uppercase() == "ON_THE_WAY") {
-            viewModel.markProviderJobArrived(job)
-        }
-    }
+    // Arrival status transitions are authoritative and must be triggered by the assigned provider
+    // (never by the customer tracking screen) to satisfy backend lifecycle authorization.
 
     Box(
         modifier = Modifier
@@ -599,10 +595,15 @@ fun LiveTrackingMapScreen(
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
-                                val distanceText = if (displayDistanceKm < 0.25) {
-                                    if (language == AppLanguage.URDU) "پہنچ گیا ہے" else "Arriving now"
-                                } else {
-                                    String.format(Locale.US, "~%.1f km %s", displayDistanceKm, if (language == AppLanguage.URDU) "دور" else "away")
+                                val distanceText = when {
+                                    job.status.uppercase() in listOf("ARRIVED", "IN_PROGRESS") ->
+                                        if (language == AppLanguage.URDU) "پہنچ گیا ہے" else "Arrived"
+                                    !hasLiveProviderLocation ->
+                                        if (language == AppLanguage.URDU) "لائیو لوکیشن دستیاب نہیں" else "Location unavailable"
+                                    displayDistanceKm < 0.25 ->
+                                        if (language == AppLanguage.URDU) "پہنچ گیا ہے" else "Arriving now"
+                                    else ->
+                                        String.format(Locale.US, "~%.1f km %s", displayDistanceKm, if (language == AppLanguage.URDU) "دور" else "away")
                                 }
                                 Text(
                                     text = distanceText,
@@ -610,10 +611,11 @@ fun LiveTrackingMapScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = TextSlate
                                 )
-                                val statusLabel = when (job.status.uppercase()) {
-                                    "ON_THE_WAY" -> if (language == AppLanguage.URDU) "راستے میں ہے" else "On the way to your home"
-                                    "ARRIVED" -> if (language == AppLanguage.URDU) "پہنچ گیا ہے" else "Arrived outside"
-                                    "IN_PROGRESS" -> if (language == AppLanguage.URDU) "کام جاری ہے" else "Work in progress"
+                                val statusLabel = when {
+                                    job.status.uppercase() == "ARRIVED" -> if (language == AppLanguage.URDU) "پہنچ گیا ہے" else "Arrived outside"
+                                    job.status.uppercase() == "IN_PROGRESS" -> if (language == AppLanguage.URDU) "کام جاری ہے" else "Work in progress"
+                                    !hasLiveProviderLocation -> if (language == AppLanguage.URDU) "لائیو GPS کا انتظار ہے" else "Waiting for provider GPS..."
+                                    job.status.uppercase() == "ON_THE_WAY" -> if (language == AppLanguage.URDU) "راستے میں ہے" else "On the way to your home"
                                     else -> if (language == AppLanguage.URDU) "بکنگ تصدیق شدہ" else "Booking confirmed"
                                 }
                                 Text(
@@ -630,7 +632,12 @@ fun LiveTrackingMapScreen(
                             color = DeepIndigo.copy(alpha = 0.10f)
                         ) {
                             Text(
-                                text = if (displayDistanceKm < 0.25) "NOW" else "~$displayEtaMins MIN",
+                                text = when {
+                                    job.status.uppercase() in listOf("ARRIVED", "IN_PROGRESS") -> "NOW"
+                                    !hasLiveProviderLocation -> "--"
+                                    displayDistanceKm < 0.25 -> "NOW"
+                                    else -> "~$displayEtaMins MIN"
+                                },
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = DeepIndigo,

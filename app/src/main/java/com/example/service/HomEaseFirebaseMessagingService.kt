@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.launch
 
 class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -21,6 +22,26 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
         const val CHANNEL_OFFERS = "homease_offers"
         const val CHANNEL_STATUS = "homease_status"
         const val CHANNEL_CHAT = "homease_chat"
+        private const val PREFS_NAME = "homease_prefs"
+        private const val KEY_LAST_EVENT_IDS = "recent_fcm_event_ids"
+        private val seenEventIds = java.util.Collections.synchronizedSet(linkedSetOf<String>())
+
+        private fun markEventSeen(context: Context, eventId: String): Boolean {
+            if (eventId.isBlank()) return true
+            if (seenEventIds.contains(eventId)) return false
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val persisted = prefs.getStringSet(KEY_LAST_EVENT_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+            if (persisted.contains(eventId)) {
+                seenEventIds.add(eventId)
+                return false
+            }
+            seenEventIds.add(eventId)
+            persisted.add(eventId)
+            // Keep bounded cache of most recent 100 event IDs
+            val trimmed = persisted.toList().takeLast(100).toSet()
+            prefs.edit().putStringSet(KEY_LAST_EVENT_IDS, trimmed).apply()
+            return true
+        }
 
         fun createNotificationChannels(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -104,9 +125,29 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d(TAG, "New FCM Token generated: $token")
-        val prefs = getSharedPreferences("homease_prefs", Context.MODE_PRIVATE)
+        Log.d(TAG, "New FCM token received")
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString("fcm_token", token).apply()
+
+        // Best-effort sync to Supabase if an authenticated session is already active
+        try {
+            val supabase = com.example.data.remote.HomEaseSupabaseClient.getInstance(applicationContext)
+            val session = supabase.getSession()
+            if (session != null && session.phone.isNotBlank() && supabase.isAuthenticated()) {
+                val role = session.role.ifBlank { "customer" }
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    try {
+                        supabase.registerDeviceToken(
+                            phone = session.phone,
+                            role = role,
+                            fcmToken = token
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Deferred FCM token sync: ${e.message}")
+                    }
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -120,6 +161,11 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
 
         val type = data["type"] ?: "generic"
         val jobId = data["job_id"] ?: ""
+        val eventId = data["event_id"] ?: "${type}:${jobId}:${data["status"] ?: data["offer_id"] ?: remoteMessage.messageId ?: ""}"
+        if (!markEventSeen(applicationContext, eventId)) {
+            Log.d(TAG, "Skipping duplicate FCM notification event: $eventId")
+            return
+        }
         val title = notification?.title ?: data["title"] ?: when (type) {
             "job_ping" -> "New Service Request Nearby!"
             "offer_received" -> "New Offer Received"

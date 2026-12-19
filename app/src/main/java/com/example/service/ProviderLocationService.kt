@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.data.db.AppDatabase
 import com.example.data.db.ProviderLocationEntity
@@ -30,6 +31,7 @@ import com.google.android.gms.location.Priority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,9 +46,17 @@ private const val TAG = "ProviderLocationService"
 private const val CHANNEL_ID = "homease_provider_tracking"
 private const val NOTIFICATION_ID = 4041
 
+enum class LocationTrackingState {
+    IDLE,
+    WAITING_FOR_GPS,
+    LIVE,
+    LAST_KNOWN,
+    UNAVAILABLE
+}
+
 class ProviderLocationService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private var locationCallback: LocationCallback? = null
     private var androidLocationManager: LocationManager? = null
@@ -54,15 +64,13 @@ class ProviderLocationService : Service() {
 
     private var activeJobId: String = ""
     private var activeProviderId: String = ""
-    private var destinationLat: Double = 31.5204
-    private var destinationLng: Double = 74.3587
+    private var destinationLat: Double? = null
+    private var destinationLng: Double? = null
 
-    private var currentLat: Double = 31.5120
-    private var currentLng: Double = 74.3450
-    private var currentBearing: Double = 45.0
-    private var simulationJob: Job? = null
+    private var demoSimulationJob: Job? = null
+    private var isDemoMode: Boolean = false
     @Volatile
-    private var hasRealGps: Boolean = false
+    private var hasLiveFix: Boolean = false
 
     companion object {
         const val ACTION_START = "com.example.service.START_TRACKING"
@@ -71,23 +79,32 @@ class ProviderLocationService : Service() {
         const val EXTRA_PROVIDER_ID = "extra_provider_id"
         const val EXTRA_DEST_LAT = "extra_dest_lat"
         const val EXTRA_DEST_LNG = "extra_dest_lng"
+        /**
+         * Isolated debug-only demo simulation flag. NEVER set during genuine service execution.
+         */
+        const val EXTRA_DEMO_MODE = "extra_demo_mode"
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
+
+        private val _trackingState = MutableStateFlow(LocationTrackingState.IDLE)
+        val trackingState: StateFlow<LocationTrackingState> = _trackingState.asStateFlow()
 
         fun start(
             context: Context,
             jobId: String,
             providerId: String,
-            destLat: Double = 31.5204,
-            destLng: Double = 74.3587
+            destLat: Double? = null,
+            destLng: Double? = null,
+            demoMode: Boolean = false
         ) {
             val intent = Intent(context, ProviderLocationService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_JOB_ID, jobId)
                 putExtra(EXTRA_PROVIDER_ID, providerId)
-                putExtra(EXTRA_DEST_LAT, destLat)
-                putExtra(EXTRA_DEST_LNG, destLng)
+                if (destLat != null) putExtra(EXTRA_DEST_LAT, destLat)
+                if (destLng != null) putExtra(EXTRA_DEST_LNG, destLng)
+                putExtra(EXTRA_DEMO_MODE, BuildConfig.DEBUG && demoMode)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -100,7 +117,12 @@ class ProviderLocationService : Service() {
             val intent = Intent(context, ProviderLocationService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                _isServiceRunning.value = false
+                _trackingState.value = LocationTrackingState.IDLE
+            }
         }
     }
 
@@ -111,70 +133,81 @@ class ProviderLocationService : Service() {
         createNotificationChannel()
     }
 
-    private fun applyRealGpsLocation(loc: Location) {
-        if (!hasRealGps) {
-            hasRealGps = true
-            simulationJob?.cancel()
-            simulationJob = null
-            Log.d(TAG, "Real GPS acquired (${loc.latitude}, ${loc.longitude}) — simulation disabled")
+    private fun handleRealGpsLocation(loc: Location, isLastKnown: Boolean) {
+        if (!isLastKnown) {
+            hasLiveFix = true
+            _trackingState.value = LocationTrackingState.LIVE
+        } else if (!hasLiveFix) {
+            _trackingState.value = LocationTrackingState.LAST_KNOWN
         }
-        currentLat = loc.latitude
-        currentLng = loc.longitude
-        currentBearing = if (loc.hasBearing()) {
+        val bearing = if (loc.hasBearing()) {
             loc.bearing.toDouble()
+        } else if (destinationLat != null && destinationLng != null) {
+            calculateBearing(loc.latitude, loc.longitude, destinationLat!!, destinationLng!!)
         } else {
-            calculateBearing(currentLat, currentLng, destinationLat, destinationLng)
+            null
         }
-        uploadLocation(currentLat, currentLng, currentBearing)
+        uploadLocation(loc.latitude, loc.longitude, bearing)
     }
 
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action
-        if (action == ACTION_STOP) {
-            stopTracking()
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopTracking()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                activeJobId = intent.getStringExtra(EXTRA_JOB_ID) ?: ""
+                activeProviderId = intent.getStringExtra(EXTRA_PROVIDER_ID) ?: ""
+                destinationLat = if (intent.hasExtra(EXTRA_DEST_LAT)) intent.getDoubleExtra(EXTRA_DEST_LAT, 0.0) else null
+                destinationLng = if (intent.hasExtra(EXTRA_DEST_LNG)) intent.getDoubleExtra(EXTRA_DEST_LNG, 0.0) else null
+                isDemoMode = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEMO_MODE, false)
+                hasLiveFix = false
+                _trackingState.value = LocationTrackingState.WAITING_FOR_GPS
 
-        if (action == ACTION_START) {
-            activeJobId = intent.getStringExtra(EXTRA_JOB_ID) ?: ""
-            activeProviderId = intent.getStringExtra(EXTRA_PROVIDER_ID) ?: "provider_1"
-            destinationLat = intent.getDoubleExtra(EXTRA_DEST_LAT, 31.5204)
-            destinationLng = intent.getDoubleExtra(EXTRA_DEST_LNG, 74.3587)
-            hasRealGps = false
-
-            // Fallback initial position ~1.2km from destination (overridden immediately if real GPS is available)
-            currentLat = destinationLat - 0.0110
-            currentLng = destinationLng - 0.0090
-            currentBearing = calculateBearing(currentLat, currentLng, destinationLat, destinationLng)
-
-            // 1. Check standard LocationManager last known GPS first (works on both Play Services & non-Play devices/emulators)
-            try {
-                val lmLoc = listOfNotNull(
-                    androidLocationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER),
-                    androidLocationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                ).maxByOrNull { it.time }
-                if (lmLoc != null) {
-                    applyRealGpsLocation(lmLoc)
+                startForegroundNotification()
+                if (isDemoMode) {
+                    Log.w(TAG, "Starting ISOLATED DEBUG DEMO GPS simulation for job=$activeJobId")
+                    startIsolatedDemoSimulation()
+                } else {
+                    checkLastKnownLocation()
+                    startRealLocationUpdates()
                 }
-            } catch (_: Exception) {}
-
-            // 2. Also query FusedLocationProviderClient last location
-            try {
-                fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        applyRealGpsLocation(loc)
-                    }
-                }
-            } catch (_: Exception) {}
-
-            startForegroundNotification()
-            startLocationUpdates()
-            _isServiceRunning.value = true
+                _isServiceRunning.value = true
+            }
         }
-
         return START_STICKY
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun checkLastKnownLocation() {
+        var foundLastKnown = false
+        try {
+            val lmLoc = listOfNotNull(
+                androidLocationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER),
+                androidLocationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            ).maxByOrNull { it.time }
+            if (lmLoc != null) {
+                foundLastKnown = true
+                handleRealGpsLocation(lmLoc, isLastKnown = true)
+            }
+        } catch (_: Exception) {}
+
+        try {
+            fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                if (loc != null && !hasLiveFix) {
+                    handleRealGpsLocation(loc, isLastKnown = true)
+                } else if (loc == null && !foundLastKnown && !hasLiveFix) {
+                    _trackingState.value = LocationTrackingState.UNAVAILABLE
+                }
+            }
+        } catch (_: Exception) {
+            if (!foundLastKnown) {
+                _trackingState.value = LocationTrackingState.UNAVAILABLE
+            }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -202,9 +235,15 @@ class ProviderLocationService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val subtitle = if (isDemoMode) {
+            "DEMO mode location sharing active for job #$activeJobId"
+        } else {
+            "Sharing your live GPS location with the customer"
+        }
+
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("HomEase Live Tracking Active")
-            .setContentText("Sharing your live location with the customer for job #$activeJobId")
+            .setContentText(subtitle)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
@@ -224,7 +263,9 @@ class ProviderLocationService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startLocationUpdates() {
+    private fun startRealLocationUpdates() {
+        var anyListenerRegistered = false
+
         val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 6000L)
             .setMinUpdateIntervalMillis(4000L)
             .setMaxUpdateDelayMillis(8000L)
@@ -233,7 +274,7 @@ class ProviderLocationService : Service() {
         locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                applyRealGpsLocation(loc)
+                handleRealGpsLocation(loc, isLastKnown = false)
             }
         }
 
@@ -243,14 +284,14 @@ class ProviderLocationService : Service() {
                 locationCallback as LocationCallback,
                 Looper.getMainLooper()
             )
+            anyListenerRegistered = true
         } catch (e: Exception) {
             Log.w(TAG, "Fused location updates unavailable: ${e.message}")
         }
 
-        // Also register native LocationManager GPS listener so devices without Google Play Services stream real GPS
         try {
             val listener = LocationListener { loc ->
-                applyRealGpsLocation(loc)
+                handleRealGpsLocation(loc, isLastKnown = false)
             }
             androidLocationListener = listener
             if (androidLocationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
@@ -261,39 +302,38 @@ class ProviderLocationService : Service() {
                     listener,
                     Looper.getMainLooper()
                 )
+                anyListenerRegistered = true
             }
         } catch (e: Exception) {
             Log.w(TAG, "LocationManager GPS listener unavailable: ${e.message}")
         }
 
-        // Only start fallback simulation if no real GPS was found yet
-        if (!hasRealGps) {
-            startSimulationProgress()
+        if (!anyListenerRegistered && !hasLiveFix && _trackingState.value == LocationTrackingState.WAITING_FOR_GPS) {
+            _trackingState.value = LocationTrackingState.UNAVAILABLE
         }
     }
 
-    private fun startSimulationProgress() {
-        simulationJob?.cancel()
-        simulationJob = serviceScope.launch {
-            // Upsert initial position
-            uploadLocation(currentLat, currentLng, currentBearing)
-
+    /**
+     * Strictly isolated debug-only demo simulation (never reachable in release builds or normal execution).
+     */
+    private fun startIsolatedDemoSimulation() {
+        val dLatTarget = destinationLat ?: return
+        val dLngTarget = destinationLng ?: return
+        var simLat = dLatTarget - 0.0110
+        var simLng = dLngTarget - 0.0090
+        demoSimulationJob?.cancel()
+        demoSimulationJob = serviceScope.launch {
             while (isActive) {
-                delay(6000L) // updates every 6 seconds (within 5-8s spec)
-
-                // Smoothly step towards destination
-                val dLat = destinationLat - currentLat
-                val dLng = destinationLng - currentLng
+                val dLat = dLatTarget - simLat
+                val dLng = dLngTarget - simLng
                 val distance = Math.hypot(dLat, dLng)
-
                 if (distance > 0.0003) {
                     val stepRatio = (0.0008 / distance).coerceAtMost(0.25)
-                    currentLat += dLat * stepRatio
-                    currentLng += dLng * stepRatio
-                    currentBearing = calculateBearing(currentLat, currentLng, destinationLat, destinationLng)
+                    simLat += dLat * stepRatio
+                    simLng += dLng * stepRatio
                 }
-
-                uploadLocation(currentLat, currentLng, currentBearing)
+                uploadLocation(simLat, simLng, calculateBearing(simLat, simLng, dLatTarget, dLngTarget))
+                delay(6000L)
             }
         }
     }
@@ -302,7 +342,6 @@ class ProviderLocationService : Service() {
         if (activeJobId.isBlank()) return
         serviceScope.launch {
             try {
-                // 1. Upsert to Supabase
                 val supabase = HomEaseSupabaseClient.getInstance(applicationContext)
                 supabase.upsertProviderLocation(
                     jobId = activeJobId,
@@ -312,7 +351,6 @@ class ProviderLocationService : Service() {
                     heading = heading
                 )
 
-                // 2. Cache in local Room DB for zero-latency local reactivity
                 val db = AppDatabase.getDatabase(applicationContext)
                 db.providerLocationDao().upsertLocation(
                     ProviderLocationEntity(
@@ -331,10 +369,10 @@ class ProviderLocationService : Service() {
     }
 
     private fun stopTracking() {
-        simulationJob?.cancel()
-        simulationJob = null
+        demoSimulationJob?.cancel()
+        demoSimulationJob = null
         locationCallback?.let {
-            fusedLocationClient.removeLocationUpdates(it)
+            try { fusedLocationClient.removeLocationUpdates(it) } catch (_: Exception) {}
         }
         locationCallback = null
         androidLocationListener?.let {
@@ -342,7 +380,10 @@ class ProviderLocationService : Service() {
         }
         androidLocationListener = null
         _isServiceRunning.value = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        _trackingState.value = LocationTrackingState.IDLE
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
@@ -357,7 +398,6 @@ class ProviderLocationService : Service() {
         val lon1 = Math.toRadians(startLng)
         val lat2 = Math.toRadians(endLat)
         val lon2 = Math.toRadians(endLng)
-
         val dLon = lon2 - lon1
         val y = sin(dLon) * cos(lat2)
         val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)

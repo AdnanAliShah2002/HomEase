@@ -96,6 +96,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val firebasePhoneAuthService = FirebasePhoneAuthService(application)
     private var firebaseVerificationId: String? = null
     private var firebaseResendToken: PhoneAuthProvider.ForceResendingToken? = null
+    // Monotonic attempt token prevents stale/concurrent OTP callbacks from authenticating the wrong session
+    private val authAttemptSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var pendingClientRequestId: String? = null
     private val providerRemoteService = ProviderRemoteService(application)
     private val supabaseClient = HomEaseSupabaseClient.getInstance(application)
     private val categoryDetectionService = CategoryDetectionRemoteService()
@@ -331,19 +335,16 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             return false
         }
 
-        // Category match (if provider has configured categories)
+        // Category match using centralized ServiceCatalog normalization (supports legacy aliases)
         val providerCategories = user.categoriesCsv
             .split(",")
-            .map { it.trim().lowercase() }
+            .map { com.example.data.model.ServiceCatalog.normalizeCategoryId(it) }
             .filter { it.isNotBlank() }
         if (providerCategories.isNotEmpty()) {
-            val jobCatId = job.categoryId.trim().lowercase()
-            val jobCatTitle = job.categoryTitle.trim().lowercase()
+            val jobCatId = com.example.data.model.ServiceCatalog.normalizeCategoryId(job.categoryId)
+            val jobCatTitle = com.example.data.model.ServiceCatalog.normalizeCategoryId(job.categoryTitle)
             val categoryMatched = providerCategories.any { cat ->
-                cat == jobCatId || cat == jobCatTitle ||
-                    jobCatTitle.contains(cat) || cat.contains(jobCatId) ||
-                    (cat == "dry_cleaning" && (jobCatId.contains("laundry") || jobCatTitle.contains("laundry"))) ||
-                    (cat == "ac_repair" && (jobCatId.contains("ac") || jobCatTitle.contains("ac")))
+                cat == jobCatId || cat == jobCatTitle
             }
             if (!categoryMatched) {
                 android.util.Log.d(
@@ -697,6 +698,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun onSendCode(phone: String, activity: Activity) {
         val formattedPhone = OtpRemoteService.normalizePhone(phone)
+        val attemptId = authAttemptSeq.incrementAndGet()
         _currentPhoneNumber.value = formattedPhone
         _isSendingOtp.value = true
         _otpSendError.value = null
@@ -709,9 +711,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 activity = activity,
                 phone = formattedPhone,
                 onLateAutoVerified = { credential ->
-                    completeFirebaseCredentialSignIn(credential, formattedPhone)
+                    if (authAttemptSeq.get() == attemptId) {
+                        completeFirebaseCredentialSignIn(credential, formattedPhone, attemptId)
+                    }
                 }
             )
+            if (authAttemptSeq.get() != attemptId) return@launch
             _isSendingOtp.value = false
             when (startResult) {
                 is PhoneAuthStartResult.CodeSent -> {
@@ -721,7 +726,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     _currentDestination.value = AppNavDestination.OTP_VERIFICATION
                 }
                 is PhoneAuthStartResult.AutoVerified -> {
-                    completeFirebaseCredentialSignIn(startResult.credential, formattedPhone)
+                    completeFirebaseCredentialSignIn(startResult.credential, formattedPhone, attemptId)
                 }
                 is PhoneAuthStartResult.Failed -> {
                     _otpSendError.value = startResult.message
@@ -732,6 +737,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun resendOtpCode(activity: Activity) {
         val phone = OtpRemoteService.normalizePhone(_currentPhoneNumber.value)
+        val attemptId = authAttemptSeq.incrementAndGet()
         _isSendingOtp.value = true
         _otpVerifyError.value = null
         viewModelScope.launch {
@@ -740,9 +746,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 phone = phone,
                 forceResendingToken = firebaseResendToken,
                 onLateAutoVerified = { credential ->
-                    completeFirebaseCredentialSignIn(credential, phone)
+                    if (authAttemptSeq.get() == attemptId) {
+                        completeFirebaseCredentialSignIn(credential, phone, attemptId)
+                    }
                 }
             )
+            if (authAttemptSeq.get() != attemptId) return@launch
             _isSendingOtp.value = false
             when (startResult) {
                 is PhoneAuthStartResult.CodeSent -> {
@@ -750,7 +759,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     firebaseResendToken = startResult.resendToken
                 }
                 is PhoneAuthStartResult.AutoVerified -> {
-                    completeFirebaseCredentialSignIn(startResult.credential, phone)
+                    completeFirebaseCredentialSignIn(startResult.credential, phone, attemptId)
                 }
                 is PhoneAuthStartResult.Failed -> {
                     _otpVerifyError.value = startResult.message
@@ -759,13 +768,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun completeFirebaseCredentialSignIn(credential: PhoneAuthCredential, phone: String) {
-        if (_isVerifyingOtp.value) return
+    private fun completeFirebaseCredentialSignIn(
+        credential: PhoneAuthCredential,
+        phone: String,
+        attemptId: Long = authAttemptSeq.get()
+    ) {
+        if (_isVerifyingOtp.value || authAttemptSeq.get() != attemptId) return
         _isVerifyingOtp.value = true
         _otpSendError.value = null
         _otpVerifyError.value = null
         viewModelScope.launch {
             val result = firebasePhoneAuthService.signInWithCredentialAndExchange(credential, phone)
+            if (authAttemptSeq.get() != attemptId) return@launch
             _isVerifyingOtp.value = false
             if (result.isSuccess) {
                 completeVerifiedLogin(phone, result.getOrThrow())
@@ -783,14 +797,17 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     fun onOtpVerified(code: String) {
         val phone = OtpRemoteService.normalizePhone(_currentPhoneNumber.value)
         val verificationId = firebaseVerificationId
+        val attemptId = authAttemptSeq.get()
         if (verificationId.isNullOrBlank()) {
             _otpVerifyError.value = "Verification session expired. Please request a new SMS code."
             return
         }
+        if (_isVerifyingOtp.value) return
         _isVerifyingOtp.value = true
         _otpVerifyError.value = null
         viewModelScope.launch {
             val result = firebasePhoneAuthService.signInWithCodeAndExchange(verificationId, code, phone)
+            if (authAttemptSeq.get() != attemptId) return@launch
             _isVerifyingOtp.value = false
             if (result.isSuccess) {
                 completeVerifiedLogin(phone, result.getOrThrow())
@@ -843,8 +860,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
                     if (isProviderRegistered) {
                         // Provider has registered profile; sync status from remote if available
+                        // Never default an unverified provider to APPROVED on the client
                         val remoteStatus = remoteProviderProfile?.optString("status")?.uppercase()
-                        val currentStatus = remoteStatus ?: localUser?.status ?: "APPROVED"
+                        val currentStatus = remoteStatus ?: localUser?.status ?: "PENDING"
 
                         // Map remote profile fields (bio, years_of_experience, service_categories, shop_name, etc.)
                         val remoteCategories = remoteProviderProfile?.optJSONArray("service_categories")?.let { arr ->
@@ -1051,15 +1069,20 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun confirmSessionExpiredSignIn() {
+        authAttemptSeq.incrementAndGet()
+        ProviderLocationService.stop(getApplication())
         supabaseClient.acknowledgeSessionExpired()
         firebasePhoneAuthService.signOut()
         firebaseVerificationId = null
         firebaseResendToken = null
+        _isSendingOtp.value = false
+        _isVerifyingOtp.value = false
         _sessionExpiredMessage.value = null
         _requestSubmissionError.value = null
         _providerActionError.value = null
         _otpSendError.value = null
         _otpVerifyError.value = null
+        _activeChatJob.value = null
         sessionManager.clearSession()
         supabaseClient.clearSession()
         acknowledgedJobWonIds.clear()
@@ -1072,11 +1095,19 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun logout() {
+        authAttemptSeq.incrementAndGet()
+        ProviderLocationService.stop(getApplication())
         supabaseClient.acknowledgeSessionExpired()
         firebasePhoneAuthService.signOut()
         firebaseVerificationId = null
         firebaseResendToken = null
+        _isSendingOtp.value = false
+        _isVerifyingOtp.value = false
         _sessionExpiredMessage.value = null
+        _activeChatJob.value = null
+        _activeLiveRequest.value = null
+        _trackingJob.value = null
+        _fullscreenPingJob.value = null
         sessionManager.clearSession()
         supabaseClient.clearSession()
         acknowledgedJobWonIds.clear()
@@ -1723,6 +1754,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).parse(iso.take(19))?.time
             } catch (_: Exception) { null }
         } else null
+        val bookingType = obj.optString("booking_type", "custom_quote").ifBlank { "custom_quote" }
+        val diagnosticFeeRs = obj.optInt("diagnostic_fee_rs", 0)
+        val quotedRepairPriceRs = if (obj.has("quoted_repair_price_rs") && !obj.isNull("quoted_repair_price_rs")) obj.optInt("quoted_repair_price_rs") else null
+        val quoteApprovedAt = if (obj.has("quote_approved_at") && !obj.isNull("quote_approved_at")) parseIsoOrNow(obj.optString("quote_approved_at")) else null
 
         return ServiceRequestEntity(
             id = 0,
@@ -1745,7 +1780,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             lng = lng,
             cancelledBy = cancelledBy,
             cancellationReason = cancellationReason,
-            cancelledAt = cancelledAt
+            cancelledAt = cancelledAt,
+            bookingType = bookingType,
+            diagnosticFeeRs = diagnosticFeeRs,
+            quotedRepairPriceRs = quotedRepairPriceRs,
+            quoteApprovedAt = quoteApprovedAt
         )
     }
 
@@ -1778,23 +1817,28 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun submitServiceRequest(request: ServiceRequestEntity) {
+        if (_isSubmittingRequest.value) return
+        val clientRequestId = pendingClientRequestId ?: UUID.randomUUID().toString().also { pendingClientRequestId = it }
         viewModelScope.launch {
             _isSubmittingRequest.value = true
             _requestSubmissionError.value = null
 
-            // 1. Primary write to Supabase must happen first and be awaited
+            // 1. Primary write to Supabase must happen first and be awaited (with idempotency key)
             val createResult = supabaseClient.createJob(
                 customerPhone = request.customerPhone,
                 customerName = request.customerName,
                 category = request.categoryTitle,
-                categoryId = request.categoryId,
+                categoryId = com.example.data.model.ServiceCatalog.normalizeCategoryId(request.categoryId),
                 serviceTitle = request.serviceTitle,
                 description = request.description,
                 cityArea = request.cityArea,
                 fullAddress = request.fullAddress,
                 budgetRs = request.budgetRs,
                 lat = request.lat,
-                lng = request.lng
+                lng = request.lng,
+                bookingType = request.bookingType,
+                diagnosticFeeRs = request.diagnosticFeeRs,
+                clientRequestId = clientRequestId
             )
 
             // 2. If the Supabase write fails, show an accurate error and DO NOT fall back to local-only
@@ -1809,6 +1853,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
 
+            pendingClientRequestId = null
             val remoteJobId = createResult.getOrThrow()
 
             // 3. Only save to local Room cache AFTER successful Supabase write
@@ -2061,41 +2106,50 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Provider taps "On the way":
-     * - Changes job status to ON_THE_WAY
-     * - Launches ProviderLocationService (Foreground Service with persistent notification)
-     * - Updates Supabase status and status_updated_at
+     * Authoritative backend-first lifecycle transitions.
+     * Room is only updated AFTER Supabase confirms the transition succeeded.
      */
     fun startProviderJobTrip(job: ServiceRequestEntity) {
         viewModelScope.launch {
-            val remoteId = job.remoteId ?: job.id.toString()
+            val remoteId = job.remoteId ?: return@launch
+            _providerActionError.value = null
+            val remoteRes = supabaseClient.updateJobStatus(remoteId, "on_the_way")
+            if (remoteRes.isFailure) {
+                _providerActionError.value = formatActionError(
+                    "Could not start trip",
+                    remoteRes.exceptionOrNull(),
+                    "Server rejected status update"
+                )
+                return@launch
+            }
             repository.markJobOnTheWay(job.id)
-            supabaseClient.updateJobStatus(remoteId, "on_the_way")
-            val pPhone = job.selectedProviderPhone ?: _currentPhoneNumber.value
+            val pId = supabaseClient.getSession()?.userId ?: (job.selectedProviderPhone ?: _currentPhoneNumber.value)
             ProviderLocationService.start(
                 context = getApplication(),
                 jobId = remoteId,
-                providerId = pPhone,
-                destLat = job.lat ?: 33.6844,
-                destLng = job.lng ?: 73.0479
+                providerId = pId,
+                destLat = job.lat,
+                destLng = job.lng
             )
         }
     }
 
-    /**
-     * Provider taps "Arrived":
-     * - Changes job status to ARRIVED
-     * - Stops ProviderLocationService
-     * - Updates Supabase status and status_updated_at
-     */
     fun markProviderJobArrived(job: ServiceRequestEntity) {
         viewModelScope.launch {
-            val remoteId = job.remoteId ?: job.id.toString()
-            repository.markJobArrived(job.id)
-            supabaseClient.updateJobStatus(remoteId, "arrived")
+            val remoteId = job.remoteId ?: return@launch
+            _providerActionError.value = null
+            val remoteRes = supabaseClient.updateJobStatus(remoteId, "arrived")
+            if (remoteRes.isFailure) {
+                _providerActionError.value = formatActionError(
+                    "Could not mark arrival",
+                    remoteRes.exceptionOrNull(),
+                    "Server rejected status update"
+                )
+                return@launch
+            }
             ProviderLocationService.stop(getApplication())
+            repository.markJobArrived(job.id)
 
-            // Alert customer via chat message and notification event
             val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
             supabaseClient.sendJobMessage(
                 remoteId,
@@ -2113,61 +2167,85 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /**
-     * Provider taps "Start Job":
-     * - Changes job status to IN_PROGRESS
-     * - Updates Supabase status and status_updated_at
-     */
     fun startProviderJobWork(job: ServiceRequestEntity) {
         viewModelScope.launch {
-            val remoteId = job.remoteId ?: job.id.toString()
-            repository.markJobInProgress(job.id)
-            supabaseClient.updateJobStatus(remoteId, "in_progress")
+            val remoteId = job.remoteId ?: return@launch
+            _providerActionError.value = null
+            val remoteRes = supabaseClient.updateJobStatus(remoteId, "in_progress")
+            if (remoteRes.isFailure) {
+                _providerActionError.value = formatActionError(
+                    "Could not start work",
+                    remoteRes.exceptionOrNull(),
+                    "Server rejected status update"
+                )
+                return@launch
+            }
             ProviderLocationService.stop(getApplication())
+            repository.markJobInProgress(job.id)
         }
     }
 
     fun completeActiveJob(jobId: Long) {
         viewModelScope.launch {
-            val job = repository.getRequestById(jobId)
-            val remoteId = job?.remoteId ?: jobId.toString()
+            val job = repository.getRequestById(jobId) ?: return@launch
+            val remoteId = job.remoteId ?: return@launch
+            _providerActionError.value = null
+            val remoteRes = supabaseClient.updateJobStatus(remoteId, "awaiting_customer_confirmation")
+            if (remoteRes.isFailure) {
+                _providerActionError.value = formatActionError(
+                    "Could not mark job complete",
+                    remoteRes.exceptionOrNull(),
+                    "Server rejected status update"
+                )
+                return@launch
+            }
             ProviderLocationService.stop(getApplication())
             repository.markJobAwaitingConfirmation(jobId)
-            supabaseClient.updateJobStatus(remoteId, "awaiting_customer_confirmation")
         }
     }
 
     fun submitCustomerRating(jobId: Long, rating: Int, comment: String) {
         viewModelScope.launch {
-            val localJob = repository.getRequestById(jobId)
-            repository.completeJobWithRating(jobId, rating, comment)
+            val localJob = repository.getRequestById(jobId) ?: return@launch
+            val remoteId = localJob.remoteId ?: return@launch
+            _requestSubmissionError.value = null
 
-            // Sync completion & rating to Supabase so jobs.status='completed' and job_ratings row are persisted
-            val remoteId = localJob?.remoteId
-            if (!remoteId.isNullOrBlank()) {
-                supabaseClient.updateJobStatus(remoteId, "completed")
-                try {
-                    val customerId = supabaseClient.getSession()?.userId.orEmpty()
-                    val remoteJob = supabaseClient.getJobById(remoteId).getOrNull()
-                    val providerId = remoteJob?.optString("provider_id")?.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
-                    if (customerId.isNotBlank() && providerId.isNotBlank()) {
-                        val ratingRes = supabaseClient.submitJobRating(
-                            jobId = remoteId,
-                            customerId = customerId,
-                            providerId = providerId,
-                            rating = rating,
-                            comment = comment
-                        )
-                        if (ratingRes.isFailure) {
-                            android.util.Log.w("HomeaseViewModel", "Remote rating sync failed: ${ratingRes.exceptionOrNull()?.message}")
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.w("HomeaseViewModel", "Error syncing customer rating to Supabase", e)
-                }
+            val statusRes = supabaseClient.updateJobStatus(remoteId, "completed")
+            if (statusRes.isFailure) {
+                _requestSubmissionError.value = formatActionError(
+                    "Could not confirm completion",
+                    statusRes.exceptionOrNull(),
+                    "Server rejected completion update"
+                )
+                return@launch
             }
 
-            // Refresh current user if provider is the current user
+            try {
+                val customerId = supabaseClient.getSession()?.userId.orEmpty()
+                val remoteJob = supabaseClient.getJobById(remoteId).getOrNull()
+                val providerId = remoteJob?.optString("provider_id")?.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+                if (customerId.isNotBlank() && providerId.isNotBlank()) {
+                    val ratingRes = supabaseClient.submitJobRating(
+                        jobId = remoteId,
+                        customerId = customerId,
+                        providerId = providerId,
+                        rating = rating,
+                        comment = comment
+                    )
+                    if (ratingRes.isFailure) {
+                        _requestSubmissionError.value = formatActionError(
+                            "Job completed, but rating failed to save",
+                            ratingRes.exceptionOrNull(),
+                            "Duplicate or rejected rating"
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("HomeaseViewModel", "Error syncing customer rating to Supabase", e)
+            }
+
+            repository.completeJobWithRating(jobId, rating, comment)
+
             val phone = _currentPhoneNumber.value
             val updated = repository.getUser(phone)
             if (updated != null) {
@@ -2178,18 +2256,36 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun reportCustomerIssue(jobId: Long, category: String, description: String) {
         viewModelScope.launch {
+            val localJob = repository.getRequestById(jobId) ?: return@launch
+            val remoteId = localJob.remoteId ?: return@launch
+            val role = if (_activeRole.value == UserRole.PROVIDER) "provider" else "customer"
+            val disputeRes = supabaseClient.reportJobDispute(remoteId, role, category, description)
+            if (disputeRes.isFailure) {
+                _requestSubmissionError.value = formatActionError(
+                    "Could not submit issue report",
+                    disputeRes.exceptionOrNull(),
+                    "Server rejected dispute"
+                )
+                return@launch
+            }
             repository.reportJobIssue(jobId, category, description)
         }
     }
 
     fun autoCompleteJobWithoutRating(jobId: Long) {
         viewModelScope.launch {
-            val localJob = repository.getRequestById(jobId)
-            repository.autoCompleteJobWithoutRating(jobId)
-            val remoteId = localJob?.remoteId
-            if (!remoteId.isNullOrBlank()) {
-                supabaseClient.updateJobStatus(remoteId, "completed")
+            val localJob = repository.getRequestById(jobId) ?: return@launch
+            val remoteId = localJob.remoteId ?: return@launch
+            val statusRes = supabaseClient.updateJobStatus(remoteId, "completed")
+            if (statusRes.isFailure) {
+                _requestSubmissionError.value = formatActionError(
+                    "Could not auto-complete booking",
+                    statusRes.exceptionOrNull(),
+                    "Server rejected completion update"
+                )
+                return@launch
             }
+            repository.autoCompleteJobWithoutRating(jobId)
         }
     }
 
@@ -2197,32 +2293,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val remoteId = job.remoteId
             val localId = job.id
+            _requestSubmissionError.value = null
 
-            // End voice call if active
-            val currentCall = agoraVoiceManager.callState.value
-            if (currentCall !is CallState.Idle) {
-                endVoiceCall()
-            }
-
-            // 1. Update Room DB
-            if (localId > 0) {
-                repository.cancelJob(localId, cancelledBy = "customer", reason = reason)
-            }
             if (!remoteId.isNullOrBlank()) {
-                repository.cancelJobByRemoteId(remoteId, cancelledBy = "customer", reason = reason)
-            }
-
-            // 2. Clear customer active/tracking states
-            if (_activeLiveRequest.value?.id == localId || _activeLiveRequest.value?.remoteId == remoteId) {
-                _activeLiveRequest.value = null
-            }
-            if (_trackingJob.value?.id == localId || _trackingJob.value?.remoteId == remoteId) {
-                _trackingJob.value = null
-            }
-
-            // 3. Update Supabase
-            if (!remoteId.isNullOrBlank()) {
-                supabaseClient.cancelJob(remoteId, cancelledBy = "customer", cancellationReason = reason)
+                val cancelRes = supabaseClient.cancelJob(remoteId, cancelledBy = "customer", cancellationReason = reason)
+                if (cancelRes.isFailure) {
+                    _requestSubmissionError.value = formatActionError(
+                        "Could not cancel booking",
+                        cancelRes.exceptionOrNull(),
+                        "Server rejected cancellation"
+                    )
+                    return@launch
+                }
                 val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
                 supabaseClient.sendJobMessage(
                     jobId = remoteId,
@@ -2232,12 +2314,29 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
 
-            // Terminate customer watchers
+            val currentCall = agoraVoiceManager.callState.value
+            if (currentCall !is CallState.Idle) {
+                endVoiceCall()
+            }
+
+            if (localId > 0) {
+                repository.cancelJob(localId, cancelledBy = "customer", reason = reason)
+            }
+            if (!remoteId.isNullOrBlank()) {
+                repository.cancelJobByRemoteId(remoteId, cancelledBy = "customer", reason = reason)
+            }
+
+            if (_activeLiveRequest.value?.id == localId || _activeLiveRequest.value?.remoteId == remoteId) {
+                _activeLiveRequest.value = null
+            }
+            if (_trackingJob.value?.id == localId || _trackingJob.value?.remoteId == remoteId) {
+                _trackingJob.value = null
+            }
+
             customerJobRealtimeChannel?.unsubscribe()
             customerJobRealtimeJob?.cancel()
             customerJobPollingJob?.cancel()
 
-            // Navigate back to customer home
             _currentDestination.value = AppNavDestination.CUSTOMER_HOME
         }
     }
@@ -2246,35 +2345,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val remoteId = job.remoteId
             val localId = job.id
+            _providerActionError.value = null
 
-            // End voice call if active
-            val currentCall = agoraVoiceManager.callState.value
-            if (currentCall !is CallState.Idle) {
-                endVoiceCall()
-            }
-
-            // Stop location service if running
-            ProviderLocationService.stop(getApplication())
-
-            // 1. Update Room DB
-            if (localId > 0) {
-                repository.cancelJob(localId, cancelledBy = "provider", reason = reason)
-            }
             if (!remoteId.isNullOrBlank()) {
-                repository.cancelJobByRemoteId(remoteId, cancelledBy = "provider", reason = reason)
-            }
-
-            // 2. Clear ping / won confirmations
-            if (_fullscreenPingJob.value?.id == localId || _fullscreenPingJob.value?.remoteId == remoteId) {
-                _fullscreenPingJob.value = null
-            }
-            if (_providerJobWonConfirmation.value?.id == localId || _providerJobWonConfirmation.value?.remoteId == remoteId) {
-                _providerJobWonConfirmation.value = null
-            }
-
-            // 3. Update Supabase
-            if (!remoteId.isNullOrBlank()) {
-                supabaseClient.cancelJob(remoteId, cancelledBy = "provider", cancellationReason = reason)
+                val cancelRes = supabaseClient.cancelJob(remoteId, cancelledBy = "provider", cancellationReason = reason)
+                if (cancelRes.isFailure) {
+                    _providerActionError.value = formatActionError(
+                        "Could not cancel job",
+                        cancelRes.exceptionOrNull(),
+                        "Server rejected cancellation"
+                    )
+                    return@launch
+                }
                 val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
                 supabaseClient.sendJobMessage(
                     jobId = remoteId,
@@ -2282,6 +2364,27 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     senderType = "provider",
                     messageText = "🚫 Booking cancelled by provider. Reason: $reason"
                 )
+            }
+
+            val currentCall = agoraVoiceManager.callState.value
+            if (currentCall !is CallState.Idle) {
+                endVoiceCall()
+            }
+
+            ProviderLocationService.stop(getApplication())
+
+            if (localId > 0) {
+                repository.cancelJob(localId, cancelledBy = "provider", reason = reason)
+            }
+            if (!remoteId.isNullOrBlank()) {
+                repository.cancelJobByRemoteId(remoteId, cancelledBy = "provider", reason = reason)
+            }
+
+            if (_fullscreenPingJob.value?.id == localId || _fullscreenPingJob.value?.remoteId == remoteId) {
+                _fullscreenPingJob.value = null
+            }
+            if (_providerJobWonConfirmation.value?.id == localId || _providerJobWonConfirmation.value?.remoteId == remoteId) {
+                _providerJobWonConfirmation.value = null
             }
         }
     }

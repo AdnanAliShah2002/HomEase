@@ -271,7 +271,6 @@ class FirebasePhoneAuthService(
         try {
             val payload = JSONObject().apply {
                 put("idToken", firebaseIdToken)
-                put("phone", OtpRemoteService.normalizePhone(phone))
             }.toString()
 
             val request = Request.Builder()

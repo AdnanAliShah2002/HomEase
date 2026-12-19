@@ -30,61 +30,52 @@ class AiCategoryDetectionTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `verify all 7 categories map correctly from edge function category names to app category ids`() {
-        assertEquals("dry_cleaning", CategoryDetectionRemoteService.mapCategoryToId("Laundry & Ironing"))
-        assertEquals("cleaning", CategoryDetectionRemoteService.mapCategoryToId("Home Cleaning"))
-        assertEquals("ac_repair", CategoryDetectionRemoteService.mapCategoryToId("AC Servicing"))
-        assertEquals("car_care", CategoryDetectionRemoteService.mapCategoryToId("Car Care/Wash"))
+    fun `verify all 4 active verticals and legacy aliases map correctly to app category ids`() {
+        assertEquals("plumbing", CategoryDetectionRemoteService.mapCategoryToId("Plumbing & Water"))
         assertEquals("plumbing", CategoryDetectionRemoteService.mapCategoryToId("Plumbing"))
+        assertEquals("electrical", CategoryDetectionRemoteService.mapCategoryToId("Electrical & Power"))
         assertEquals("electrical", CategoryDetectionRemoteService.mapCategoryToId("Electrical"))
+        assertEquals("ac_repair", CategoryDetectionRemoteService.mapCategoryToId("AC & Climate"))
+        assertEquals("ac_repair", CategoryDetectionRemoteService.mapCategoryToId("AC Servicing"))
         assertEquals("appliance_repair", CategoryDetectionRemoteService.mapCategoryToId("Appliance Repair"))
+        // Discontinued categories must not misclassify into active verticals
+        assertEquals(null, CategoryDetectionRemoteService.mapCategoryToId("Laundry & Ironing"))
+        assertEquals(null, CategoryDetectionRemoteService.mapCategoryToId("Car Care/Wash"))
     }
 
     @Test
     fun `verify local heuristic classification for common service descriptions`() {
         val service = CategoryDetectionRemoteService()
 
-        // 1. AC Servicing
+        // 1. AC & Climate
         val acResult = service.localHeuristicClassify("my AC is making a weird noise and not cooling")
         assertNotNull(acResult)
         assertEquals("ac_repair", acResult?.categoryId)
-        assertEquals("AC Servicing", acResult?.category)
+        assertEquals("AC & Climate", acResult?.category)
 
-        // 2. Plumbing
+        // 2. Plumbing & Water
         val plumbResult = service.localHeuristicClassify("kitchen tap is leaking and pipe is broken")
         assertNotNull(plumbResult)
         assertEquals("plumbing", plumbResult?.categoryId)
-        assertEquals("Plumbing", plumbResult?.category)
+        assertEquals("Plumbing & Water", plumbResult?.category)
 
-        // 3. Electrical
+        // 3. Electrical & Power
         val elecResult = service.localHeuristicClassify("ceiling fan switch is sparking and breaker tripped")
         assertNotNull(elecResult)
         assertEquals("electrical", elecResult?.categoryId)
-        assertEquals("Electrical", elecResult?.category)
+        assertEquals("Electrical & Power", elecResult?.category)
 
-        // 4. Laundry
-        val laundryResult = service.localHeuristicClassify("need 5 shalwar kameez suits washed and ironed")
-        assertNotNull(laundryResult)
-        assertEquals("dry_cleaning", laundryResult?.categoryId)
-        assertEquals("Laundry & Ironing", laundryResult?.category)
-
-        // 5. Home Cleaning
-        val cleanResult = service.localHeuristicClassify("deep clean sofa and carpet for house")
-        assertNotNull(cleanResult)
-        assertEquals("cleaning", cleanResult?.categoryId)
-        assertEquals("Home Cleaning", cleanResult?.category)
-
-        // 6. Appliance Repair
+        // 4. Appliance Repair
         val applianceResult = service.localHeuristicClassify("refrigerator cooling is not working and freezer warm")
         assertNotNull(applianceResult)
         assertEquals("appliance_repair", applianceResult?.categoryId)
         assertEquals("Appliance Repair", applianceResult?.category)
+        assertEquals("diagnostic", applianceResult?.bookingType)
 
-        // 7. Car Care
-        val carResult = service.localHeuristicClassify("car wash and interior detailing needed at home")
-        assertNotNull(carResult)
-        assertEquals("car_care", carResult?.categoryId)
-        assertEquals("Car Care/Wash", carResult?.category)
+        // 5. Discontinued verticals return null instead of misclassifying
+        assertEquals(null, service.localHeuristicClassify("need 5 shalwar kameez suits washed and ironed"))
+        assertEquals(null, service.localHeuristicClassify("car wash and interior detailing needed at home"))
+        assertEquals(null, service.localHeuristicClassify("wooden cabinet door lock repair"))
     }
 
     @Test

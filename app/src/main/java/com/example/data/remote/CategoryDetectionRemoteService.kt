@@ -16,6 +16,7 @@ data class CategoryDetectionResult(
     val categoryId: String? = null,
     val serviceNote: String? = null,
     val confidence: String? = null, // "high", "medium", "low"
+    val bookingType: String? = null, // "instant", "diagnostic", "custom_quote"
     val error: String? = null
 )
 
@@ -31,13 +32,11 @@ class CategoryDetectionRemoteService(
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+        // Consolidated Phase 1 active service verticals
         val ALLOWED_CATEGORIES = listOf(
-            "Laundry & Ironing",
-            "Home Cleaning",
-            "AC Servicing",
-            "Car Care/Wash",
-            "Plumbing",
-            "Electrical",
+            "Plumbing & Water",
+            "Electrical & Power",
+            "AC & Climate",
             "Appliance Repair"
         )
 
@@ -45,15 +44,10 @@ class CategoryDetectionRemoteService(
             if (categoryName == null) return null
             val clean = categoryName.trim().lowercase()
             return when {
-                clean.contains("laundry") || clean.contains("iron") || clean.contains("dry clean") -> "dry_cleaning"
-                clean.contains("home clean") || clean.contains("house clean") || clean == "cleaning" -> "cleaning"
-                clean.contains("ac") || clean.contains("air condition") -> "ac_repair"
-                clean.contains("car") || (clean.contains("wash") && clean.contains("car")) -> "car_care"
-                clean.contains("plumb") || clean.contains("pipe") || clean.contains("leak") || clean.contains("tap") -> "plumbing"
-                clean.contains("electr") || clean.contains("wiring") || clean.contains("switch") || clean.contains("fan") -> "electrical"
-                clean.contains("appliance") || clean.contains("fridge") || clean.contains("refrigerator") || clean.contains("microwave") -> "appliance_repair"
-                clean.contains("carpent") || clean.contains("wood") -> "carpentry"
-                clean.contains("paint") -> "painting"
+                clean.contains("plumb") || clean.contains("water") || clean.contains("pipe") || clean.contains("leak") || clean.contains("tap") || clean.contains("geyser") -> "plumbing"
+                clean.contains("electr") || clean.contains("power") || clean.contains("wiring") || clean.contains("switch") || clean.contains("fan") -> "electrical"
+                clean.contains("ac") || clean.contains("climate") || clean.contains("air condition") -> "ac_repair"
+                clean.contains("appliance") || clean.contains("fridge") || clean.contains("refrigerator") || clean.contains("microwave") || clean.contains("washing machine") -> "appliance_repair"
                 else -> null
             }
         }
@@ -100,6 +94,7 @@ class CategoryDetectionRemoteService(
                     val rawCategory = json.optString("category", "")
                     val serviceNote = json.optString("service_note", "")
                     val confidence = json.optString("confidence", "medium").lowercase()
+                    val bookingType = json.optString("booking_type", "").takeIf { it.isNotBlank() && it != "null" }
 
                     val mappedId = mapCategoryToId(rawCategory)
                     if (mappedId != null) {
@@ -108,7 +103,8 @@ class CategoryDetectionRemoteService(
                             category = rawCategory,
                             categoryId = mappedId,
                             serviceNote = serviceNote.ifBlank { "Recommended service" },
-                            confidence = confidence
+                            confidence = confidence,
+                            bookingType = bookingType
                         )
                     } else {
                         // Category does not match app's actual categories
@@ -155,70 +151,38 @@ class CategoryDetectionRemoteService(
                     category = "Appliance Repair",
                     categoryId = "appliance_repair",
                     serviceNote = "Appliance diagnosis & component fix",
-                    confidence = "high"
+                    confidence = "high",
+                    bookingType = "diagnostic"
                 )
             }
             lower.contains("ac") || lower.contains("air condition") || lower.contains("cooling") || lower.contains("chilling") || lower.contains("compressor") || lower.contains("gas leak") -> {
                 CategoryDetectionResult(
                     success = true,
-                    category = "AC Servicing",
+                    category = "AC & Climate",
                     categoryId = "ac_repair",
                     serviceNote = "AC cooling inspection & repair",
-                    confidence = "high"
+                    confidence = "high",
+                    bookingType = if (lower.contains("service") || lower.contains("clean")) "instant" else "diagnostic"
                 )
             }
-            lower.contains("tap") || lower.contains("pipe") || lower.contains("leak") || lower.contains("drain") || lower.contains("geyser") || lower.contains("flush") || lower.contains("plumb") || lower.contains("faucet") || lower.contains("sink") -> {
+            lower.contains("tap") || lower.contains("pipe") || lower.contains("leak") || lower.contains("drain") || lower.contains("geyser") || lower.contains("flush") || lower.contains("plumb") || lower.contains("faucet") || lower.contains("sink") || lower.contains("water motor") -> {
                 CategoryDetectionResult(
                     success = true,
-                    category = "Plumbing",
+                    category = "Plumbing & Water",
                     categoryId = "plumbing",
                     serviceNote = "Leaking pipe or plumbing repair",
-                    confidence = "high"
+                    confidence = "high",
+                    bookingType = "custom_quote"
                 )
             }
-            lower.contains("fan") || lower.contains("switch") || lower.contains("wiring") || lower.contains("short circuit") || lower.contains("ups") || lower.contains("breaker") || lower.contains("electric") || lower.contains("spark") -> {
+            lower.contains("fan") || lower.contains("switch") || lower.contains("wiring") || lower.contains("short circuit") || lower.contains("ups") || lower.contains("breaker") || lower.contains("electric") || lower.contains("spark") || lower.contains("inverter") -> {
                 CategoryDetectionResult(
                     success = true,
-                    category = "Electrical",
+                    category = "Electrical & Power",
                     categoryId = "electrical",
                     serviceNote = "Electrical inspection & wiring fix",
-                    confidence = "high"
-                )
-            }
-            lower.contains("iron") || lower.contains("wash") && (lower.contains("cloth") || lower.contains("shirt") || lower.contains("suit") || lower.contains("shalwar")) || lower.contains("dry clean") || lower.contains("laundry") -> {
-                CategoryDetectionResult(
-                    success = true,
-                    category = "Laundry & Ironing",
-                    categoryId = "dry_cleaning",
-                    serviceNote = "Laundry & suit pressing care",
-                    confidence = "high"
-                )
-            }
-            lower.contains("deep clean") || lower.contains("sofa") || lower.contains("carpet") || lower.contains("tank clean") || (lower.contains("clean") && lower.contains("house")) || lower.contains("home clean") -> {
-                CategoryDetectionResult(
-                    success = true,
-                    category = "Home Cleaning",
-                    categoryId = "cleaning",
-                    serviceNote = "Home deep cleaning & wash",
-                    confidence = "high"
-                )
-            }
-            lower.contains("car wash") || lower.contains("detailing") || lower.contains("car care") || lower.contains("oil change") || lower.contains("jumpstart") -> {
-                CategoryDetectionResult(
-                    success = true,
-                    category = "Car Care/Wash",
-                    categoryId = "car_care",
-                    serviceNote = "Doorstep car wash & care",
-                    confidence = "high"
-                )
-            }
-            lower.contains("wood") || lower.contains("door") || lower.contains("cabinet") || lower.contains("carpenter") || lower.contains("lock") -> {
-                CategoryDetectionResult(
-                    success = true,
-                    category = "Plumbing", // Closest among 7 or handle gracefully
-                    categoryId = "plumbing",
-                    serviceNote = "Home woodwork repair",
-                    confidence = "low"
+                    confidence = "high",
+                    bookingType = "custom_quote"
                 )
             }
             else -> null

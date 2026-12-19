@@ -90,11 +90,20 @@ serve(async (req) => {
     }
 
     // 1. Cryptographically verify the Firebase ID token signature, issuer, audience, and expiry
-    const { payload } = await jwtVerify(idToken, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${firebaseProjectId}`,
-      audience: firebaseProjectId,
-      algorithms: ["RS256"],
-    })
+    let payload: Record<string, unknown>
+    try {
+      const verified = await jwtVerify(idToken, FIREBASE_JWKS, {
+        issuer: `https://securetoken.google.com/${firebaseProjectId}`,
+        audience: firebaseProjectId,
+        algorithms: ["RS256"],
+      })
+      payload = verified.payload as Record<string, unknown>
+    } catch (_verifyErr) {
+      return new Response(
+        JSON.stringify({ success: false, error: "Invalid or expired Firebase authentication token." }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 401 }
+      )
+    }
 
     const firebaseUid = typeof payload.sub === "string" ? payload.sub : ""
     const rawFirebasePhone = typeof payload.phone_number === "string" ? payload.phone_number : ""
@@ -120,6 +129,7 @@ serve(async (req) => {
     })
 
     // 2. Check whether this phone already has a profile in public.users / public.service_providers
+    //    (preferring existing public.users.id, then service_providers.id, then auth.users lookup to avoid duplicates)
     let existingProfileId: string | null = null
     const { data: userRow } = await supabaseAdmin
       .from("users")
@@ -218,7 +228,7 @@ serve(async (req) => {
     const message = error instanceof Error ? error.message : String(error)
     return new Response(
       JSON.stringify({ success: false, error: message }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 400 }
+      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 }
     )
   }
 })
