@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.runtime.mutableIntStateOf
+import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.InteractiveTileMap
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -719,44 +720,26 @@ fun LiveTrackingMapScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFFEBF5FF)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = (job.selectedProviderName?.firstOrNull() ?: 'U').toString(),
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF007AFF)
-                            )
-                        }
+                        InitialsAvatar(
+                            name = job.selectedProviderName ?: "Service Provider",
+                            isProvider = true,
+                            size = 50.dp
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
                                 text = job.selectedProviderName ?: (if (language == AppLanguage.URDU) "کاریگر" else "Service Provider"),
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1C1C1E),
-                                letterSpacing = (-0.2).sp
+                                fontFamily = com.example.ui.theme.HomEaseDisplayFont,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = com.example.ui.theme.ConciergeInk
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFFCC00),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = "4.9 • ${job.serviceTitle}",
-                                    fontSize = 13.sp,
-                                    color = Color(0xFF8E8E93),
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
+                            Text(
+                                text = job.serviceTitle,
+                                fontSize = 13.sp,
+                                color = com.example.ui.theme.ConciergeQuiet,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
 
@@ -766,19 +749,33 @@ fun LiveTrackingMapScreen(
                             text = if (language == AppLanguage.URDU) "طے شدہ رقم" else "AGREED",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF8E8E93),
+                            color = com.example.ui.theme.ConciergeQuiet,
                             letterSpacing = 0.5.sp
                         )
                         val price = if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs
                         Text(
                             text = "Rs $price",
+                            fontFamily = com.example.ui.theme.HomEaseDisplayFont,
                             fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF007AFF),
-                            letterSpacing = (-0.3).sp
+                            fontWeight = FontWeight.Medium,
+                            color = com.example.ui.theme.ConciergePine
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                val stepProgress = when (job.status.uppercase()) {
+                    "ACCEPTED" -> 1
+                    "ON_THE_WAY" -> 2
+                    "ARRIVED" -> 3
+                    "IN_PROGRESS" -> 4
+                    "AWAITING_CUSTOMER_CONFIRMATION", "COMPLETED" -> 5
+                    else -> 1
+                }
+                com.example.ui.components.ConciergeHorizontalProgress(
+                    currentStep = stepProgress,
+                    totalSteps = 5
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
 

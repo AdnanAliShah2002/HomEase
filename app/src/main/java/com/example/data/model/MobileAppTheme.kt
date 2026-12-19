@@ -57,23 +57,23 @@ data class MobileAppTheme(
     val backgroundColorInt: Int get() = try {
         android.graphics.Color.parseColor(backgroundColor)
     } catch (e: Exception) {
-        0xFFF5F6F1.toInt()
+        0xFFFAF9F5.toInt()
     }
 
     val textColorInt: Int get() = try {
         android.graphics.Color.parseColor(textColor)
     } catch (e: Exception) {
-        0xFF141E1A.toInt()
+        0xFF192A24.toInt()
     }
 
     companion object {
         val DEFAULT_FALLBACK_THEME = MobileAppTheme(
-            id = "default_botanical_editorial",
-            name = "Botanical Editorial",
-            primaryColor = "#183E34",
-            accentColor = "#5C7C6B",
-            backgroundColor = "#F5F6F1",
-            textColor = "#141E1A",
+            id = "default_concierge_ivory",
+            name = "HomEase Concierge",
+            primaryColor = "#153C30",
+            accentColor = "#FF9368",
+            backgroundColor = "#FAF9F5",
+            textColor = "#192A24",
             isActive = true
         )
 

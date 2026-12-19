@@ -82,6 +82,8 @@ import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.UserRole
 import com.example.ui.components.BookingModelBadge
+import com.example.ui.components.CategoryVectorEmblem
+import com.example.ui.components.ConciergeHorizontalProgress
 import com.example.ui.components.EditorialSectionHeader
 import com.example.ui.components.GlassBadge
 import com.example.ui.components.GlassBadgeTone
@@ -90,6 +92,7 @@ import com.example.ui.components.GlassButtonVariant
 import com.example.ui.components.GlassDock
 import com.example.ui.components.GlassSwitch
 import com.example.ui.components.HomEaseTopBar
+import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.JobCancellationDialog
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.ProviderCompleteConfirmationDialog
@@ -97,9 +100,19 @@ import com.example.ui.components.ServiceLifecycleTimeline
 import com.example.ui.components.getCategoryIcon
 import com.example.ui.theme.CedarAmber
 import com.example.ui.theme.CedarAmberContainer
+import com.example.ui.theme.ConciergeCard
+import com.example.ui.theme.ConciergeHairline
+import com.example.ui.theme.ConciergeInk
+import com.example.ui.theme.ConciergePaper
+import com.example.ui.theme.ConciergePine
+import com.example.ui.theme.ConciergePineSoft
+import com.example.ui.theme.ConciergeQuiet
+import com.example.ui.theme.ConciergeTint
 import com.example.ui.theme.ForestContainer
 import com.example.ui.theme.ForestPrimary
 import com.example.ui.theme.HairlineStone
+import com.example.ui.theme.HomEaseDisplayFont
+import com.example.ui.theme.HomEaseUiFont
 import com.example.ui.theme.LinenWhite
 import com.example.ui.theme.MossJade
 import com.example.ui.theme.MossJadeContainer
@@ -108,6 +121,7 @@ import com.example.ui.theme.PineInk
 import com.example.ui.theme.SageSecondary
 import com.example.ui.theme.SageTintSurface
 import com.example.ui.theme.SlateMoss
+import com.example.ui.theme.homEaseFontFor
 import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.BorderStroke
 import com.example.ui.theme.DeepIndigo
@@ -608,20 +622,40 @@ fun ProviderHomeScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-            // Botanical Operations Dispatch Eyebrow
+            // Concierge Operations Dispatch Header + Availability Pill
             item {
+                val workHeadline = when {
+                    activeJob?.status.equals("ACCEPTED", true) -> if (language == AppLanguage.URDU) "روانگی کے لیے تیار" else "Assigned visit"
+                    activeJob?.status.equals("ON_THE_WAY", true) -> if (language == AppLanguage.URDU) "راستے میں ہیں" else "On the way"
+                    activeJob?.status.equals("ARRIVED", true) && (activeJob?.quotedRepairPriceRs ?: 0) > 0 && activeJob?.quoteApprovedAt == null ->
+                        if (language == AppLanguage.URDU) "منظوری کا انتظار" else "Awaiting approval"
+                    activeJob?.status.equals("ARRIVED", true) -> if (language == AppLanguage.URDU) "پہنچ چکے ہیں" else "On site"
+                    activeJob?.status.equals("IN_PROGRESS", true) -> if (language == AppLanguage.URDU) "مرمت جاری ہے" else "Repair in progress"
+                    activeJob?.status.equals("AWAITING_CUSTOMER_CONFIRMATION", true) -> if (language == AppLanguage.URDU) "کسٹمر کی تصدیق کا انتظار" else "Work submitted"
+                    incomingJobs.isNotEmpty() -> if (language == AppLanguage.URDU) "نئی وزٹ درخواستیں" else "New visit requests"
+                    else -> if (language == AppLanguage.URDU) "اس وقت کوئی کام نہیں" else "No active jobs"
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = Strings.get("provider_work_eyebrow", language).uppercase(),
+                        text = if (language == AppLanguage.URDU) "ٹیکنیشن · کام" else "TECHNICIAN · WORK",
+                        fontFamily = HomEaseUiFont,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SageSecondary,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeQuiet,
                         letterSpacing = 0.8.sp
+                    )
+                    Text(
+                        text = workHeadline,
+                        fontFamily = homEaseFontFor(language, display = true),
+                        fontSize = 32.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ConciergeInk
                     )
                     Box(
                         modifier = Modifier
@@ -940,15 +974,15 @@ fun ProviderHomeScreen(
     }
     }
 
-            // Glassy UI Floating Bottom Navigation Dock for Provider
+            // Concierge Bottom Navigation Dock for Provider: Work · Jobs · Account
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .background(ConciergeCard)
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
-                GlassDock(shape = RoundedCornerShape(24.dp)) {
+                GlassDock(shape = RoundedCornerShape(0.dp)) {
                     ProfessionalBottomNavItem(
                         icon = Icons.Default.Work,
                         label = Strings.get("nav_work", language),
@@ -1218,62 +1252,54 @@ fun SimplifiedJobPingCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppleSystemBlue.copy(alpha = 0.12f))
-                            .border(0.5.dp, AppleSystemBlue.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = getCategoryIcon(job.categoryId),
-                            contentDescription = null,
-                            tint = AppleSystemBlue,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
+                    CategoryVectorEmblem(
+                        categoryId = job.categoryId,
+                        boxSize = 48.dp,
+                        iconPadding = 9.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
                             text = job.serviceTitle,
-                            fontSize = 19.sp,
+                            fontFamily = HomEaseUiFont,
+                            fontSize = 17.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = AppleLabelPrimary
+                            color = ConciergeInk
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.LocationOn,
                                 contentDescription = null,
-                                tint = AppleSystemOrange,
-                                modifier = Modifier.size(15.dp)
+                                tint = ConciergeQuiet,
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "${job.cityArea} • $distanceLabel",
+                                text = "${job.cityArea} · $distanceLabel",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = AppleLabelSecondary
+                                color = ConciergeQuiet
                             )
                         }
                     }
                 }
 
-                // Big Customer Price Offer
+                // Price Display in Newsreader
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "OFFER",
-                        fontSize = 11.sp,
+                        text = if (job.bookingType == "diagnostic") "FEE" else "OFFER",
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AppleLabelSecondary,
-                        letterSpacing = 0.5.sp
+                        color = ConciergeQuiet,
+                        letterSpacing = 0.6.sp
                     )
                     Text(
                         text = "Rs ${job.budgetRs}",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Black,
-                        color = AppleLabelPrimary
+                        fontFamily = HomEaseDisplayFont,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ConciergePine
                     )
                 }
             }
@@ -1338,7 +1364,7 @@ fun SimplifiedJobPingCard(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 1. Primary Apple Green Accept Button
+            // 1. Primary Evergreen Accept Button
             Button(
                 onClick = onAccept,
                 modifier = Modifier
@@ -1347,7 +1373,7 @@ fun SimplifiedJobPingCard(
                     .testTag("accept_job_btn_${job.id}"),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AppleSystemGreen,
+                    containerColor = ConciergePine,
                     contentColor = Color.White
                 )
             ) {
@@ -1513,31 +1539,61 @@ fun SimplifiedActiveJobCard(
                 val formattedPrice = NumberFormat.getNumberInstance(Locale.US).format(agreedOrBudget)
                 Text(
                     text = "Rs $formattedPrice",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Black,
-                    color = AppleLabelPrimary,
+                    fontFamily = HomEaseDisplayFont,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ConciergePine,
                     maxLines = 1,
                     softWrap = false
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Column {
-                Text(
-                    text = job.serviceTitle,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppleLabelPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "${if (language == AppLanguage.URDU) "کسٹمر:" else "Customer:"} ${job.customerName}",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = AppleSystemBlue
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    CategoryVectorEmblem(
+                        categoryId = job.categoryId,
+                        boxSize = 46.dp,
+                        iconPadding = 8.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = job.serviceTitle,
+                            fontFamily = HomEaseUiFont,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeInk
+                        )
+                        Text(
+                            text = "${if (language == AppLanguage.URDU) "کسٹمر:" else "Customer:"} ${job.customerName}",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ConciergeQuiet
+                        )
+                    }
+                }
+                InitialsAvatar(name = job.customerName, isProvider = false, size = 38.dp)
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            val activeStepIdx = when (job.status.uppercase()) {
+                "ACCEPTED" -> 1
+                "ON_THE_WAY" -> 2
+                "ARRIVED" -> 3
+                "IN_PROGRESS" -> 4
+                "AWAITING_CUSTOMER_CONFIRMATION", "COMPLETED" -> 5
+                else -> 1
+            }
+            ConciergeHorizontalProgress(currentStep = activeStepIdx, totalSteps = 5)
 
             Spacer(modifier = Modifier.height(12.dp))
 

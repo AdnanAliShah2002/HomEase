@@ -1,9 +1,11 @@
 package com.example.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,31 +59,35 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.UserRole
 import com.example.ui.theme.CedarAmber
 import com.example.ui.theme.CedarAmberContainer
-import com.example.ui.theme.ForestContainer
-import com.example.ui.theme.ForestPrimary
-import com.example.ui.theme.HairlineStone
-import com.example.ui.theme.LinenWhite
+import com.example.ui.theme.ConciergeCard
+import com.example.ui.theme.ConciergeHairline
+import com.example.ui.theme.ConciergeInk
+import com.example.ui.theme.ConciergePaper
+import com.example.ui.theme.ConciergePeachSoft
+import com.example.ui.theme.ConciergePine
+import com.example.ui.theme.ConciergePineSoft
+import com.example.ui.theme.ConciergeQuiet
+import com.example.ui.theme.ConciergeTint
+import com.example.ui.theme.HomEaseDisplayFont
+import com.example.ui.theme.HomEaseUiFont
 import com.example.ui.theme.MadderClay
 import com.example.ui.theme.MadderClayContainer
 import com.example.ui.theme.MossJade
 import com.example.ui.theme.MossJadeContainer
 import com.example.ui.theme.MutedLichen
-import com.example.ui.theme.OatGround
-import com.example.ui.theme.PineInk
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageSecondary
-import com.example.ui.theme.SageTintSurface
-import com.example.ui.theme.SlateMoss
 import com.example.ui.theme.SubtleStone
+import com.example.ui.theme.homEaseFontFor
 
 @Composable
 fun PrimaryCtaButton(
@@ -90,8 +96,8 @@ fun PrimaryCtaButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    backgroundColor: Color = ForestPrimary,
-    contentColor: Color = LinenWhite,
+    backgroundColor: Color = ConciergePine,
+    contentColor: Color = Color.White,
     isProviderStyle: Boolean = false,
     testTag: String = "primary_cta_button"
 ) {
@@ -99,12 +105,12 @@ fun PrimaryCtaButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(
-        targetValue = if (enabled && !isLoading && isPressed) 0.975f else 1f,
+        targetValue = if (enabled && !isLoading && isPressed) 0.98f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "editorial_cta_scale"
+        label = "concierge_cta_scale"
     )
 
     Button(
@@ -116,14 +122,14 @@ fun PrimaryCtaButton(
         interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .height(if (isProviderStyle) 54.dp else 52.dp)
+            .height(if (isProviderStyle) 56.dp else 54.dp)
             .scale(scale)
             .testTag(testTag),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = backgroundColor,
             contentColor = contentColor,
-            disabledContainerColor = SageTintSurface,
+            disabledContainerColor = ConciergeTint,
             disabledContentColor = MutedLichen
         ),
         elevation = ButtonDefaults.buttonElevation(
@@ -140,9 +146,9 @@ fun PrimaryCtaButton(
         } else {
             Text(
                 text = text,
-                fontSize = if (isProviderStyle) 15.5.sp else 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.15).sp
+                fontFamily = HomEaseUiFont,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
@@ -164,17 +170,17 @@ fun HomEaseTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(OatGround)
+            .background(ConciergePaper)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            HomeaseHeaderLogo(markSize = 30.dp)
+            HomeaseHeaderLogo(markSize = 26.dp)
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -183,9 +189,9 @@ fun HomEaseTopBar(
                 Box(
                     modifier = Modifier
                         .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(LinenWhite)
-                        .border(1.dp, HairlineStone, RoundedCornerShape(20.dp))
+                        .clip(CircleShape)
+                        .background(ConciergeCard)
+                        .border(1.dp, ConciergeHairline, CircleShape)
                         .clickable { onToggleLanguage() }
                         .padding(horizontal = 14.dp)
                         .testTag("language_toggle"),
@@ -193,9 +199,10 @@ fun HomEaseTopBar(
                 ) {
                     Text(
                         text = if (language == AppLanguage.ENGLISH) "EN" else "اردو",
+                        fontFamily = HomEaseUiFont,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PineInk
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeInk
                     )
                 }
 
@@ -204,12 +211,12 @@ fun HomEaseTopBar(
                     Box(
                         modifier = Modifier
                             .height(40.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (isProvider) ForestPrimary else LinenWhite)
+                            .clip(CircleShape)
+                            .background(if (isProvider) ConciergePine else ConciergeCard)
                             .border(
                                 width = 1.dp,
-                                color = if (isProvider) ForestPrimary else HairlineStone,
-                                shape = RoundedCornerShape(20.dp)
+                                color = if (isProvider) ConciergePine else ConciergeHairline,
+                                shape = CircleShape
                             )
                             .clickable { onToggleRole() }
                             .padding(horizontal = 14.dp)
@@ -220,7 +227,7 @@ fun HomEaseTopBar(
                             Icon(
                                 imageVector = if (isProvider) Icons.Default.Handyman else Icons.Default.Home,
                                 contentDescription = if (isProvider) "Switch to Customer" else "Switch to Provider",
-                                tint = if (isProvider) LinenWhite else PineInk,
+                                tint = if (isProvider) Color.White else ConciergeInk,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -230,9 +237,10 @@ fun HomEaseTopBar(
                                 } else {
                                     if (language == AppLanguage.URDU) "صارف" else "Home"
                                 },
+                                fontFamily = HomEaseUiFont,
                                 fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isProvider) LinenWhite else PineInk
+                                fontWeight = FontWeight.Bold,
+                                color = if (isProvider) Color.White else ConciergeInk
                             )
                         }
                     }
@@ -243,9 +251,93 @@ fun HomEaseTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(HairlineStone.copy(alpha = 0.7f))
+                .background(ConciergeHairline)
         )
     }
+}
+
+@Composable
+fun InitialsAvatar(
+    name: String,
+    isProvider: Boolean = false,
+    size: Dp = 44.dp,
+    modifier: Modifier = Modifier
+) {
+    val initials = remember(name) {
+        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        when {
+            parts.size >= 2 -> "${parts[0].first().uppercaseChar()}${parts[1].first().uppercaseChar()}"
+            parts.size == 1 -> parts[0].take(2).uppercase()
+            else -> if (isProvider) "PR" else "HE"
+        }
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (isProvider) ConciergePineSoft else ConciergePeachSoft),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initials,
+            fontFamily = HomEaseUiFont,
+            fontSize = (size.value * 0.34f).sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = ConciergePine
+        )
+    }
+}
+
+@Composable
+fun ConciergeHorizontalProgress(
+    currentStep: Int,
+    totalSteps: Int = 5,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        for (idx in 1..totalSteps) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(if (idx <= currentStep) ConciergePine else ConciergeHairline)
+            )
+        }
+    }
+}
+
+@DrawableRes
+fun getCategoryVectorDrawable(id: String): Int {
+    return when (id.lowercase()) {
+        "plumbing" -> R.drawable.he_plumbing_icon
+        "electrical" -> R.drawable.he_electrical_icon
+        "ac_repair", "ac", "ac_climate" -> R.drawable.he_ac_icon
+        "appliance_repair", "appliances" -> R.drawable.he_appliances_icon
+        else -> R.drawable.he_appliances_icon
+    }
+}
+
+@Composable
+fun CategoryVectorEmblem(
+    categoryId: String,
+    boxSize: Dp = 46.dp,
+    iconPadding: Dp = 9.dp,
+    cornerRadius: Dp = 14.dp,
+    modifier: Modifier = Modifier
+) {
+    Image(
+        painter = painterResource(getCategoryVectorDrawable(categoryId)),
+        contentDescription = null,
+        modifier = modifier
+            .size(boxSize)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(ConciergeTint)
+            .padding(iconPadding)
+    )
 }
 
 @Composable
@@ -260,13 +352,13 @@ fun StatusBadge(
         isError -> MadderClayContainer
         isSuccess -> MossJadeContainer
         isWarning -> CedarAmberContainer
-        else -> ForestContainer
+        else -> ConciergePineSoft
     }
     val textColor = when {
         isError -> MadderClay
         isSuccess -> MossJade
         isWarning -> CedarAmber
-        else -> ForestPrimary
+        else -> ConciergePine
     }
 
     Box(
@@ -277,9 +369,10 @@ fun StatusBadge(
     ) {
         Text(
             text = statusText,
+            fontFamily = HomEaseUiFont,
             color = textColor,
             fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -303,8 +396,8 @@ fun BookingModelBadge(
         )
         else -> Triple(
             Strings.get("booking_type_custom_short", language),
-            SageContainer,
-            ForestPrimary
+            ConciergeTint,
+            ConciergePine
         )
     }
 
@@ -316,9 +409,10 @@ fun BookingModelBadge(
     ) {
         Text(
             text = label,
+            fontFamily = homEaseFontFor(language),
             color = fg,
             fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -342,27 +436,29 @@ fun EditorialSectionHeader(
             if (!eyebrow.isNullOrBlank()) {
                 Text(
                     text = eyebrow.uppercase(),
+                    fontFamily = HomEaseUiFont,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = SageSecondary,
-                    letterSpacing = 0.8.sp
+                    fontWeight = FontWeight.Bold,
+                    color = ConciergeQuiet,
+                    letterSpacing = 0.7.sp
                 )
                 Spacer(modifier = Modifier.height(2.dp))
             }
             Text(
                 text = title,
+                fontFamily = HomEaseUiFont,
                 fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = PineInk,
-                letterSpacing = (-0.2).sp
+                fontWeight = FontWeight.ExtraBold,
+                color = ConciergeInk
             )
         }
         if (actionText != null && onActionClick != null) {
             Text(
                 text = actionText,
+                fontFamily = HomEaseUiFont,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = ForestPrimary,
+                fontWeight = FontWeight.Bold,
+                color = ConciergePine,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onActionClick() }
@@ -373,7 +469,7 @@ fun EditorialSectionHeader(
 }
 
 /**
- * Persisted service lifecycle timeline backed exclusively by real job statuses.
+ * Concierge vertical lifecycle timeline backed exclusively by real persisted job states.
  */
 @Composable
 fun ServiceLifecycleTimeline(
@@ -397,9 +493,8 @@ fun ServiceLifecycleTimeline(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SageTintSurface)
-            .border(1.dp, HairlineStone, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(ConciergeTint)
             .padding(14.dp)
     ) {
         stages.forEachIndexed { idx, (_, label) ->
@@ -417,15 +512,15 @@ fun ServiceLifecycleTimeline(
                         .background(
                             when {
                                 isDone -> MossJade
-                                isActive -> ForestPrimary
-                                else -> LinenWhite
+                                isActive -> ConciergePine
+                                else -> ConciergeCard
                             }
                         )
                         .border(
                             width = 1.dp,
                             color = when {
                                 isDone -> MossJade
-                                isActive -> ForestPrimary
+                                isActive -> ConciergePine
                                 else -> SubtleStone
                             },
                             shape = CircleShape
@@ -436,7 +531,7 @@ fun ServiceLifecycleTimeline(
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
-                            tint = LinenWhite,
+                            tint = Color.White,
                             modifier = Modifier.size(12.dp)
                         )
                     } else if (isActive) {
@@ -444,7 +539,7 @@ fun ServiceLifecycleTimeline(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(LinenWhite)
+                                .background(Color.White)
                         )
                     }
                 }
@@ -454,19 +549,21 @@ fun ServiceLifecycleTimeline(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = label,
+                        fontFamily = homEaseFontFor(language),
                         fontSize = 13.sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                         color = when {
-                            isActive -> PineInk
-                            isDone -> SlateMoss
+                            isActive -> ConciergeInk
+                            isDone -> ConciergeQuiet
                             else -> MutedLichen
                         }
                     )
                     if (isActive && hasPendingQuote) {
                         Text(
                             text = Strings.get("timeline_quote_action_needed", language),
+                            fontFamily = homEaseFontFor(language),
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             color = CedarAmber
                         )
                     }
@@ -478,7 +575,7 @@ fun ServiceLifecycleTimeline(
                         .padding(start = 9.dp, top = 2.dp, bottom = 2.dp)
                         .width(2.dp)
                         .height(10.dp)
-                        .background(if (isDone) MossJade.copy(alpha = 0.5f) else HairlineStone)
+                        .background(if (isDone) MossJade.copy(alpha = 0.5f) else ConciergeHairline)
                 )
             }
         }
@@ -507,25 +604,28 @@ fun PaymentStubDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = LinenWhite,
+        containerColor = ConciergeCard,
         title = {
             Text(
                 text = Strings.get("payment_method", language),
-                fontWeight = FontWeight.SemiBold,
-                color = PineInk
+                fontFamily = HomEaseDisplayFont,
+                fontWeight = FontWeight.Medium,
+                color = ConciergeInk
             )
         },
         text = {
             Column {
                 Text(
                     text = Strings.get("payment_placeholder", language),
-                    color = SlateMoss,
+                    fontFamily = homEaseFontFor(language),
+                    color = ConciergeQuiet,
                     fontSize = 14.sp
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = Strings.get("cash_on_completion", language),
-                    color = PineInk,
+                    fontFamily = homEaseFontFor(language),
+                    color = ConciergeInk,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -534,9 +634,9 @@ fun PaymentStubDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary)
+                colors = ButtonDefaults.buttonColors(containerColor = ConciergePine)
             ) {
-                Text(Strings.get("done", language), color = LinenWhite)
+                Text(Strings.get("done", language), color = Color.White)
             }
         }
     )
@@ -549,27 +649,29 @@ fun RatingStubDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = LinenWhite,
+        containerColor = ConciergeCard,
         title = {
             Text(
                 text = Strings.get("ratings_stub_title", language),
-                fontWeight = FontWeight.SemiBold,
-                color = PineInk
+                fontFamily = HomEaseDisplayFont,
+                fontWeight = FontWeight.Medium,
+                color = ConciergeInk
             )
         },
         text = {
             Text(
                 text = Strings.get("ratings_stub_desc", language),
-                color = SlateMoss,
+                fontFamily = homEaseFontFor(language),
+                color = ConciergeQuiet,
                 fontSize = 14.sp
             )
         },
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary)
+                colors = ButtonDefaults.buttonColors(containerColor = ConciergePine)
             ) {
-                Text(Strings.get("done", language), color = LinenWhite)
+                Text(Strings.get("done", language), color = Color.White)
             }
         }
     )
@@ -578,11 +680,11 @@ fun RatingStubDialog(
 @Composable
 fun AppleCard(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = LinenWhite,
+    backgroundColor: Color = ConciergeCard,
     cornerRadius: Dp = 18.dp,
     borderWidth: Dp = 1.dp,
-    borderColor: Color = HairlineStone,
-    elevation: Dp = 0.5.dp,
+    borderColor: Color = ConciergeHairline,
+    elevation: Dp = 0.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -595,7 +697,7 @@ fun AppleCard(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "editorial_apple_card"
+        label = "concierge_card_scale"
     )
 
     Surface(
@@ -640,17 +742,19 @@ fun AppleSectionHeader(
     ) {
         Text(
             text = title.uppercase(),
+            fontFamily = HomEaseUiFont,
             fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = SageSecondary,
-            letterSpacing = 0.8.sp
+            fontWeight = FontWeight.Bold,
+            color = ConciergeQuiet,
+            letterSpacing = 0.7.sp
         )
         if (actionText != null && onActionClick != null) {
             Text(
                 text = actionText,
+                fontFamily = HomEaseUiFont,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = ForestPrimary,
+                fontWeight = FontWeight.Bold,
+                color = ConciergePine,
                 modifier = Modifier.clickable { onActionClick() }
             )
         }
@@ -669,8 +773,8 @@ fun AppleSegmentedControl(
             .fillMaxWidth()
             .height(40.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(SageTintSurface)
-            .border(1.dp, HairlineStone, RoundedCornerShape(12.dp))
+            .background(ConciergeTint)
+            .border(1.dp, ConciergeHairline, RoundedCornerShape(12.dp))
             .padding(3.dp)
     ) {
         Row(
@@ -683,10 +787,10 @@ fun AppleSegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (isSelected) LinenWhite else Color.Transparent)
+                        .background(if (isSelected) ConciergeCard else Color.Transparent)
                         .then(
                             if (isSelected) {
-                                Modifier.shadow(0.5.dp, RoundedCornerShape(9.dp), spotColor = Color(0x10141E1A))
+                                Modifier.shadow(0.5.dp, RoundedCornerShape(9.dp), spotColor = Color(0x10192A24))
                             } else Modifier
                         )
                         .clickable { onSelectIndex(index) }
@@ -695,9 +799,10 @@ fun AppleSegmentedControl(
                 ) {
                     Text(
                         text = title,
+                        fontFamily = HomEaseUiFont,
                         fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) ForestPrimary else SlateMoss
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) ConciergePine else ConciergeQuiet
                     )
                 }
             }
@@ -718,9 +823,9 @@ fun AppleLiveActivityCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = LinenWhite,
-        border = BorderStroke(1.dp, HairlineStone),
-        shadowElevation = 1.dp,
+        color = ConciergeCard,
+        border = BorderStroke(1.dp, ConciergeHairline),
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() }
@@ -740,13 +845,13 @@ fun AppleLiveActivityCard(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(ForestContainer),
+                        .background(ConciergePineSoft),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = ForestPrimary,
+                        tint = ConciergePine,
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -766,22 +871,25 @@ fun AppleLiveActivityCard(
                         }
                         Text(
                             text = statusText,
+                            fontFamily = HomEaseUiFont,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ForestPrimary
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergePine
                         )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = title,
+                        fontFamily = HomEaseUiFont,
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PineInk
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeInk
                     )
                     Text(
                         text = subtitle,
+                        fontFamily = HomEaseUiFont,
                         fontSize = 12.5.sp,
-                        color = SlateMoss
+                        color = ConciergeQuiet
                     )
                 }
             }
@@ -790,14 +898,15 @@ fun AppleLiveActivityCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(SageTintSurface)
+                        .background(ConciergeTint)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = trailingText,
+                        fontFamily = HomEaseUiFont,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PineInk
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeInk
                     )
                 }
             }

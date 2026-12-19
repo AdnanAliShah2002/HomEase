@@ -164,57 +164,18 @@ fun CustomerHomeScreen(
     onLogout: () -> Unit = {}
 ) {
     var currentNavTab by remember { mutableStateOf("home") }
-    var problemPrompt by remember { mutableStateOf("") }
-    var clarificationAnswer by remember { mutableStateOf("") }
-    var isAnalyzingProblem by remember { mutableStateOf(false) }
-    var aiDetectionResult by remember { mutableStateOf<CategoryDetectionResult?>(null) }
 
     var showLocationDialog by remember { mutableStateOf(false) }
-    var selectedLocation by remember { mutableStateOf(user.cityArea.ifBlank { "" }) }
+    var selectedLocation by remember(user.cityArea) { mutableStateOf(user.cityArea) }
     var activeJobForRatingDialog by remember { mutableStateOf<ServiceRequestEntity?>(null) }
     var showPaymentDialog by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
-
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        if (permissions.values.any { it }) {
-            coroutineScope.launch {
-                LocationHelper.getCurrentLocation(context)?.let { loc ->
-                    selectedLocation = loc.cityArea
-                    onUpdateProfile(user.name, loc.cityArea, user.savedAddressesCsv)
-                }
-            }
-        }
-    }
 
     LaunchedEffect(awaitingRatingJob?.id) {
         if (awaitingRatingJob != null) {
             activeJobForRatingDialog = awaitingRatingJob
         }
     }
-
-    LaunchedEffect(Unit) {
-        if (LocationHelper.hasLocationPermission(context)) {
-            if (LocationHelper.isLocationEnabled(context)) {
-                LocationHelper.getCurrentLocation(context)?.let { loc ->
-                    selectedLocation = loc.cityArea
-                }
-            }
-        } else {
-            permissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
-        }
-    }
-
     val pendingRequests = activeRequests.filter {
         it.status.uppercase() in listOf(
             "SEARCHING",
@@ -225,19 +186,6 @@ fun CustomerHomeScreen(
             "AWAITING_CUSTOMER_CONFIRMATION"
         )
     }
-    val completedJobs = activeRequests.filter { it.status == "COMPLETED" }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "live_dot")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
-
     fun launchWithContext(
         categoryId: String?,
         problem: String = "",
@@ -299,7 +247,7 @@ fun CustomerHomeScreen(
     LiquidAmbientCanvas {
         Scaffold(
             topBar = {
-                HomEaseTopBar(
+                if (currentNavTab != "home") HomEaseTopBar(
                     currentRole = UserRole.CUSTOMER,
                     language = language,
                     onToggleRole = onToggleRole,
@@ -362,7 +310,7 @@ fun CustomerHomeScreen(
                                     .padding(top = innerPadding.calculateTopPadding())
                             ) {
                                 CustomerMyHomeView(
-                                    completedJobs = completedJobs,
+                                    completedJobs = activeRequests.filter { it.status == "COMPLETED" },
                                     language = language,
                                     onLinkAsset = onLinkAsset,
                                     onRequestFollowUp = { job ->
@@ -401,537 +349,91 @@ fun CustomerHomeScreen(
                         }
 
                         else -> {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 20.dp,
-                                    end = 20.dp,
-                                    top = innerPadding.calculateTopPadding() + 14.dp,
-                                    bottom = 120.dp
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(20.dp)
-                            ) {
-                                // Location Context Pill + Greeting Row
-                                item {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = Strings.get("home_hero_eyebrow", language),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SageSecondary,
-                                            letterSpacing = 0.7.sp
-                                        )
-
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(LinenWhite)
-                                                .border(1.dp, HairlineStone, RoundedCornerShape(18.dp))
-                                                .clickable { showLocationDialog = true }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                                                .testTag("home_area_pill"),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.LocationOn,
-                                                contentDescription = null,
-                                                tint = ForestPrimary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = selectedLocation.ifBlank { Strings.get("select_area", language) },
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = PineInk,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Guest Banner when unauthenticated
-                                if (isGuestMode) {
-                                    item {
-                                        GlassAlert(
-                                            title = Strings.get("guest_banner_title", language),
-                                            message = Strings.get("guest_banner_desc", language),
-                                            tone = GlassBadgeTone.VIOLET,
-                                            actionText = Strings.get("sign_in_cta", language),
-                                            onAction = onSignInFromGuest
-                                        )
-                                    }
-                                }
-
-                                // Urgent Action Banner: Awaiting Confirmation or Quote Approval
-                                val urgentActionJob = awaitingRatingJob
-                                    ?: activeRequests.firstOrNull {
-                                        it.status == "AWAITING_CUSTOMER_CONFIRMATION" || (it.quotedRepairPriceRs != null && it.quotedRepairPriceRs > 0 && it.quoteApprovedAt == null)
-                                    }
-                                if (urgentActionJob != null) {
-                                    item {
-                                        val isQuotePending = urgentActionJob.quotedRepairPriceRs != null && urgentActionJob.quotedRepairPriceRs > 0 && urgentActionJob.quoteApprovedAt == null
-                                        Surface(
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = CedarAmberContainer,
-                                            border = BorderStroke(1.dp, CedarAmber.copy(alpha = 0.35f)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    if (urgentActionJob.status == "AWAITING_CUSTOMER_CONFIRMATION") {
-                                                        activeJobForRatingDialog = urgentActionJob
-                                                    } else {
-                                                        currentNavTab = "activity"
-                                                    }
-                                                }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(16.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    GlassBadge(
-                                                        text = Strings.get("action_required_badge", language),
-                                                        tone = GlassBadgeTone.GOLD,
-                                                        leadingDot = true
-                                                    )
-                                                    Spacer(modifier = Modifier.height(6.dp))
-                                                    Text(
-                                                        text = urgentActionJob.serviceTitle,
-                                                        fontSize = 15.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = PineInk
-                                                    )
-                                                    Text(
-                                                        text = if (isQuotePending) {
-                                                            Strings.get("timeline_quote_action_needed", language)
-                                                        } else {
-                                                            Strings.get("review_and_complete", language)
-                                                        },
-                                                        fontSize = 12.5.sp,
-                                                        color = SlateMoss
-                                                    )
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                                    contentDescription = null,
-                                                    tint = CedarAmber,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Live Active Visit Pill
-                                val liveVisit = pendingRequests.firstOrNull { it.id != urgentActionJob?.id }
-                                if (liveVisit != null) {
-                                    item {
-                                        Surface(
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = LinenWhite,
-                                            border = BorderStroke(1.dp, HairlineStone),
-                                            shadowElevation = 1.dp,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    if (liveVisit.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")) {
-                                                        onOpenLiveTracking(liveVisit)
-                                                    } else {
-                                                        onOpenRequestDetails(liveVisit.id)
-                                                    }
-                                                }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(16.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(10.dp)
-                                                            .alpha(pulseAlpha)
-                                                            .clip(CircleShape)
-                                                            .background(MossJade)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(12.dp))
-                                                    Column {
-                                                        Text(
-                                                            text = formatLifecycleHeadline(liveVisit.status, language),
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = MossJade
-                                                        )
-                                                        Text(
-                                                            text = liveVisit.serviceTitle,
-                                                            fontSize = 15.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = PineInk
-                                                        )
-                                                        val sub = liveVisit.selectedProviderName?.let {
-                                                            "$it · ${liveVisit.cityArea.ifBlank { liveVisit.fullAddress }}"
-                                                        } ?: Strings.get("searching_real_msg", language)
-                                                        Text(
-                                                            text = sub,
-                                                            fontSize = 12.5.sp,
-                                                            color = SlateMoss,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
-                                                Spacer(modifier = Modifier.width(10.dp))
-                                                Text(
-                                                    text = Strings.get("view_progress", language),
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = ForestPrimary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // ================================================================
-                                // Primary AI-First Problem Submission Surface
-                                // ================================================================
-                                item {
-                                    Surface(
-                                        shape = RoundedCornerShape(22.dp),
-                                        color = LinenWhite,
-                                        border = BorderStroke(1.dp, HairlineStone),
-                                        shadowElevation = 2.dp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("ai_first_home_hero")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(20.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Text(
-                                                text = Strings.get("home_hero_title", language),
-                                                fontSize = 25.sp,
-                                                lineHeight = 31.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = PineInk,
-                                                letterSpacing = (-0.4).sp
-                                            )
-                                            Text(
-                                                text = Strings.get("home_hero_subtitle", language),
-                                                fontSize = 13.5.sp,
-                                                lineHeight = 20.sp,
-                                                color = SlateMoss
-                                            )
-
-                                            OutlinedTextField(
-                                                value = problemPrompt,
-                                                onValueChange = {
-                                                    problemPrompt = it
-                                                    if (aiDetectionResult != null) {
-                                                        aiDetectionResult = null
-                                                        clarificationAnswer = ""
-                                                    }
-                                                },
-                                                placeholder = {
-                                                    Text(
-                                                        text = Strings.get("home_prompt_placeholder", language),
-                                                        color = MutedLichen,
-                                                        fontSize = 14.sp,
-                                                        lineHeight = 20.sp
-                                                    )
-                                                },
-                                                minLines = 3,
-                                                maxLines = 5,
-                                                shape = RoundedCornerShape(14.dp),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedContainerColor = OatGround,
-                                                    unfocusedContainerColor = OatGround,
-                                                    focusedBorderColor = ForestPrimary,
-                                                    unfocusedBorderColor = HairlineStone,
-                                                    focusedTextColor = PineInk,
-                                                    unfocusedTextColor = PineInk,
-                                                    cursorColor = ForestPrimary
-                                                ),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("home_ai_prompt_input")
-                                            )
-
-                                            PrimaryCtaButton(
-                                                text = if (isAnalyzingProblem) {
-                                                    Strings.get("home_analyzing", language)
-                                                } else {
-                                                    Strings.get("home_ask_help_cta", language)
-                                                },
-                                                isLoading = isAnalyzingProblem,
-                                                enabled = problemPrompt.trim().length >= 3 && !isAnalyzingProblem,
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    isAnalyzingProblem = true
-                                                    coroutineScope.launch {
-                                                        val fallback = CategoryDetectionRemoteService().detectCategory(problemPrompt, null)
-                                                        aiDetectionResult = if (onDetectCategory != null) {
-                                                            onDetectCategory(problemPrompt, null)
-                                                        } else {
-                                                            fallback
-                                                        }
-                                                        isAnalyzingProblem = false
-                                                    }
-                                                },
-                                                testTag = "home_understand_issue_btn"
-                                            )
-
-                                            // Inline AI Result / Single Clarification Question
-                                            AnimatedVisibility(visible = aiDetectionResult != null) {
-                                                val result = aiDetectionResult
-                                                if (result != null) {
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clip(RoundedCornerShape(16.dp))
-                                                            .background(SageTintSurface)
-                                                            .border(1.dp, HairlineStone, RoundedCornerShape(16.dp))
-                                                            .padding(14.dp)
-                                                            .testTag("home_ai_result_card"),
-                                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                                    ) {
-                                                        if (!result.supported) {
-                                                            Text(
-                                                                text = result.unsupportedReason
-                                                                    ?: result.error
-                                                                    ?: Strings.get("ai_unsupported_fallback", language),
-                                                                fontSize = 13.sp,
-                                                                color = MadderClay,
-                                                                lineHeight = 19.sp
-                                                            )
-                                                        } else {
-                                                            Row(
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                                verticalAlignment = Alignment.CenterVertically
-                                                            ) {
-                                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                    Icon(
-                                                                        imageVector = Icons.Default.AutoAwesome,
-                                                                        contentDescription = null,
-                                                                        tint = ForestPrimary,
-                                                                        modifier = Modifier.size(16.dp)
-                                                                    )
-                                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                                    Text(
-                                                                        text = result.category ?: "Matched Discipline",
-                                                                        fontSize = 14.5.sp,
-                                                                        fontWeight = FontWeight.SemiBold,
-                                                                        color = PineInk
-                                                                    )
-                                                                }
-                                                                BookingModelBadge(
-                                                                    bookingType = result.bookingType ?: "diagnostic",
-                                                                    language = language
-                                                                )
-                                                            }
-
-                                                            if (!result.serviceNote.isNullOrBlank()) {
-                                                                Text(
-                                                                    text = result.serviceNote,
-                                                                    fontSize = 13.sp,
-                                                                    color = SlateMoss,
-                                                                    lineHeight = 18.sp
-                                                                )
-                                                            }
-
-                                                            if (result.needsClarification && !result.clarificationQuestion.isNullOrBlank()) {
-                                                                Column(
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .clip(RoundedCornerShape(12.dp))
-                                                                        .background(LinenWhite)
-                                                                        .border(1.dp, HairlineStone, RoundedCornerShape(12.dp))
-                                                                        .padding(12.dp),
-                                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                                ) {
-                                                                    Text(
-                                                                        text = Strings.get("intake_clarification_title", language),
-                                                                        fontSize = 11.5.sp,
-                                                                        fontWeight = FontWeight.SemiBold,
-                                                                        color = SageSecondary
-                                                                    )
-                                                                    Text(
-                                                                        text = result.clarificationQuestion,
-                                                                        fontSize = 13.5.sp,
-                                                                        fontWeight = FontWeight.Medium,
-                                                                        color = PineInk
-                                                                    )
-                                                                    GlassInput(
-                                                                        value = clarificationAnswer,
-                                                                        onValueChange = { clarificationAnswer = it },
-                                                                        placeholder = Strings.get("intake_clarification_hint", language),
-                                                                        minHeight = 44.dp
-                                                                    )
-                                                                    GlassButton(
-                                                                        text = Strings.get("intake_clarification_submit", language),
-                                                                        variant = GlassButtonVariant.SUBTLE,
-                                                                        enabled = clarificationAnswer.isNotBlank() && !isAnalyzingProblem,
-                                                                        height = 42.dp,
-                                                                        modifier = Modifier.fillMaxWidth(),
-                                                                        onClick = {
-                                                                            isAnalyzingProblem = true
-                                                                            coroutineScope.launch {
-                                                                                val refined = if (onDetectCategory != null) {
-                                                                                    onDetectCategory(problemPrompt, clarificationAnswer)
-                                                                                } else {
-                                                                                    CategoryDetectionRemoteService().detectCategory(problemPrompt, clarificationAnswer)
-                                                                                }
-                                                                                aiDetectionResult = refined
-                                                                                problemPrompt = "$problemPrompt — $clarificationAnswer"
-                                                                                clarificationAnswer = ""
-                                                                                isAnalyzingProblem = false
-                                                                            }
-                                                                        }
-                                                                    )
-                                                                }
-                                                            }
-
-                                                            GlassButton(
-                                                                text = Strings.get("continue_btn", language),
-                                                                variant = GlassButtonVariant.PROMINENT,
-                                                                trailingIcon = Icons.AutoMirrored.Filled.ArrowForward,
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .testTag("home_continue_ai_request_btn"),
-                                                                onClick = {
-                                                                    launchWithContext(
-                                                                        categoryId = result.categoryId,
-                                                                        problem = problemPrompt,
-                                                                        asset = "",
-                                                                        aiResult = result
-                                                                    )
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // ================================================================
-                                // Secondary Entry Points: 4 Consolidated Core Disciplines
-                                // ================================================================
-                                item {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        EditorialSectionHeader(
-                                            title = Strings.get("home_secondary_verticals", language),
-                                            modifier = Modifier.padding(bottom = 10.dp)
-                                        )
-
-                                        val coreVerticals = ServiceCatalog.categories.take(4)
-                                        val rows = coreVerticals.chunked(2)
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            rows.forEach { rowItems ->
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    rowItems.forEach { item ->
-                                                        BotanicalVerticalCard(
-                                                            item = item,
-                                                            language = language,
-                                                            onClick = { launchWithContext(item.id) },
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                    }
-                                                    if (rowItems.size == 1) {
-                                                        Spacer(modifier = Modifier.weight(1f))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // ================================================================
-                                // Persistent Memory Peek (Grounded strictly in Completed Records)
-                                // ================================================================
-                                if (completedJobs.isNotEmpty()) {
-                                    item {
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            EditorialSectionHeader(
-                                                title = Strings.get("my_home_title", language),
-                                                actionText = Strings.get("view_all", language),
-                                                onActionClick = { currentNavTab = "my_home" }
-                                            )
-                                            completedJobs.take(2).forEach { job ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(16.dp),
-                                                    color = LinenWhite,
-                                                    border = BorderStroke(1.dp, HairlineStone),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clickable { currentNavTab = "my_home" }
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(14.dp),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = if (job.assetName.isNotBlank()) job.assetName else job.serviceTitle,
-                                                                fontSize = 14.5.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = PineInk
-                                                            )
-                                                            Text(
-                                                                text = "${job.selectedProviderName ?: Strings.get("my_home_technician_label", language)} · ${job.serviceTitle}",
-                                                                fontSize = 12.sp,
-                                                                color = SlateMoss,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        if (job.agreedPriceRs > 0) {
-                                                            Text(
-                                                                text = "Rs ${job.agreedPriceRs}",
-                                                                fontSize = 13.5.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = MossJade
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            val quote = pendingRequests.firstOrNull {
+                                it.status.equals("ARRIVED", true) &&
+                                    (it.quotedRepairPriceRs ?: 0) > 0 && it.quoteApprovedAt == null
                             }
+                            val active = quote ?: pendingRequests.firstOrNull {
+                                it.status.equals("AWAITING_CUSTOMER_CONFIRMATION", true)
+                            } ?: pendingRequests.firstOrNull()
+                            val completedList = activeRequests.filter { it.status == "COMPLETED" }
+                            val latestCompleted = completedList.maxByOrNull { it.completedAt ?: it.createdAt }
+                            val latestAssetLabel = latestCompleted?.let {
+                                it.assetName.ifBlank { it.serviceTitle }
+                            }
+                            CustomerStart(
+                                language = language,
+                                location = selectedLocation,
+                                guest = isGuestMode,
+                                activeLabel = when {
+                                    quote != null -> Strings.get("quote_review_title", language)
+                                    active != null -> formatLifecycleHeadline(active.status, language)
+                                    else -> null
+                                },
+                                activeDetail = active?.serviceTitle,
+                                followUpLabel = latestAssetLabel?.let {
+                                    if (language == AppLanguage.URDU) "$it — دوبارہ وزٹ کی درخواست کریں"
+                                    else "Follow up on $it"
+                                },
+                                onFollowUp = latestCompleted?.let { job ->
+                                    {
+                                        launchWithContext(
+                                            categoryId = job.categoryId,
+                                            problem = "Follow-up on: ${job.assetName.ifBlank { job.serviceTitle }}",
+                                            asset = job.assetName,
+                                            aiResult = null
+                                        )
+                                    }
+                                },
+                                onActive = {
+                                    when {
+                                        active == null || quote != null -> currentNavTab = "activity"
+                                        active.status.equals("AWAITING_CUSTOMER_CONFIRMATION", true) ->
+                                            activeJobForRatingDialog = active
+                                        active.status.equals("SEARCHING", true) -> onOpenRequestDetails(active.id)
+                                        else -> onOpenLiveTracking(active)
+                                    }
+                                },
+                                onArea = { showLocationDialog = true },
+                                onSignIn = onSignInFromGuest,
+                                onService = { category -> launchWithContext(category) },
+                                detect = { request, response ->
+                                    if (onDetectCategory != null) onDetectCategory(request, response)
+                                    else CategoryDetectionRemoteService().detectCategory(request, response)
+                                },
+                                onPlan = { request, result ->
+                                    val matchedAsset = completedList.firstOrNull { past ->
+                                        past.assetName.isNotBlank() &&
+                                            request.contains(past.assetName, ignoreCase = true)
+                                    }?.assetName.orEmpty()
+                                    launchWithContext(result.categoryId, request, matchedAsset, result)
+                                }
+                            )
                         }
                     }
                 }
 
-                // ================================================================
                 // Customer Navigation Dock: Home · Activity · My Home · Profile
-                // ================================================================
-                Box(
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .background(com.example.ui.theme.ConciergeCard)
                 ) {
-                    GlassDock(shape = RoundedCornerShape(24.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(com.example.ui.theme.ConciergeHairline)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         ProfessionalBottomNavItem(
                             icon = Icons.Default.Home,
                             label = Strings.get("nav_home", language),
@@ -1103,15 +605,9 @@ fun ProfessionalBottomNavItem(
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    Box(
+    Column(
         modifier = Modifier
-            .height(54.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .then(
-                if (isActive) {
-                    Modifier.background(ForestContainer)
-                } else Modifier
-            )
+            .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -1119,29 +615,35 @@ fun ProfessionalBottomNavItem(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        Box(
+            modifier = Modifier
+                .width(50.dp)
+                .height(30.dp)
+                .clip(CircleShape)
+                .background(if (isActive) com.example.ui.theme.ConciergePeachSoft else Color.Transparent),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (isActive) ForestPrimary else MutedLichen,
+                tint = if (isActive) com.example.ui.theme.ConciergeInk else com.example.ui.theme.ConciergeQuiet,
                 modifier = Modifier.size(20.dp)
             )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (isActive) ForestPrimary else MutedLichen,
-                maxLines = 1
-            )
         }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            fontFamily = com.example.ui.theme.HomEaseUiFont,
+            fontSize = 11.5.sp,
+            lineHeight = 14.sp,
+            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+            color = if (isActive) com.example.ui.theme.ConciergeInk else com.example.ui.theme.ConciergeQuiet,
+            maxLines = 1
+        )
     }
 }
 

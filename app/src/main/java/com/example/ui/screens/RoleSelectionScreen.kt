@@ -71,8 +71,9 @@ fun RoleSelectionScreen(
 
             Text(
                 text = Strings.get("role_title", language),
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
+                fontFamily = com.example.ui.theme.homEaseFontFor(language, display = true),
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Medium,
                 color = TextSlate
             )
             Spacer(modifier = Modifier.height(8.dp))

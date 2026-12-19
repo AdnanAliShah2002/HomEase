@@ -7,189 +7,203 @@ import androidx.compose.ui.graphics.Color
 import com.example.data.model.MobileAppTheme
 
 /**
- * HomEase Phase 3 — Restrained Botanical Editorial Design Tokens
+ * HomEase Phase 4 — Warm Ivory Concierge Design System Tokens
  *
- * Product Philosophy: Understand -> Resolve -> Remember
- * - Ground Canvas: Warm Alabaster Off-White (#F5F6F1)
- * - Elevated Linen Surface: (#FFFFFF) & Soft Sage Wash (#EAECE5)
- * - Primary Accent: Deep Forest Green (#183E34) & Canopy Moss (#245447)
- * - Botanical Secondary: Eucalyptus Sage (#5C7C6B), Botanical Tint (#E6EDE9)
- * - Restrained Semantics: Moss Jade (#1D6B52), Cedar Amber (#9E632B), Madder Clay (#B5413C)
- * - Typography Ink: Pine Obsidian (#141E1A), Slate Moss (#4A5952), Muted Lichen (#738079)
+ * Visual Identity:
+ * - Warm Ivory Paper (#FAF9F5), Elevated Linen Card (#FFFEFA), Quiet Warm Tint (#EFEEE7)
+ * - Evergreen Primary (#153C30)
+ * - Apricot Accent (#FF9368), Soft Apricot Pill (#FFE6DA), Warm Clay Label (#A34421)
+ * - Deep Ink (#192A24), Quiet Ink (#58635E), Hairline Rule (#DFDFD7)
  */
 
-// Botanical Editorial Canonical Palette
-val ForestPrimary = Color(0xFF183E34)
-val ForestPrimaryDark = Color(0xFF102B24)
-val ForestPrimaryLight = Color(0xFF285C4E)
-val ForestContainer = Color(0xFFE5ECE8)
+// Canonical Concierge Palette
+val ConciergePaper = Color(0xFFFAF9F5)
+val ConciergeCard = Color(0xFFFFFEFA)
+val ConciergeTint = Color(0xFFEFEEE7)
+val ConciergeHairline = Color(0xFFDFDFD7)
 
-val SageSecondary = Color(0xFF5C7C6B)
-val SageSecondaryDark = Color(0xFF425C4E)
-val SageSecondaryLight = Color(0xFF7B9B8A)
-val SageContainer = Color(0xFFEBF0EC)
+val ConciergePine = Color(0xFF153C30)
+val ConciergePineDark = Color(0xFF0E2921)
+val ConciergePineLight = Color(0xFF1F5444)
+val ConciergePineSoft = Color(0xFFE6EFEA)
 
-val OatGround = Color(0xFFF5F6F1)
-val LinenWhite = Color(0xFFFFFFFF)
-val SageTintSurface = Color(0xFFECEEE7)
-val HairlineStone = Color(0xFFDDE2D8)
+val ConciergePeach = Color(0xFFFF9368)
+val ConciergePeachDisabled = Color(0xFFFFD6BE)
+val ConciergePeachSoft = Color(0xFFFFE7DB)
+val ConciergePeachText = Color(0xFFA34421)
 
-val PineInk = Color(0xFF141E1A)
-val SlateMoss = Color(0xFF4A5952)
-val MutedLichen = Color(0xFF738079)
-val SubtleStone = Color(0xFFC8CFC5)
+val ConciergeInk = Color(0xFF192A24)
+val ConciergeQuiet = Color(0xFF58635E)
+val ConciergeSubtle = Color(0xFF7B8580)
+val ConciergeStone = Color(0xFFC8CCC4)
 
-// Restrained Semantic Accents
-val MossJade = Color(0xFF1D6B52)
-val MossJadeContainer = Color(0xFFE4F2EC)
-val CedarAmber = Color(0xFF9E632B)
-val CedarAmberContainer = Color(0xFFFBF3EA)
-val MadderClay = Color(0xFFB5413C)
-val MadderClayContainer = Color(0xFFFDF0EF)
+// Semantic Accents mapped to Concierge palette
+val ForestPrimary = ConciergePine
+val ForestPrimaryDark = ConciergePineDark
+val ForestPrimaryLight = ConciergePineLight
+val ForestContainer = ConciergePineSoft
 
-// Unified Legacy Token Mappings (keeps every screen coherent without rainbow clashes)
-val AppleIrisPrimary = ForestPrimary
-val AppleIrisPrimaryDark = ForestPrimaryDark
-val AppleIrisPrimaryLight = ForestPrimaryLight
-val AppleIrisContainer = ForestContainer
+val SageSecondary = ConciergeQuiet
+val SageSecondaryDark = ConciergeInk
+val SageSecondaryLight = Color(0xFF6F7E77)
+val SageContainer = ConciergeTint
 
-val AppleWarmChampagne = ForestPrimary
-val AppleWarmChampagneDark = ForestPrimaryDark
-val AppleWarmChampagneLight = ForestPrimaryLight
-val AppleWarmChampagneContainer = ForestContainer
+val OatGround = ConciergePaper
+val LinenWhite = ConciergeCard
+val SageTintSurface = ConciergeTint
+val HairlineStone = ConciergeHairline
+
+val PineInk = ConciergeInk
+val SlateMoss = ConciergeQuiet
+val MutedLichen = ConciergeSubtle
+val SubtleStone = ConciergeStone
+
+val MossJade = Color(0xFF1B664E)
+val MossJadeContainer = Color(0xFFE5F0EB)
+val CedarAmber = ConciergePeachText
+val CedarAmberContainer = Color(0xFFFFF1EA)
+val MadderClay = Color(0xFF9E3628)
+val MadderClayContainer = Color(0xFFFDF0ED)
+
+// Compatibility Mappings (ensures existing screens inherit the cohesive Concierge palette)
+val AppleIrisPrimary = ConciergePine
+val AppleIrisPrimaryDark = ConciergePineDark
+val AppleIrisPrimaryLight = ConciergePineLight
+val AppleIrisContainer = ConciergePineSoft
+
+val AppleWarmChampagne = ConciergePine
+val AppleWarmChampagneDark = ConciergePineDark
+val AppleWarmChampagneLight = ConciergePineLight
+val AppleWarmChampagneContainer = ConciergePineSoft
 
 val AppleSystemEmerald = MossJade
-val AppleSystemEmeraldDark = ForestPrimaryDark
-val AppleSystemEmeraldLight = SageSecondary
+val AppleSystemEmeraldDark = ConciergePineDark
+val AppleSystemEmeraldLight = ConciergeQuiet
 val AppleSystemEmeraldContainer = MossJadeContainer
 
 val AppleSystemGreen = MossJade
 val AppleSystemGreenContainer = MossJadeContainer
 
-val AppleSystemYellow = CedarAmber
+val AppleSystemYellow = ConciergePeachText
 val AppleSystemYellowContainer = CedarAmberContainer
 
 val AppleSystemRed = MadderClay
 val AppleSystemRedContainer = MadderClayContainer
 
-val AppleSystemIndigo = ForestPrimary
-val AppleSystemIndigoContainer = ForestContainer
+val AppleSystemIndigo = ConciergePine
+val AppleSystemIndigoContainer = ConciergePineSoft
 
-val AppleSystemTeal = SageSecondary
-val AppleSystemTealContainer = SageContainer
+val AppleSystemTeal = ConciergePineLight
+val AppleSystemTealContainer = ConciergeTint
 
-val AppleSystemPurple = ForestPrimary
+val AppleSystemPurple = ConciergePine
 val AppleSystemPink = MadderClay
 
-val AppleSystemBlue = ForestPrimary
-val AppleSystemBlueDark = ForestPrimaryDark
-val AppleSystemBlueLight = ForestPrimaryLight
-val AppleSystemBlueContainer = ForestContainer
+val AppleSystemBlue = ConciergePine
+val AppleSystemBlueDark = ConciergePineDark
+val AppleSystemBlueLight = ConciergePineLight
+val AppleSystemBlueContainer = ConciergePineSoft
 
-val AppleSystemOrange = CedarAmber
-val AppleSystemOrangeDark = Color(0xFF7D4D20)
-val AppleSystemOrangeLight = Color(0xFFB87C44)
-val AppleSystemOrangeContainer = CedarAmberContainer
+val AppleSystemOrange = ConciergePeach
+val AppleSystemOrangeDark = ConciergePeachText
+val AppleSystemOrangeLight = Color(0xFFFFB293)
+val AppleSystemOrangeContainer = ConciergePeachSoft
 
-val AppleGroupedBackground = OatGround
-val AppleSecondaryGroupedBackground = LinenWhite
-val AppleTertiaryGroupedBackground = SageTintSurface
+val AppleGroupedBackground = ConciergePaper
+val AppleSecondaryGroupedBackground = ConciergeCard
+val AppleTertiaryGroupedBackground = ConciergeTint
 
-val AppleLabelPrimary = PineInk
-val AppleLabelSecondary = SlateMoss
-val AppleLabelTertiary = MutedLichen
-val AppleLabelQuaternary = SubtleStone
+val AppleLabelPrimary = ConciergeInk
+val AppleLabelSecondary = ConciergeQuiet
+val AppleLabelTertiary = ConciergeSubtle
+val AppleLabelQuaternary = ConciergeStone
 
-val AppleSeparator = Color(0x1A141E1A)
-val AppleOpaqueSeparator = HairlineStone
-val AppleHairlineBorder = Color(0x12141E1A)
+val AppleSeparator = Color(0x1A192A24)
+val AppleOpaqueSeparator = ConciergeHairline
+val AppleHairlineBorder = Color(0x14192A24)
 
-val CoralPrimary = ForestPrimary
-val CoralPrimaryDark = ForestPrimaryDark
-val CoralPrimaryLight = ForestPrimaryLight
-val CoralPrimaryContainer = ForestContainer
+val CoralPrimary = ConciergePeach
+val CoralPrimaryDark = ConciergePeachText
+val CoralPrimaryLight = Color(0xFFFFB293)
+val CoralPrimaryContainer = ConciergePeachSoft
 
-val TealAccent = SageSecondary
-val TealAccentDark = SageSecondaryDark
-val TealAccentLight = SageSecondaryLight
-val TealAccentContainer = SageContainer
+val TealAccent = ConciergePine
+val TealAccentDark = ConciergePineDark
+val TealAccentLight = ConciergePineLight
+val TealAccentContainer = ConciergePineSoft
 
-val BackgroundCream = OatGround
-val SurfaceCream = LinenWhite
-val SurfaceVariantCream = SageTintSurface
+val BackgroundCream = ConciergePaper
+val SurfaceCream = ConciergeCard
+val SurfaceVariantCream = ConciergeTint
 
-val TextWarmDark = PineInk
-val TextWarmMuted = SlateMoss
-val TextWarmSubtle = MutedLichen
+val TextWarmDark = ConciergeInk
+val TextWarmMuted = ConciergeQuiet
+val TextWarmSubtle = ConciergeSubtle
 
-val WarmBorder = HairlineStone
-val WarmBorderFocused = ForestPrimary
+val WarmBorder = ConciergeHairline
+val WarmBorderFocused = ConciergePine
 
 val StatusGreen = MossJade
 val StatusGreenContainer = MossJadeContainer
-val StatusYellow = CedarAmber
+val StatusYellow = ConciergePeachText
 val StatusYellowContainer = CedarAmberContainer
 val StatusRed = MadderClay
 val StatusRedContainer = MadderClayContainer
 
 val EmeraldGreen = MossJade
 
-/**
- * Dynamic runtime theme holder — defaults to Botanical Editorial (#183E34 / #F5F6F1).
- */
 object DynamicThemeHolder {
     var currentTheme by mutableStateOf(MobileAppTheme.DEFAULT_FALLBACK_THEME)
         private set
 
-    var primary by mutableStateOf(ForestPrimary)
-    var primaryDark by mutableStateOf(ForestPrimaryDark)
-    var primaryLight by mutableStateOf(ForestPrimaryLight)
-    var primaryContainer by mutableStateOf(ForestContainer)
+    var primary by mutableStateOf(ConciergePine)
+    var primaryDark by mutableStateOf(ConciergePineDark)
+    var primaryLight by mutableStateOf(ConciergePineLight)
+    var primaryContainer by mutableStateOf(ConciergePineSoft)
 
-    var accent by mutableStateOf(SageSecondary)
-    var accentDark by mutableStateOf(SageSecondaryDark)
-    var accentLight by mutableStateOf(SageSecondaryLight)
-    var accentContainer by mutableStateOf(SageContainer)
+    var accent by mutableStateOf(ConciergePeach)
+    var accentDark by mutableStateOf(ConciergePeachText)
+    var accentLight by mutableStateOf(Color(0xFFFFB293))
+    var accentContainer by mutableStateOf(ConciergePeachSoft)
 
-    var background by mutableStateOf(OatGround)
-    var surface by mutableStateOf(LinenWhite)
-    var surfaceVariant by mutableStateOf(SageTintSurface)
+    var background by mutableStateOf(ConciergePaper)
+    var surface by mutableStateOf(ConciergeCard)
+    var surfaceVariant by mutableStateOf(ConciergeTint)
 
-    var text by mutableStateOf(PineInk)
-    var textMuted by mutableStateOf(SlateMoss)
-    var textSubtle by mutableStateOf(MutedLichen)
+    var text by mutableStateOf(ConciergeInk)
+    var textMuted by mutableStateOf(ConciergeQuiet)
+    var textSubtle by mutableStateOf(ConciergeSubtle)
 
-    var border by mutableStateOf(HairlineStone)
-    var borderFocused by mutableStateOf(ForestPrimary)
+    var border by mutableStateOf(ConciergeHairline)
+    var borderFocused by mutableStateOf(ConciergePine)
 
     fun updateFromTheme(theme: MobileAppTheme) {
-        // Phase 3 editorial palette governs unless an explicit non-legacy editorial override is supplied
-        val useIncoming = theme.name.contains("Botanical", ignoreCase = true)
+        val useIncoming = theme.name.contains("Concierge", ignoreCase = true)
         currentTheme = if (useIncoming) theme else MobileAppTheme.DEFAULT_FALLBACK_THEME
-        val p = if (useIncoming) parseColorSafe(theme.primaryColor, ForestPrimary) else ForestPrimary
-        val a = if (useIncoming) parseColorSafe(theme.accentColor, SageSecondary) else SageSecondary
-        val bg = if (useIncoming) parseColorSafe(theme.backgroundColor, OatGround) else OatGround
-        val t = if (useIncoming) parseColorSafe(theme.textColor, PineInk) else PineInk
+        val p = if (useIncoming) parseColorSafe(theme.primaryColor, ConciergePine) else ConciergePine
+        val a = if (useIncoming) parseColorSafe(theme.accentColor, ConciergePeach) else ConciergePeach
+        val bg = if (useIncoming) parseColorSafe(theme.backgroundColor, ConciergePaper) else ConciergePaper
+        val t = if (useIncoming) parseColorSafe(theme.textColor, ConciergeInk) else ConciergeInk
 
         primary = p
         primaryDark = darken(p, 0.22f)
         primaryLight = lighten(p, 0.16f)
-        primaryContainer = ForestContainer
+        primaryContainer = ConciergePineSoft
 
         accent = a
-        accentDark = darken(a, 0.20f)
-        accentLight = lighten(a, 0.16f)
-        accentContainer = SageContainer
+        accentDark = ConciergePeachText
+        accentLight = lighten(a, 0.18f)
+        accentContainer = ConciergePeachSoft
 
         background = bg
-        surface = LinenWhite
-        surfaceVariant = SageTintSurface
+        surface = ConciergeCard
+        surfaceVariant = ConciergeTint
 
         text = t
-        textMuted = SlateMoss
-        textSubtle = MutedLichen
+        textMuted = ConciergeQuiet
+        textSubtle = ConciergeSubtle
 
-        border = HairlineStone
+        border = ConciergeHairline
         borderFocused = p
     }
 }
@@ -219,7 +233,6 @@ fun lighten(color: Color, factor: Float = 0.2f): Color {
     return Color(r, g, b, color.alpha)
 }
 
-// Semantic dynamic tokens
 val DeepIndigo: Color get() = DynamicThemeHolder.primary
 val DeepIndigoDark: Color get() = DynamicThemeHolder.primaryDark
 val DeepIndigoLight: Color get() = DynamicThemeHolder.primaryLight

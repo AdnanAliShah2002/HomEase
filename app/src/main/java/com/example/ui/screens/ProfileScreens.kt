@@ -156,12 +156,20 @@ fun CustomerProfileView(
 
     var showAddAddressDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
     var showSaveToast by remember { mutableStateOf(false) }
 
     if (showHelpDialog) {
         HelpSupportDialog(
             roleLabel = "Customer",
             onDismiss = { showHelpDialog = false }
+        )
+    }
+
+    if (showLicensesDialog) {
+        OpenSourceLicensesDialog(
+            language = language,
+            onDismiss = { showLicensesDialog = false }
         )
     }
 
@@ -181,11 +189,20 @@ fun CustomerProfileView(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(com.example.ui.theme.ConciergePaper)
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp)
             .testTag("customer_profile_view")
     ) {
-        // Top Header Card with Avatar & Name - centered, polished Apple Liquid Glass layout
+        Text(
+            text = Strings.get("nav_profile", language),
+            fontFamily = com.example.ui.theme.homEaseFontFor(language, display = true),
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Medium,
+            color = com.example.ui.theme.ConciergeInk,
+            modifier = Modifier.padding(bottom = 14.dp)
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -194,55 +211,14 @@ fun CustomerProfileView(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 24.dp, horizontal = 20.dp),
+                    .padding(vertical = 22.dp, horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Centered Avatar with Camera Badge
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .padding(bottom = 2.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(86.dp)
-                            .clip(CircleShape)
-                            .background(AppleSystemBlue.copy(alpha = 0.12f))
-                            .border(1.5.dp, AppleSystemBlue.copy(alpha = 0.3f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!user.profilePhotoUri.isNullOrBlank() && user.profilePhotoUri.length <= 4) {
-                            Text(
-                                text = user.profilePhotoUri,
-                                fontSize = 40.sp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = AppleSystemBlue,
-                                modifier = Modifier.size(50.dp)
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(AppleSystemBlue)
-                            .border(2.dp, Color.White, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CameraAlt,
-                            contentDescription = "Change photo",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
+                com.example.ui.components.InitialsAvatar(
+                    name = name.ifBlank { "Customer" },
+                    isProvider = false,
+                    size = 76.dp
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -514,6 +490,22 @@ fun CustomerProfileView(
                     badgeContainerColor = MossJadeContainer,
                     onClick = { showHelpDialog = true }
                 )
+
+                HorizontalDivider(
+                    color = HairlineStone,
+                    thickness = 1.dp,
+                    modifier = Modifier.padding(start = 62.dp)
+                )
+
+                // Open Source Font Notices
+                ProfileMenuRow(
+                    icon = Icons.Default.Verified,
+                    title = if (language == AppLanguage.URDU) "اوپن سورس لائسنس" else "Open-source notices",
+                    subtitle = "Newsreader, Manrope, Noto Sans Arabic (OFL)",
+                    badgeColor = ForestPrimary,
+                    badgeContainerColor = ForestContainer,
+                    onClick = { showLicensesDialog = true }
+                )
             }
         }
 
@@ -602,6 +594,7 @@ fun ProviderProfileView(
     }
 
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
 
     if (showHelpDialog) {
         HelpSupportDialog(
@@ -610,16 +603,32 @@ fun ProviderProfileView(
         )
     }
 
+    if (showLicensesDialog) {
+        OpenSourceLicensesDialog(
+            language = language,
+            onDismiss = { showLicensesDialog = false }
+        )
+    }
+
     val isApproved = user.status == "APPROVED"
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(com.example.ui.theme.ConciergePaper)
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp)
             .testTag("provider_profile_view")
     ) {
-        // Provider Top Header with Avatar, Name, and Prominent Apple Rating / Completed Jobs
+        Text(
+            text = Strings.get("nav_account", language),
+            fontFamily = com.example.ui.theme.homEaseFontFor(language, display = true),
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Medium,
+            color = com.example.ui.theme.ConciergeInk,
+            modifier = Modifier.padding(bottom = 14.dp)
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -628,55 +637,14 @@ fun ProviderProfileView(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 24.dp, horizontal = 20.dp),
+                    .padding(vertical = 22.dp, horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Centered Avatar with Camera Badge
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .padding(bottom = 2.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(86.dp)
-                            .clip(CircleShape)
-                            .background(AppleSystemBlue.copy(alpha = 0.12f))
-                            .border(1.5.dp, AppleSystemBlue.copy(alpha = 0.3f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!user.profilePhotoUri.isNullOrBlank() && user.profilePhotoUri.length <= 4) {
-                            Text(
-                                text = user.profilePhotoUri,
-                                fontSize = 40.sp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = AppleSystemBlue,
-                                modifier = Modifier.size(50.dp)
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(AppleSystemBlue)
-                            .border(2.dp, Color.White, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CameraAlt,
-                            contentDescription = "Change photo",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
+                com.example.ui.components.InitialsAvatar(
+                    name = name.ifBlank { "Service Provider" },
+                    isProvider = true,
+                    size = 76.dp
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -1241,6 +1209,21 @@ fun ProviderProfileView(
                     badgeContainerColor = MossJadeContainer,
                     onClick = { showHelpDialog = true }
                 )
+
+                HorizontalDivider(
+                    color = HairlineStone,
+                    thickness = 1.dp,
+                    modifier = Modifier.padding(start = 62.dp)
+                )
+
+                ProfileMenuRow(
+                    icon = Icons.Default.Verified,
+                    title = if (language == AppLanguage.URDU) "اوپن سورس لائسنس" else "Open-source notices",
+                    subtitle = "Newsreader, Manrope, Noto Sans Arabic (OFL)",
+                    badgeColor = ForestPrimary,
+                    badgeContainerColor = ForestContainer,
+                    onClick = { showLicensesDialog = true }
+                )
             }
         }
 
@@ -1394,6 +1377,63 @@ fun AddAddressDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = TextSlateMuted)
+            }
+        }
+    )
+}
+
+@Composable
+fun OpenSourceLicensesDialog(
+    language: AppLanguage,
+    onDismiss: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val licenseText = remember {
+        listOf(
+            "Newsreader (SIL OFL)" to "licenses/newsreader.txt",
+            "Manrope (SIL OFL)" to "licenses/manrope.txt",
+            "Noto Sans Arabic (SIL OFL)" to "licenses/notosansarabic.txt"
+        ).joinToString("\n\n----------------------------------------\n\n") { (heading, path) ->
+            val body = try {
+                context.assets.open(path).bufferedReader().use { it.readText() }
+            } catch (_: Exception) {
+                "SIL Open Font License 1.1"
+            }
+            "$heading\n$body"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = LinenWhite,
+        title = {
+            Text(
+                text = if (language == AppLanguage.URDU) "اوپن سورس لائسنس" else "Open-source font notices",
+                fontFamily = com.example.ui.theme.HomEaseDisplayFont,
+                fontWeight = FontWeight.Medium,
+                color = PineInk
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .height(340.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = licenseText,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = SlateMoss
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary)
+            ) {
+                Text(Strings.get("close_btn", language), color = Color.White)
             }
         }
     )

@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.MobileAppTheme
 
 /**
- * Restrained Botanical Editorial theme wrapper for HomEase.
+ * HomEase Phase 4 Warm Ivory Concierge Theme
  */
 @Composable
 fun HomEaseDynamicTheme(
@@ -20,45 +20,45 @@ fun HomEaseDynamicTheme(
     DynamicThemeHolder.updateFromTheme(activeTheme)
 
     val colorScheme = lightColorScheme(
-        primary = DynamicThemeHolder.primary,
+        primary = ConciergePine,
         onPrimary = Color.White,
-        primaryContainer = DynamicThemeHolder.primaryContainer,
-        onPrimaryContainer = DynamicThemeHolder.primary,
+        primaryContainer = ConciergePineSoft,
+        onPrimaryContainer = ConciergePine,
 
-        secondary = DynamicThemeHolder.accent,
-        onSecondary = Color.White,
-        secondaryContainer = DynamicThemeHolder.accentContainer,
-        onSecondaryContainer = DynamicThemeHolder.primary,
+        secondary = ConciergePeach,
+        onSecondary = ConciergePine,
+        secondaryContainer = ConciergePeachSoft,
+        onSecondaryContainer = ConciergeInk,
 
-        background = DynamicThemeHolder.background,
-        onBackground = DynamicThemeHolder.text,
+        background = ConciergePaper,
+        onBackground = ConciergeInk,
 
-        surface = LinenWhite,
-        onSurface = DynamicThemeHolder.text,
-        surfaceVariant = SageTintSurface,
-        onSurfaceVariant = SlateMoss,
+        surface = ConciergeCard,
+        onSurface = ConciergeInk,
+        surfaceVariant = ConciergeTint,
+        onSurfaceVariant = ConciergeQuiet,
 
         error = MadderClay,
         onError = Color.White,
         errorContainer = MadderClayContainer,
         onErrorContainer = MadderClay,
 
-        outline = HairlineStone,
-        outlineVariant = Color(0xFFE9EDE5)
+        outline = ConciergeHairline,
+        outlineVariant = Color(0xFFE7E6DF)
     )
 
-    val editorialShapes = Shapes(
+    val conciergeShapes = Shapes(
         extraSmall = RoundedCornerShape(8.dp),
-        small = RoundedCornerShape(12.dp),
-        medium = RoundedCornerShape(16.dp),
-        large = RoundedCornerShape(20.dp),
+        small = RoundedCornerShape(14.dp),
+        medium = RoundedCornerShape(18.dp),
+        large = RoundedCornerShape(22.dp),
         extraLarge = RoundedCornerShape(24.dp)
     )
 
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
-        shapes = editorialShapes,
+        shapes = conciergeShapes,
         content = content
     )
 }

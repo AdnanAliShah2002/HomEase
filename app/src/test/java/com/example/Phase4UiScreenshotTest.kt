@@ -15,12 +15,14 @@ import com.example.data.db.AppDatabase
 import com.example.data.db.ServiceRequestEntity
 import com.example.data.db.UserEntity
 import com.example.data.localization.AppLanguage
-import com.example.data.repository.HomeaseRepository
+import com.example.data.remote.CategoryDetectionResult
 import com.example.ui.screens.CustomerBookingsView
 import com.example.ui.screens.CustomerHomeScreen
 import com.example.ui.screens.CustomerMyHomeView
 import com.example.ui.screens.CustomerRequestFlowScreen
+import com.example.ui.screens.FindingProvidersView
 import com.example.ui.screens.ProviderHomeScreen
+import com.example.ui.screens.RepairQuoteReviewScreen
 import com.example.ui.theme.HomEaseTheme
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -36,7 +38,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = RobolectricDeviceQualifiers.Pixel8, sdk = [34])
-class Phase3UiScreenshotTest {
+class Phase4UiScreenshotTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
@@ -44,15 +46,15 @@ class Phase3UiScreenshotTest {
     private val sampleCustomer = UserEntity(
         phone = "+923001112233",
         role = "CUSTOMER",
-        name = "Ayesha Khan",
-        cityArea = "DHA Phase 5, Lahore"
+        name = "Adnan Shah",
+        cityArea = "F-7/2, Islamabad"
     )
 
     private val sampleProvider = UserEntity(
         phone = "+923009998877",
         role = "PROVIDER",
         name = "Bilal Ahmed",
-        cityArea = "Gulberg III, Lahore",
+        cityArea = "G-11/3, Islamabad",
         status = "APPROVED",
         isOnline = true,
         categoriesCsv = "ac_repair,electrical",
@@ -63,55 +65,55 @@ class Phase3UiScreenshotTest {
     private val activeDiagnosticJob = ServiceRequestEntity(
         id = 101L,
         customerPhone = "+923001112233",
-        customerName = "Ayesha Khan",
+        customerName = "Adnan Shah",
         categoryId = "ac_repair",
         categoryTitle = "AC & Climate",
         serviceTitle = "Split AC Not Cooling",
-        description = "Living room 1.5 ton inverter AC blowing warm air since morning.",
-        cityArea = "DHA Phase 5, Lahore",
-        fullAddress = "House 14, Street 6, Sector K, DHA Phase 5",
-        budgetRs = 2500,
+        description = "Clean the blocked cooling coil",
+        cityArea = "F-7/2, Islamabad",
+        fullAddress = "House 14, Street 6, F-7/2, Islamabad",
+        budgetRs = 400,
         status = "ARRIVED",
         selectedProviderPhone = "+923009998877",
         selectedProviderName = "Bilal Ahmed",
-        agreedPriceRs = 1000,
+        agreedPriceRs = 400,
         bookingType = "diagnostic",
-        diagnosticFeeRs = 1000,
-        quotedRepairPriceRs = 4500,
+        diagnosticFeeRs = 400,
+        quotedRepairPriceRs = 2400,
         quoteApprovedAt = null,
-        urgencyLevel = "URGENT",
-        preferredSchedule = "Today, ASAP",
-        assetName = "Lounge Inverter AC"
+        urgencyLevel = "STANDARD",
+        preferredSchedule = "Sun 20 Dec · 10 am – 1 pm",
+        assetName = "Bedroom AC"
     )
 
     private val completedMemoryJobs = listOf(
         ServiceRequestEntity(
             id = 201L,
             customerPhone = "+923001112233",
-            customerName = "Ayesha Khan",
+            customerName = "Adnan Shah",
             categoryId = "ac_repair",
             categoryTitle = "AC & Climate",
-            serviceTitle = "Gas Recharge & Filter Clean",
+            serviceTitle = "AC inspection",
             description = "Inspected indoor coil, cleaned filters, resolved drainage clog.",
-            cityArea = "DHA Phase 5, Lahore",
-            fullAddress = "House 14, Street 6, Sector K, DHA Phase 5",
-            budgetRs = 3500,
+            cityArea = "F-7/2, Islamabad",
+            fullAddress = "House 14, Street 6, F-7/2, Islamabad",
+            budgetRs = 400,
             status = "COMPLETED",
             selectedProviderName = "Bilal Ahmed",
-            agreedPriceRs = 3500,
+            agreedPriceRs = 400,
             ratingGiven = 5,
             assetName = "Bedroom AC"
         ),
         ServiceRequestEntity(
             id = 202L,
             customerPhone = "+923001112233",
-            customerName = "Ayesha Khan",
-            categoryId = "plumbing",
-            categoryTitle = "Plumbing & Water",
-            serviceTitle = "Mixer Valve Replacement",
-            description = "Replaced leaking cold water spindle under sink.",
-            cityArea = "DHA Phase 5, Lahore",
-            fullAddress = "House 14, Street 6, Sector K, DHA Phase 5",
+            customerName = "Adnan Shah",
+            categoryId = "appliance_repair",
+            categoryTitle = "Appliance Repair",
+            serviceTitle = "Washing machine repair",
+            description = "Replaced faulty drain pump motor.",
+            cityArea = "F-7/2, Islamabad",
+            fullAddress = "House 14, Street 6, F-7/2, Islamabad",
             budgetRs = 1800,
             status = "COMPLETED",
             selectedProviderName = "Usman Tariq",
@@ -122,12 +124,12 @@ class Phase3UiScreenshotTest {
     )
 
     @Test
-    fun phase3_customer_ai_home_screenshot() {
+    fun phase4_customer_idle_concierge_home_screenshot() {
         composeTestRule.setContent {
             HomEaseTheme {
                 CustomerHomeScreen(
                     user = sampleCustomer,
-                    activeRequests = listOf(activeDiagnosticJob) + completedMemoryJobs,
+                    activeRequests = emptyList(),
                     language = AppLanguage.ENGLISH,
                     isGuestMode = false,
                     onToggleRole = {},
@@ -139,26 +141,57 @@ class Phase3UiScreenshotTest {
         }
 
         composeTestRule.onNodeWithTag("ai_first_home_hero").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("cat_card_plumbing").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("cat_card_ac_repair").assertIsDisplayed()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase3_customer_home.png")
+        composeTestRule.onNodeWithTag("cat_card_plumbing").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("cat_card_ac_repair").performScrollTo().assertIsDisplayed()
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_customer_home.png")
     }
 
     @Test
-    fun phase3_guided_intake_screenshot() {
+    @Config(qualifiers = "w340dp-h740dp-xhdpi", sdk = [34])
+    fun phase4_customer_urdu_rtl_small_screen_screenshot() {
+        composeTestRule.setContent {
+            HomEaseTheme {
+                CustomerHomeScreen(
+                    user = sampleCustomer.copy(cityArea = "اسلام آباد"),
+                    activeRequests = emptyList(),
+                    language = AppLanguage.URDU,
+                    isGuestMode = true,
+                    onToggleRole = {},
+                    onToggleLanguage = {},
+                    onStartNewRequest = {},
+                    onOpenRequestDetails = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("ai_first_home_hero").assertIsDisplayed()
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_customer_urdu_rtl.png")
+        composeTestRule.onNodeWithTag("cat_card_ac_repair").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun phase4_visit_plan_screenshot() {
         composeTestRule.setContent {
             HomEaseTheme {
                 CustomerRequestFlowScreen(
                     initialCategoryId = "ac_repair",
                     customerPhone = sampleCustomer.phone,
                     customerName = sampleCustomer.name,
-                    savedAddress = "House 14, Street 6, DHA Phase 5",
-                    cityArea = "DHA Phase 5, Lahore",
+                    savedAddress = "F-7/2, Islamabad",
+                    cityArea = "F-7/2, Islamabad",
                     language = AppLanguage.ENGLISH,
                     activeLiveRequest = null,
                     incomingOffers = emptyList(),
-                    initialProblemDraft = "My AC isn't cooling properly. Can someone fix it tomorrow?",
+                    initialProblemDraft = "Bedroom ka AC thanda nahi kar raha, kal aa sakte hain?",
                     initialAssetDraft = "Bedroom AC",
+                    initialAiIntakeResult = CategoryDetectionResult(
+                        success = true,
+                        category = "AC & Climate",
+                        categoryId = "ac_repair",
+                        serviceNote = "AC isn't cooling",
+                        confidence = "high",
+                        bookingType = "diagnostic"
+                    ),
                     onBack = {},
                     onSubmitRequest = {},
                     onSelectOffer = {},
@@ -167,13 +200,53 @@ class Phase3UiScreenshotTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("ai_problem_input").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("submit_service_request_btn").performScrollTo().assertIsDisplayed()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase3_guided_intake.png")
+        composeTestRule.onNodeWithTag("submit_service_request_btn").assertIsDisplayed()
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_visit_plan.png")
     }
 
     @Test
-    fun phase3_activity_timeline_screenshot() {
+    fun phase4_matching_and_active_visit_screenshots() {
+        composeTestRule.setContent {
+            HomEaseTheme {
+                FindingProvidersView(
+                    request = activeDiagnosticJob.copy(status = "SEARCHING"),
+                    offers = emptyList(),
+                    language = AppLanguage.ENGLISH,
+                    onBack = {},
+                    onSelectOffer = {}
+                )
+            }
+        }
+
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_matching_view.png")
+    }
+
+    @Test
+    fun phase4_activity_and_quote_approval_screenshots() {
+        var approvedJobId: Long? = null
+
+        composeTestRule.setContent {
+            HomEaseTheme {
+                RepairQuoteReviewScreen(
+                    job = activeDiagnosticJob,
+                    language = AppLanguage.ENGLISH,
+                    onBack = {},
+                    onApprove = { approvedJobId = activeDiagnosticJob.id }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("approve_quote_confirm_btn_101").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Rs 2,400").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Total including inspection · Rs 2,800").assertIsDisplayed()
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_quote_approval.png")
+
+        composeTestRule.onNodeWithTag("approve_quote_confirm_btn_101").performClick()
+        assertEquals(101L, approvedJobId)
+    }
+
+    @Test
+    fun phase4_activity_list_screenshot() {
         composeTestRule.setContent {
             HomEaseTheme {
                 CustomerBookingsView(
@@ -187,11 +260,11 @@ class Phase3UiScreenshotTest {
         }
 
         composeTestRule.onNodeWithTag("approve_quote_btn_101").assertIsDisplayed()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase3_activity_timeline.png")
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_activity_timeline.png")
     }
 
     @Test
-    fun phase3_my_home_memory_and_asset_link_regression() {
+    fun phase4_my_home_memory_and_asset_link_regression() {
         var linkedAssetResult: Pair<Long, String>? = null
 
         composeTestRule.setContent {
@@ -207,19 +280,19 @@ class Phase3UiScreenshotTest {
         }
 
         composeTestRule.onNodeWithTag("my_home_screen").assertIsDisplayed()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase3_my_home.png")
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_my_home.png")
 
         composeTestRule.onNodeWithTag("link_asset_btn_202").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("asset_tag_input").performScrollTo().performTextInput("Kitchen Sink")
+        composeTestRule.onNodeWithTag("asset_tag_input").performScrollTo().performTextInput("Laundry Room Washer")
         composeTestRule.onNodeWithTag("save_asset_tag_btn").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
-        assertEquals(202L to "Kitchen Sink", linkedAssetResult)
+        assertEquals(202L to "Laundry Room Washer", linkedAssetResult)
     }
 
     @Test
-    fun phase3_provider_workspace_screenshot() {
+    fun phase4_provider_workspace_screenshot() {
         val incomingPing = ServiceRequestEntity(
             id = 301L,
             customerPhone = "+923001112233",
@@ -228,8 +301,8 @@ class Phase3UiScreenshotTest {
             categoryTitle = "Electrical & Power",
             serviceTitle = "UPS Breaker Tripping",
             description = "Main UPS changeover breaker sparks under AC load.",
-            cityArea = "Model Town, Lahore",
-            fullAddress = "Block D, Model Town",
+            cityArea = "F-10, Islamabad",
+            fullAddress = "Street 12, F-10/2, Islamabad",
             budgetRs = 2000,
             status = "SEARCHING",
             bookingType = "custom_quote",
@@ -262,7 +335,7 @@ class Phase3UiScreenshotTest {
         composeTestRule.onNodeWithText("Work").assertIsDisplayed()
         composeTestRule.onNodeWithText("Jobs").assertIsDisplayed()
         composeTestRule.onNodeWithText("Account").assertIsDisplayed()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase3_provider_workspace.png")
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_provider_workspace.png")
     }
 
     @Test
@@ -276,14 +349,14 @@ class Phase3UiScreenshotTest {
             val id = dao.insertRequest(
                 ServiceRequestEntity(
                     customerPhone = "+923001112233",
-                    customerName = "Ayesha",
+                    customerName = "Adnan",
                     categoryId = "ac_repair",
                     categoryTitle = "AC & Climate",
                     serviceTitle = "AC Inspection",
                     description = "Warm air",
-                    cityArea = "DHA Lahore",
+                    cityArea = "F-7/2, Islamabad",
                     fullAddress = "Street 6",
-                    budgetRs = 1500,
+                    budgetRs = 400,
                     urgencyLevel = "URGENT",
                     preferredSchedule = "Tomorrow Morning",
                     assetName = ""

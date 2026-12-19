@@ -127,8 +127,9 @@ fun PhoneEntryScreen(
 
                         Text(
                             text = Strings.get("phone_entry_title", language),
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontFamily = com.example.ui.theme.homEaseFontFor(language, display = true),
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Medium,
                             color = AppleLabelPrimary
                         )
                         Spacer(modifier = Modifier.height(6.dp))

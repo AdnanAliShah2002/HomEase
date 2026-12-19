@@ -596,20 +596,24 @@ fun GlassSwitch(
 @Composable
 fun GlassDock(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(0.dp),
     content: @Composable RowScope.() -> Unit
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = LinenWhite,
-        border = BorderStroke(1.dp, HairlineStone),
-        shadowElevation = 4.dp,
-        shape = shape
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(com.example.ui.theme.ConciergeCard)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(com.example.ui.theme.ConciergeHairline)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
             content = content

@@ -93,8 +93,9 @@ fun LanguageSelectScreen(
                 Spacer(modifier = Modifier.height(28.dp))
                 Text(
                     text = Strings.get("choose_language", selectedLang),
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontFamily = com.example.ui.theme.homEaseFontFor(selectedLang, display = true),
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Medium,
                     color = TextSlate
                 )
                 Spacer(modifier = Modifier.height(8.dp))

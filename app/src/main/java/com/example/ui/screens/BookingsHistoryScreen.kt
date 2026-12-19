@@ -13,34 +13,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,10 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.db.ServiceRequestEntity
@@ -60,6 +69,8 @@ import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.UserRole
 import com.example.ui.components.BookingModelBadge
+import com.example.ui.components.CategoryVectorEmblem
+import com.example.ui.components.ConciergeHorizontalProgress
 import com.example.ui.components.EditorialSectionHeader
 import com.example.ui.components.GlassBadge
 import com.example.ui.components.GlassBadgeTone
@@ -67,33 +78,35 @@ import com.example.ui.components.GlassButton
 import com.example.ui.components.GlassButtonVariant
 import com.example.ui.components.GlassInput
 import com.example.ui.components.GlassSegmentedControl
+import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.JobCancellationDialog
 import com.example.ui.components.JobDetailDialog
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.ServiceLifecycleTimeline
 import com.example.ui.theme.CedarAmber
-import com.example.ui.theme.CedarAmberContainer
-import com.example.ui.theme.ForestContainer
-import com.example.ui.theme.ForestPrimary
-import com.example.ui.theme.HairlineStone
-import com.example.ui.theme.LinenWhite
+import com.example.ui.theme.ConciergeCard
+import com.example.ui.theme.ConciergeHairline
+import com.example.ui.theme.ConciergeInk
+import com.example.ui.theme.ConciergePaper
+import com.example.ui.theme.ConciergePeachSoft
+import com.example.ui.theme.ConciergePine
+import com.example.ui.theme.ConciergePineSoft
+import com.example.ui.theme.ConciergeQuiet
+import com.example.ui.theme.ConciergeTint
+import com.example.ui.theme.HomEaseDisplayFont
+import com.example.ui.theme.HomEaseUiFont
+import com.example.ui.theme.MadderClay
 import com.example.ui.theme.MossJade
 import com.example.ui.theme.MossJadeContainer
 import com.example.ui.theme.MutedLichen
-import com.example.ui.theme.OatGround
-import com.example.ui.theme.PineInk
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageSecondary
-import com.example.ui.theme.SageTintSurface
-import com.example.ui.theme.SlateMoss
+import com.example.ui.theme.homEaseFontFor
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Customer Activity & Active Resolution View
- * Continuous timeline backed exclusively by real persisted states and authoritative actions.
+ * Customer Activity & Active Resolution View ("Activity" tab)
  */
 @Composable
 fun CustomerBookingsView(
@@ -108,9 +121,30 @@ fun CustomerBookingsView(
     onCancelJob: (ServiceRequestEntity, String) -> Unit = { _, _ -> },
     onStartNewBooking: () -> Unit
 ) {
+    val isUrdu = language == AppLanguage.URDU
+    val displayFont = homEaseFontFor(language, display = true)
+    val uiFont = homEaseFontFor(language)
+
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedJobForDetails by remember { mutableStateOf<ServiceRequestEntity?>(null) }
+    var quoteReviewJob by remember { mutableStateOf<ServiceRequestEntity?>(null) }
     var jobToCancel by remember { mutableStateOf<ServiceRequestEntity?>(null) }
+
+    if (quoteReviewJob != null) {
+        RepairQuoteReviewScreen(
+            job = quoteReviewJob!!,
+            language = language,
+            onBack = { quoteReviewJob = null },
+            onApprove = {
+                val target = quoteReviewJob!!
+                quoteReviewJob = null
+                onApproveQuote(target)
+            },
+            onOpenChat = { onOpenChat(quoteReviewJob!!) },
+            onStartCall = { onStartCall(quoteReviewJob!!) }
+        )
+        return
+    }
 
     if (selectedJobForDetails != null) {
         JobDetailDialog(
@@ -137,78 +171,354 @@ fun CustomerBookingsView(
     val activeRequests = allRequests.filter { it.status != "COMPLETED" && it.status != "CANCELLED" }
     val pastRequests = allRequests.filter { it.status == "COMPLETED" || it.status == "CANCELLED" }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(OatGround)
-    ) {
-        GlassSegmentedControl(
-            items = listOf(
-                "${Strings.get("tab_active", language)} (${activeRequests.size})",
-                "${Strings.get("tab_past", language)} (${pastRequests.size})"
-            ),
-            selectedIndex = selectedTab,
-            onItemSelected = { selectedTab = it },
+    CompositionLocalProvider(LocalLayoutDirection provides if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            itemTestTags = listOf("customer_tab_active", "customer_tab_past")
-        )
+                .fillMaxSize()
+                .background(ConciergePaper)
+        ) {
+            Text(
+                text = Strings.get("nav_activity", language),
+                fontFamily = displayFont,
+                fontSize = 32.sp,
+                fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                color = ConciergeInk,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+            )
 
-        if (selectedTab == 0) {
-            if (activeRequests.isEmpty()) {
-                EmptyBookingsState(
-                    title = Strings.get("no_active_bookings", language),
-                    description = Strings.get("no_active_bookings_sub", language),
-                    buttonText = Strings.get("request_service", language),
-                    onAction = onStartNewBooking
-                )
+            GlassSegmentedControl(
+                items = listOf(
+                    "${Strings.get("tab_active", language)} (${activeRequests.size})",
+                    "${Strings.get("tab_past", language)} (${pastRequests.size})"
+                ),
+                selectedIndex = selectedTab,
+                onItemSelected = { selectedTab = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                itemTestTags = listOf("customer_tab_active", "customer_tab_past")
+            )
+
+            if (selectedTab == 0) {
+                if (activeRequests.isEmpty()) {
+                    EmptyBookingsState(
+                        title = Strings.get("no_active_bookings", language),
+                        description = Strings.get("no_active_bookings_sub", language),
+                        buttonText = Strings.get("request_service", language),
+                        onAction = onStartNewBooking
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        items(activeRequests, key = { it.id }) { job ->
+                            CustomerActiveJobCard(
+                                job = job,
+                                language = language,
+                                onRateClick = { onRateJob(job) },
+                                onViewLiveClick = {
+                                    if (job.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")) {
+                                        onOpenLiveTracking(job)
+                                    } else {
+                                        onViewLiveJob(job.id)
+                                    }
+                                },
+                                onReviewQuote = { quoteReviewJob = job },
+                                onApproveQuote = { onApproveQuote(job) },
+                                onOpenChat = { onOpenChat(job) },
+                                onStartCall = { onStartCall(job) },
+                                onCancelClick = { jobToCancel = job },
+                                onDetailsClick = { selectedJobForDetails = job }
+                            )
+                        }
+                    }
+                }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 120.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    items(activeRequests, key = { it.id }) { job ->
-                        CustomerActiveJobCard(
-                            job = job,
-                            language = language,
-                            onRateClick = { onRateJob(job) },
-                            onViewLiveClick = {
-                                if (job.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")) {
-                                    onOpenLiveTracking(job)
-                                } else {
-                                    onViewLiveJob(job.id)
-                                }
-                            },
-                            onApproveQuote = { onApproveQuote(job) },
-                            onOpenChat = { onOpenChat(job) },
-                            onStartCall = { onStartCall(job) },
-                            onCancelClick = { jobToCancel = job },
-                            onDetailsClick = { selectedJobForDetails = job }
-                        )
+                if (pastRequests.isEmpty()) {
+                    EmptyBookingsState(
+                        title = Strings.get("no_past_bookings", language),
+                        description = Strings.get("no_past_bookings_sub", language),
+                        buttonText = null,
+                        onAction = {}
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(pastRequests, key = { it.id }) { job ->
+                            CustomerPastJobCard(
+                                job = job,
+                                language = language,
+                                onClick = { selectedJobForDetails = job }
+                            )
+                        }
                     }
                 }
             }
-        } else {
-            if (pastRequests.isEmpty()) {
-                EmptyBookingsState(
-                    title = Strings.get("no_past_bookings", language),
-                    description = Strings.get("no_past_bookings_sub", language),
-                    buttonText = null,
-                    onAction = {}
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 120.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+        }
+    }
+}
+
+/**
+ * Dedicated Concierge Repair Quote Review Screen (HomEase-Concierge.png Frame 4)
+ * Strictly renders authoritative persisted amounts (repaired quote + disclosed inspection fee).
+ */
+@Composable
+fun RepairQuoteReviewScreen(
+    job: ServiceRequestEntity,
+    language: AppLanguage,
+    onBack: () -> Unit,
+    onApprove: () -> Unit,
+    onOpenChat: () -> Unit = {},
+    onStartCall: () -> Unit = {}
+) {
+    val isUrdu = language == AppLanguage.URDU
+    val displayFont = homEaseFontFor(language, display = true)
+    val uiFont = homEaseFontFor(language)
+    val quotedAmount = job.quotedRepairPriceRs ?: 0
+    val inspectionFee = if (job.bookingType.equals("diagnostic", ignoreCase = true) && job.diagnosticFeeRs > 0) {
+        job.diagnosticFeeRs
+    } else 0
+    val authoritativeTotal = quotedAmount + inspectionFee
+    val providerName = job.selectedProviderName ?: (if (isUrdu) "تصدیق شدہ ٹیکنیشن" else "Verified Technician")
+
+    CompositionLocalProvider(LocalLayoutDirection provides if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        Scaffold(
+            topBar = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ConciergePaper)
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(pastRequests, key = { it.id }) { job ->
-                        CustomerPastJobCard(
-                            job = job,
-                            language = language,
-                            onClick = { selectedJobForDetails = job }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ConciergeInk)
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = if (isUrdu) "مرمت کی قیمت" else "Repair quote",
+                        fontFamily = uiFont,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeInk
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Box(modifier = Modifier.size(48.dp))
+                }
+            },
+            bottomBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ConciergePaper)
+                        .navigationBarsPadding()
+                ) {
+                    HorizontalDivider(color = ConciergeHairline)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        PrimaryCtaButton(
+                            text = if (isUrdu) {
+                                "مرمت منظور کریں · Rs ${NumberFormat.getInstance().format(quotedAmount)}"
+                            } else {
+                                "Approve repair · Rs ${NumberFormat.getInstance().format(quotedAmount)}"
+                            },
+                            enabled = quotedAmount > 0,
+                            onClick = onApprove,
+                            testTag = "approve_quote_confirm_btn_${job.id}"
+                        )
+                    }
+                }
+            },
+            containerColor = ConciergePaper
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Text(
+                    text = if (isUrdu) "کیا آگے بڑھنے کے لیے\nتیار ہیں؟" else "Ready to go ahead?",
+                    fontFamily = displayFont,
+                    fontSize = 36.sp,
+                    lineHeight = 42.sp,
+                    fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                    color = ConciergeInk
+                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CategoryVectorEmblem(categoryId = job.categoryId, boxSize = 48.dp, iconPadding = 10.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = job.assetName.ifBlank { job.serviceTitle },
+                            fontFamily = uiFont,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeInk
+                        )
+                        Text(
+                            text = job.serviceTitle,
+                            fontFamily = uiFont,
+                            fontSize = 13.5.sp,
+                            color = ConciergeQuiet
+                        )
+                    }
+                }
+
+                // Opaque Elevated Quote Breakdown Card
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = ConciergeCard,
+                    border = BorderStroke(1.dp, ConciergeHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = (if (isUrdu) "مرمت کا تخمینہ" else "REPAIR QUOTE"),
+                            fontFamily = uiFont,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeQuiet,
+                            letterSpacing = 0.7.sp
+                        )
+                        Text(
+                            text = job.description.ifBlank { job.serviceTitle },
+                            fontFamily = uiFont,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeInk
+                        )
+                        Text(
+                            text = "Rs ${NumberFormat.getInstance().format(quotedAmount)}",
+                            fontFamily = displayFont,
+                            fontSize = 40.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ConciergeInk
+                        )
+
+                        if (inspectionFee > 0) {
+                            HorizontalDivider(color = ConciergeHairline)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isUrdu) "معائنہ فیس" else "Inspection fee",
+                                    fontSize = 14.sp,
+                                    color = ConciergeQuiet
+                                )
+                                Text(
+                                    text = "Rs ${NumberFormat.getInstance().format(inspectionFee)}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ConciergeInk
+                                )
+                            }
+                            Text(
+                                text = if (isUrdu) {
+                                    "معائنہ سمیت کل رقم · Rs ${NumberFormat.getInstance().format(authoritativeTotal)}"
+                                } else {
+                                    "Total including inspection · Rs ${NumberFormat.getInstance().format(authoritativeTotal)}"
+                                },
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergePine
+                            )
+                        }
+                    }
+                }
+
+                // Technician Contact Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        InitialsAvatar(name = providerName, isProvider = true, size = 46.dp)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = providerName,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergeInk
+                            )
+                            Text(
+                                text = Strings.get("my_home_technician_label", language),
+                                fontSize = 13.sp,
+                                color = ConciergeQuiet
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = onOpenChat,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(ConciergeTint)
+                        ) {
+                            Icon(Icons.Default.Message, contentDescription = "Message", tint = ConciergePine, modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(
+                            onClick = onStartCall,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(ConciergeTint)
+                        ) {
+                            Icon(Icons.Default.Call, contentDescription = "Call", tint = ConciergePine, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                }
+
+                // Safeguarding Note
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ConciergePineSoft)
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Shield, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = if (isUrdu) {
+                            "$providerName آپ کی منظوری کے بعد ہی مرمت کا کام شروع کر سکتے ہیں۔"
+                        } else {
+                            "$providerName can start the repair only after you approve this quote."
+                        },
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = ConciergeInk
+                    )
+                }
+
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = onBack) {
+                        Text(
+                            text = if (isUrdu) "بعد میں جائزہ لیں" else "Review later",
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergePine
                         )
                     }
                 }
@@ -219,8 +529,7 @@ fun CustomerBookingsView(
 
 /**
  * Dedicated My Home Screen — Persistent Service Memory
- * Grounded strictly in verified COMPLETED jobs. Never fabricates equipment health scores,
- * maintenance predictions, or warranties.
+ * Uses vector discipline icons (no fabricated equipment photos) and strict historical data.
  */
 @Composable
 fun CustomerMyHomeView(
@@ -230,6 +539,10 @@ fun CustomerMyHomeView(
     onRequestFollowUp: (ServiceRequestEntity) -> Unit,
     onStartNewBooking: () -> Unit
 ) {
+    val isUrdu = language == AppLanguage.URDU
+    val displayFont = homEaseFontFor(language, display = true)
+    val uiFont = homEaseFontFor(language)
+
     var editingJobId by remember { mutableStateOf<Long?>(null) }
     var assetInput by remember { mutableStateOf("") }
     var selectedJobForDetails by remember { mutableStateOf<ServiceRequestEntity?>(null) }
@@ -247,287 +560,263 @@ fun CustomerMyHomeView(
         .filter { it.assetName.isNotBlank() }
         .groupBy { it.assetName.trim() }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(OatGround)
-            .testTag("my_home_screen"),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = Strings.get("my_home_title", language),
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PineInk,
-                    letterSpacing = (-0.4).sp
-                )
-                Text(
-                    text = Strings.get("my_home_subtitle", language),
-                    fontSize = 13.5.sp,
-                    color = SlateMoss,
-                    lineHeight = 19.sp
-                )
-            }
-        }
-
-        if (completedJobs.isEmpty()) {
+    CompositionLocalProvider(LocalLayoutDirection provides if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ConciergePaper)
+                .testTag("my_home_screen"),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
             item {
-                EmptyBookingsState(
-                    title = Strings.get("my_home_empty_title", language),
-                    description = Strings.get("my_home_empty_sub", language),
-                    buttonText = Strings.get("request_service", language),
-                    onAction = onStartNewBooking
-                )
-            }
-        } else {
-            // Named Household Assets section (real grouped counts only)
-            if (namedAssets.isNotEmpty()) {
-                item {
-                    EditorialSectionHeader(
-                        title = Strings.get("my_home_assets_section", language)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = Strings.get("nav_my_home", language),
+                        fontFamily = displayFont,
+                        fontSize = 32.sp,
+                        fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                        color = ConciergeInk
+                    )
+                    Text(
+                        text = if (isUrdu) "آپ کے آلات اور مکمل شدہ خدمات کا مستند ریکارڈ۔" else "Your equipment and verified service history.",
+                        fontFamily = uiFont,
+                        fontSize = 14.sp,
+                        color = ConciergeQuiet,
+                        lineHeight = 20.sp
                     )
                 }
-                items(namedAssets.entries.toList(), key = { "asset_${it.key}" }) { (asset, visits) ->
-                    val latest = visits.maxByOrNull { it.completedAt ?: it.createdAt }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = LinenWhite,
-                        border = BorderStroke(1.dp, HairlineStone),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
+            }
+
+            if (completedJobs.isEmpty()) {
+                item {
+                    EmptyBookingsState(
+                        title = Strings.get("my_home_empty_title", language),
+                        description = Strings.get("my_home_empty_sub", language),
+                        buttonText = Strings.get("request_service", language),
+                        onAction = onStartNewBooking
+                    )
+                }
+            } else {
+                if (namedAssets.isNotEmpty()) {
+                    items(namedAssets.entries.toList(), key = { "asset_${it.key}" }) { (asset, visits) ->
+                        val latest = visits.maxByOrNull { it.completedAt ?: it.createdAt }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = ConciergeCard,
+                            border = BorderStroke(1.dp, ConciergeHairline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .clickable { if (latest != null) selectedJobForDetails = latest }
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(ForestContainer),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Inventory2,
-                                        contentDescription = null,
-                                        tint = ForestPrimary,
-                                        modifier = Modifier.size(20.dp)
+                                    CategoryVectorEmblem(
+                                        categoryId = latest?.categoryId ?: "ac_repair",
+                                        boxSize = 48.dp,
+                                        iconPadding = 10.dp
                                     )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = asset,
+                                            fontFamily = uiFont,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ConciergeInk
+                                        )
+                                        val latestDate = latest?.let { formatDate(it.completedAt ?: it.createdAt) } ?: ""
+                                        Text(
+                                            text = "${visits.size} ${Strings.get("my_home_recorded_visit", language)} · $latestDate",
+                                            fontSize = 12.5.sp,
+                                            color = ConciergeQuiet
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = asset,
-                                        fontSize = 15.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PineInk
-                                    )
-                                    val latestDate = latest?.let { formatDate(it.completedAt ?: it.createdAt) } ?: ""
-                                    Text(
-                                        text = "${visits.size} ${Strings.get("my_home_recorded_visit", language)} · $latestDate",
-                                        fontSize = 12.5.sp,
-                                        color = SlateMoss
-                                    )
+                                if (latest != null) {
+                                    IconButton(onClick = { onRequestFollowUp(latest) }) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = Strings.get("my_home_request_followup", language),
+                                            tint = ConciergePine
+                                        )
+                                    }
                                 }
-                            }
-                            if (latest != null) {
-                                GlassButton(
-                                    text = Strings.get("my_home_request_followup", language),
-                                    variant = GlassButtonVariant.SUBTLE,
-                                    height = 38.dp,
-                                    onClick = { onRequestFollowUp(latest) }
-                                )
                             }
                         }
                     }
                 }
-            }
 
-            item {
-                EditorialSectionHeader(
-                    title = Strings.get("my_home_records_section", language)
-                )
-            }
+                item {
+                    EditorialSectionHeader(
+                        title = Strings.get("my_home_records_section", language)
+                    )
+                }
 
-            items(completedJobs.sortedByDescending { it.completedAt ?: it.createdAt }, key = { "mem_${it.id}" }) { job ->
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = LinenWhite,
-                    border = BorderStroke(1.dp, HairlineStone),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedJobForDetails = job }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                items(completedJobs.sortedByDescending { it.completedAt ?: it.createdAt }, key = { "mem_${it.id}" }) { job ->
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ConciergeCard,
+                        border = BorderStroke(1.dp, ConciergeHairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedJobForDetails = job }
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MossJade,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = formatDate(job.completedAt ?: job.createdAt),
-                                    fontSize = 12.sp,
-                                    color = SlateMoss
-                                )
-                            }
-                            if (job.agreedPriceRs > 0) {
-                                Text(
-                                    text = "Rs ${NumberFormat.getInstance().format(job.agreedPriceRs)}",
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MossJade
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = job.serviceTitle,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PineInk
-                        )
-
-                        if (job.description.isNotBlank()) {
-                            Text(
-                                text = job.description,
-                                fontSize = 13.sp,
-                                color = SlateMoss,
-                                lineHeight = 18.sp,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${Strings.get("my_home_technician_label", language)}: ${job.selectedProviderName ?: "Verified Specialist"}",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = PineInk
-                            )
-                            if ((job.ratingGiven ?: 0) > 0) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Default.Star,
+                                        imageVector = Icons.Default.CheckCircle,
                                         contentDescription = null,
-                                        tint = CedarAmber,
-                                        modifier = Modifier.size(14.dp)
+                                        tint = MossJade,
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "${job.ratingGiven}.0",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PineInk
+                                        text = formatDate(job.completedAt ?: job.createdAt),
+                                        fontSize = 12.sp,
+                                        color = ConciergeQuiet
+                                    )
+                                }
+                                if (job.agreedPriceRs > 0) {
+                                    Text(
+                                        text = "Rs ${NumberFormat.getInstance().format(job.agreedPriceRs)}",
+                                        fontFamily = HomEaseDisplayFont,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = ConciergePine
                                     )
                                 }
                             }
-                        }
 
-                        if (editingJobId == job.id) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(SageTintSurface)
-                                    .border(1.dp, HairlineStone, RoundedCornerShape(12.dp))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Text(
+                                text = job.serviceTitle,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergeInk
+                            )
+
+                            if (job.description.isNotBlank()) {
+                                Text(
+                                    text = job.description,
+                                    fontSize = 13.sp,
+                                    color = ConciergeQuiet,
+                                    lineHeight = 18.sp,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = Strings.get("my_home_asset_dialog_sub", language),
-                                    fontSize = 12.sp,
-                                    color = SlateMoss
+                                    text = "${Strings.get("my_home_technician_label", language)}: ${job.selectedProviderName ?: "Verified Specialist"}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ConciergeInk
                                 )
-                                GlassInput(
-                                    value = assetInput,
-                                    onValueChange = { assetInput = it },
-                                    placeholder = Strings.get("intake_asset_hint", language),
-                                    textFieldTestTag = "asset_tag_input",
-                                    minHeight = 44.dp
-                                )
+                                if ((job.ratingGiven ?: 0) > 0) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Star, contentDescription = null, tint = CedarAmber, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(text = "${job.ratingGiven}.0", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = ConciergeInk)
+                                    }
+                                }
+                            }
+
+                            if (editingJobId == job.id) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ConciergeTint)
+                                        .border(1.dp, ConciergeHairline, RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = Strings.get("my_home_asset_dialog_sub", language),
+                                        fontSize = 12.sp,
+                                        color = ConciergeQuiet
+                                    )
+                                    GlassInput(
+                                        value = assetInput,
+                                        onValueChange = { assetInput = it },
+                                        placeholder = Strings.get("intake_asset_hint", language),
+                                        textFieldTestTag = "asset_tag_input",
+                                        minHeight = 44.dp
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        GlassButton(
+                                            text = Strings.get("save", language),
+                                            variant = GlassButtonVariant.PROMINENT,
+                                            height = 38.dp,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("save_asset_tag_btn"),
+                                            onClick = {
+                                                onLinkAsset(job, assetInput.trim())
+                                                editingJobId = null
+                                            }
+                                        )
+                                        GlassButton(
+                                            text = Strings.get("cancel", language),
+                                            variant = GlassButtonVariant.GHOST,
+                                            height = 38.dp,
+                                            onClick = { editingJobId = null }
+                                        )
+                                    }
+                                }
+                            } else {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     GlassButton(
-                                        text = Strings.get("save", language),
-                                        variant = GlassButtonVariant.PROMINENT,
+                                        text = if (job.assetName.isNotBlank()) job.assetName else Strings.get("my_home_link_asset", language),
+                                        variant = GlassButtonVariant.SUBTLE,
+                                        leadingIcon = Icons.Default.Edit,
                                         height = 38.dp,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .testTag("save_asset_tag_btn"),
+                                            .testTag("link_asset_btn_${job.id}"),
                                         onClick = {
-                                            onLinkAsset(job, assetInput.trim())
-                                            editingJobId = null
+                                            assetInput = job.assetName
+                                            editingJobId = job.id
                                         }
                                     )
                                     GlassButton(
-                                        text = Strings.get("cancel", language),
-                                        variant = GlassButtonVariant.GHOST,
+                                        text = Strings.get("my_home_request_followup", language),
+                                        variant = GlassButtonVariant.SURFACE,
                                         height = 38.dp,
-                                        onClick = { editingJobId = null }
+                                        onClick = { onRequestFollowUp(job) }
                                     )
                                 }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassButton(
-                                    text = if (job.assetName.isNotBlank()) {
-                                        job.assetName
-                                    } else {
-                                        Strings.get("my_home_link_asset", language)
-                                    },
-                                    variant = GlassButtonVariant.SUBTLE,
-                                    leadingIcon = Icons.Default.Edit,
-                                    height = 38.dp,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("link_asset_btn_${job.id}"),
-                                    onClick = {
-                                        assetInput = job.assetName
-                                        editingJobId = job.id
-                                    }
-                                )
-                                GlassButton(
-                                    text = Strings.get("my_home_request_followup", language),
-                                    variant = GlassButtonVariant.SURFACE,
-                                    height = 38.dp,
-                                    onClick = { onRequestFollowUp(job) }
-                                )
                             }
                         }
                     }
@@ -567,8 +856,17 @@ fun ProviderBookingsView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(OatGround)
+            .background(ConciergePaper)
     ) {
+        Text(
+            text = Strings.get("nav_jobs", language),
+            fontFamily = homEaseFontFor(language, display = true),
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Medium,
+            color = ConciergeInk,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+        )
+
         GlassSegmentedControl(
             items = listOf(
                 "${Strings.get("tab_active", language)} (${activeJobs.size})",
@@ -578,7 +876,7 @@ fun ProviderBookingsView(
             onItemSelected = { selectedTab = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 6.dp),
             itemTestTags = listOf("provider_tab_active", "provider_tab_past")
         )
 
@@ -593,7 +891,7 @@ fun ProviderBookingsView(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 120.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(activeJobs, key = { it.id }) { job ->
@@ -608,14 +906,14 @@ fun ProviderBookingsView(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = LinenWhite,
-                        border = BorderStroke(1.dp, HairlineStone),
+                        color = ConciergeCard,
+                        border = BorderStroke(1.dp, ConciergeHairline),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("provider_completed_counter_badge")
@@ -635,33 +933,29 @@ fun ProviderBookingsView(
                                         .background(MossJadeContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Verified,
-                                        contentDescription = null,
-                                        tint = MossJade,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    Icon(Icons.Default.Verified, contentDescription = null, tint = MossJade, modifier = Modifier.size(22.dp))
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
                                         text = "${pastJobs.size} ${Strings.get("jobs_completed_badge", language)}",
                                         fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PineInk
+                                        fontWeight = FontWeight.Bold,
+                                        color = ConciergeInk
                                     )
                                     Text(
                                         text = Strings.get("total_earnings", language),
                                         fontSize = 12.sp,
-                                        color = SlateMoss
+                                        color = ConciergeQuiet
                                     )
                                 }
                             }
                             Text(
                                 text = "Rs ${NumberFormat.getInstance().format(totalEarnings)}",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ForestPrimary
+                                fontFamily = HomEaseDisplayFont,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ConciergePine
                             )
                         }
                     }
@@ -696,6 +990,7 @@ fun CustomerActiveJobCard(
     language: AppLanguage,
     onRateClick: () -> Unit,
     onViewLiveClick: () -> Unit,
+    onReviewQuote: () -> Unit = {},
     onApproveQuote: () -> Unit = {},
     onOpenChat: () -> Unit = {},
     onStartCall: () -> Unit = {},
@@ -705,12 +1000,20 @@ fun CustomerActiveJobCard(
     val hasPendingQuote = (job.quotedRepairPriceRs ?: 0) > 0 && job.quoteApprovedAt == null
     val isAwaitingRating = job.status == "AWAITING_CUSTOMER_CONFIRMATION"
     val actionRequired = hasPendingQuote || isAwaitingRating
+    val stepIndex = when (job.status.uppercase()) {
+        "SEARCHING" -> 1
+        "ACCEPTED" -> 2
+        "ON_THE_WAY" -> 2
+        "ARRIVED" -> 3
+        "IN_PROGRESS" -> 4
+        "AWAITING_CUSTOMER_CONFIRMATION", "COMPLETED" -> 5
+        else -> 1
+    }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = LinenWhite,
-        border = BorderStroke(1.dp, HairlineStone),
-        shadowElevation = 1.dp,
+        color = ConciergeCard,
+        border = BorderStroke(1.dp, ConciergeHairline),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onDetailsClick() }
@@ -724,110 +1027,84 @@ fun CustomerActiveJobCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BookingModelBadge(
-                    bookingType = job.bookingType,
-                    language = language
-                )
+                BookingModelBadge(bookingType = job.bookingType, language = language)
                 GlassBadge(
-                    text = if (actionRequired) {
-                        Strings.get("action_required_badge", language)
-                    } else {
-                        Strings.get("no_action_needed_badge", language)
-                    },
+                    text = if (actionRequired) Strings.get("action_required_badge", language) else Strings.get("no_action_needed_badge", language),
                     tone = if (actionRequired) GlassBadgeTone.GOLD else GlassBadgeTone.JADE,
                     leadingDot = true
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = job.serviceTitle,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PineInk
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = SlateMoss,
-                        modifier = Modifier.size(14.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CategoryVectorEmblem(categoryId = job.categoryId, boxSize = 44.dp, iconPadding = 8.dp)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = job.assetName.ifBlank { job.serviceTitle },
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeInk
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = job.fullAddress.ifBlank { job.cityArea },
                         fontSize = 13.sp,
-                        color = SlateMoss,
+                        color = ConciergeQuiet,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (job.preferredSchedule.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Schedule,
-                            contentDescription = null,
-                            tint = SlateMoss,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${job.preferredSchedule} · ${job.urgencyLevel.lowercase().replaceFirstChar { it.uppercase() }}",
-                            fontSize = 12.5.sp,
-                            color = SlateMoss
-                        )
-                    }
-                }
             }
+
+            ConciergeHorizontalProgress(currentStep = stepIndex, totalSteps = 5)
 
             if (!job.selectedProviderName.isNullOrBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SageTintSurface)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ConciergeTint)
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = Strings.get("my_home_technician_label", language),
-                            fontSize = 11.sp,
-                            color = SageSecondary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = job.selectedProviderName,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PineInk
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        InitialsAvatar(name = job.selectedProviderName, isProvider = true, size = 36.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = job.selectedProviderName,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergeInk
+                            )
+                            Text(
+                                text = job.preferredSchedule,
+                                fontSize = 12.sp,
+                                color = ConciergeQuiet
+                            )
+                        }
                     }
                     if (job.agreedPriceRs > 0) {
                         Text(
                             text = "Rs ${NumberFormat.getInstance().format(job.agreedPriceRs)}",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ForestPrimary
+                            fontFamily = HomEaseDisplayFont,
+                            fontSize = 17.sp,
+                            color = ConciergePine
                         )
                     }
                 }
             }
 
-            // Continuous Persisted Service Timeline
             ServiceLifecycleTimeline(
                 currentStatus = job.status,
                 language = language,
                 hasPendingQuote = hasPendingQuote
             )
 
-            // Diagnostic Quote Review Box when provider submitted a pending repair quote
             if (hasPendingQuote) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = CedarAmberContainer,
-                    border = BorderStroke(1.dp, CedarAmber.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = ConciergePeachSoft,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -836,25 +1113,24 @@ fun CustomerActiveJobCard(
                     ) {
                         Text(
                             text = "${Strings.get("quote_review_title", language)}: Rs ${NumberFormat.getInstance().format(job.quotedRepairPriceRs ?: 0)}",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PineInk
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeInk
                         )
                         Text(
                             text = Strings.get("quote_awaiting_msg", language),
                             fontSize = 12.5.sp,
-                            color = SlateMoss
+                            color = ConciergeQuiet
                         )
                         PrimaryCtaButton(
-                            text = Strings.get("quote_approve_btn", language),
-                            onClick = onApproveQuote,
+                            text = if (language == AppLanguage.URDU) "قیمت دیکھیں اور منظور کریں" else "Review & Approve Quote",
+                            onClick = onReviewQuote,
                             testTag = "approve_quote_btn_${job.id}"
                         )
                     }
                 }
             }
 
-            // Actions Row
             if (isAwaitingRating) {
                 PrimaryCtaButton(
                     text = Strings.get("review_and_complete", language),
@@ -916,9 +1192,9 @@ fun CustomerPastJobCard(
 ) {
     val isCancelled = job.status == "CANCELLED"
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = LinenWhite,
-        border = BorderStroke(1.dp, HairlineStone),
+        shape = RoundedCornerShape(18.dp),
+        color = ConciergeCard,
+        border = BorderStroke(1.dp, ConciergeHairline),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
@@ -940,32 +1216,29 @@ fun CustomerPastJobCard(
                     Text(
                         text = if (isCancelled) "Cancelled" else Strings.get("status_completed", language),
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = if (isCancelled) MutedLichen else MossJade
                     )
                 }
                 Text(
                     text = formatDate(job.completedAt ?: job.createdAt),
                     fontSize = 11.5.sp,
-                    color = SlateMoss
+                    color = ConciergeQuiet
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = job.serviceTitle,
                 fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = PineInk
+                fontWeight = FontWeight.Bold,
+                color = ConciergeInk
             )
 
             if (job.assetName.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                GlassBadge(
-                    text = job.assetName,
-                    tone = GlassBadgeTone.VIOLET
-                )
+                GlassBadge(text = job.assetName, tone = GlassBadgeTone.VIOLET)
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -978,14 +1251,14 @@ fun CustomerPastJobCard(
                 Text(
                     text = job.selectedProviderName ?: job.fullAddress,
                     fontSize = 12.5.sp,
-                    color = SlateMoss
+                    color = ConciergeQuiet
                 )
                 if (job.agreedPriceRs > 0) {
                     Text(
                         text = "Rs ${NumberFormat.getInstance().format(job.agreedPriceRs)}",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ForestPrimary
+                        fontFamily = HomEaseDisplayFont,
+                        fontSize = 16.sp,
+                        color = ConciergePine
                     )
                 }
             }
@@ -1001,8 +1274,8 @@ fun ProviderActiveJobItemCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = LinenWhite,
-        border = BorderStroke(1.dp, HairlineStone),
+        color = ConciergeCard,
+        border = BorderStroke(1.dp, ConciergeHairline),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
@@ -1013,34 +1286,19 @@ fun ProviderActiveJobItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GlassBadge(
-                    text = job.status.replace('_', ' '),
-                    tone = GlassBadgeTone.JADE,
-                    leadingDot = true
-                )
+                GlassBadge(text = job.status.replace('_', ' '), tone = GlassBadgeTone.JADE, leadingDot = true)
                 if (job.agreedPriceRs > 0 || job.budgetRs > 0) {
                     Text(
                         text = "Rs ${NumberFormat.getInstance().format(if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs)}",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ForestPrimary
+                        fontFamily = HomEaseDisplayFont,
+                        fontSize = 18.sp,
+                        color = ConciergePine
                     )
                 }
             }
-
             Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = job.serviceTitle,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = PineInk
-            )
-            Text(
-                text = "${job.customerName} · ${job.fullAddress.ifBlank { job.cityArea }}",
-                fontSize = 13.sp,
-                color = SlateMoss
-            )
+            Text(text = job.serviceTitle, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ConciergeInk)
+            Text(text = "${job.customerName} · ${job.fullAddress.ifBlank { job.cityArea }}", fontSize = 13.sp, color = ConciergeQuiet)
         }
     }
 }
@@ -1053,8 +1311,8 @@ fun ProviderPastJobCard(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = LinenWhite,
-        border = BorderStroke(1.dp, HairlineStone),
+        color = ConciergeCard,
+        border = BorderStroke(1.dp, ConciergeHairline),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
@@ -1066,38 +1324,20 @@ fun ProviderPastJobCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = MossJade,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MossJade, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = formatDate(job.completedAt ?: job.createdAt),
-                        fontSize = 12.sp,
-                        color = SlateMoss
-                    )
+                    Text(text = formatDate(job.completedAt ?: job.createdAt), fontSize = 12.sp, color = ConciergeQuiet)
                 }
                 Text(
                     text = "Rs ${NumberFormat.getInstance().format(if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs)}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ForestPrimary
+                    fontFamily = HomEaseDisplayFont,
+                    fontSize = 17.sp,
+                    color = ConciergePine
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = job.serviceTitle,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = PineInk
-            )
-            Text(
-                text = "${job.customerName} · ${job.cityArea.ifBlank { job.fullAddress }}",
-                fontSize = 12.5.sp,
-                color = SlateMoss
-            )
+            Text(text = job.serviceTitle, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = ConciergeInk)
+            Text(text = "${job.customerName} · ${job.cityArea.ifBlank { job.fullAddress }}", fontSize = 12.5.sp, color = ConciergeQuiet)
         }
     }
 }
@@ -1114,8 +1354,8 @@ fun EmptyBookingsState(
             .fillMaxWidth()
             .padding(20.dp),
         shape = RoundedCornerShape(20.dp),
-        color = LinenWhite,
-        border = BorderStroke(1.dp, HairlineStone)
+        color = ConciergeCard,
+        border = BorderStroke(1.dp, ConciergeHairline)
     ) {
         Column(
             modifier = Modifier.padding(28.dp),
@@ -1125,38 +1365,31 @@ fun EmptyBookingsState(
                 modifier = Modifier
                     .size(58.dp)
                     .clip(CircleShape)
-                    .background(ForestContainer),
+                    .background(ConciergePineSoft),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Assignment,
-                    contentDescription = null,
-                    tint = ForestPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
+                Icon(Icons.Default.Assignment, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(28.dp))
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = title,
+                fontFamily = HomEaseUiFont,
                 fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = PineInk,
+                fontWeight = FontWeight.Bold,
+                color = ConciergeInk,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = description,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 lineHeight = 19.sp,
-                color = SlateMoss,
+                color = ConciergeQuiet,
                 textAlign = TextAlign.Center
             )
             if (buttonText != null) {
                 Spacer(modifier = Modifier.height(16.dp))
-                PrimaryCtaButton(
-                    text = buttonText,
-                    onClick = onAction
-                )
+                PrimaryCtaButton(text = buttonText, onClick = onAction)
             }
         }
     }
