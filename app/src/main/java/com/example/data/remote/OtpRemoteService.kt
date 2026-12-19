@@ -32,6 +32,7 @@ class OtpRemoteService(
 
         fun normalizePhone(phone: String): String {
             val digits = phone.filter { it.isDigit() }
+            if (digits.isEmpty()) return ""
             val nationalNumber = when {
                 digits.startsWith("920") -> digits.removePrefix("920")
                 digits.startsWith("92") -> digits.removePrefix("92")
@@ -39,6 +40,11 @@ class OtpRemoteService(
                 else -> digits
             }
             return "+92$nationalNumber"
+        }
+
+        fun isValidPakistanOrE164(phoneE164: String): Boolean {
+            return Regex("^\\+923\\d{9}$").matches(phoneE164) ||
+                Regex("^\\+[1-9]\\d{7,14}$").matches(phoneE164)
         }
     }
 

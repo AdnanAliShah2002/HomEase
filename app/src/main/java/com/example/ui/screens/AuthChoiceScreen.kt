@@ -51,7 +51,8 @@ fun AuthChoiceScreen(
     role: UserRole,
     language: AppLanguage,
     onCreateAccount: () -> Unit,
-    onSignIn: () -> Unit
+    onSignIn: () -> Unit,
+    onBrowseAsGuest: (() -> Unit)? = null
 ) {
     LiquidAmbientCanvas {
         Column(
@@ -161,6 +162,19 @@ fun AuthChoiceScreen(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+                if (role == UserRole.CUSTOMER && onBrowseAsGuest != null) {
+                    TextButton(
+                        onClick = onBrowseAsGuest,
+                        modifier = Modifier.testTag("browse_as_guest_link")
+                    ) {
+                        Text(
+                            text = Strings.get("browse_as_guest", language),
+                            color = AppleLabelSecondary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }

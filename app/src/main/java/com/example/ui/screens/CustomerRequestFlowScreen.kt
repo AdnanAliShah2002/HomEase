@@ -137,7 +137,7 @@ fun CustomerRequestFlowScreen(
     onDoneViewingConfirmed: () -> Unit,
     onOpenLiveTracking: (ServiceRequestEntity) -> Unit = {},
     onCancelRequest: ((ServiceRequestEntity, String) -> Unit)? = null,
-    onDetectCategory: (suspend (String) -> CategoryDetectionResult)? = null
+    onDetectCategory: (suspend (String, String?) -> CategoryDetectionResult)? = null
 ) {
     // If there is already an active live request being viewed (either searching or accepted)
     if (activeLiveRequest != null) {
@@ -167,10 +167,12 @@ fun CustomerRequestFlowScreen(
 
     // Step-by-step Request Creation
     val defaultDetector = remember { CategoryDetectionRemoteService() }
-    val detectCategoryAction: suspend (String) -> CategoryDetectionResult = onDetectCategory ?: { defaultDetector.detectCategory(it) }
+    val detectCategoryAction: suspend (String, String?) -> CategoryDetectionResult =
+        onDetectCategory ?: { desc, clarif -> defaultDetector.detectCategory(desc, clarif) }
     val coroutineScope = rememberCoroutineScope()
 
     var aiProblemInput by remember { mutableStateOf("") }
+    var aiClarificationInput by remember { mutableStateOf("") }
     var isAiLoading by remember { mutableStateOf(false) }
     var aiDetectionResult by remember { mutableStateOf<CategoryDetectionResult?>(null) }
     var aiErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -355,12 +357,14 @@ fun CustomerRequestFlowScreen(
                                         isAiLoading = true
                                         aiErrorMessage = null
                                         aiDetectionResult = null
-                                        val res = detectCategoryAction(aiProblemInput)
+                                        aiClarificationInput = ""
+                                        val res = detectCategoryAction(aiProblemInput, null)
                                         isAiLoading = false
-                                        if (res.success && res.categoryId != null) {
+                                        if (res.success && res.supported && res.categoryId != null) {
                                             aiDetectionResult = res
                                         } else {
-                                            aiErrorMessage = res.error
+                                            aiErrorMessage = res.unsupportedReason
+                                                ?: res.error
                                                 ?: Strings.get("ai_unclassified_notice", language)
                                         }
                                     }
@@ -468,7 +472,78 @@ fun CustomerRequestFlowScreen(
                                     color = TextSlate
                                 )
 
-                                Spacer(modifier = Modifier.height(4.dp))
+                                result.bookingType?.let { bType ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    val bookingLabel = when (bType.lowercase()) {
+                                        "instant" -> if (language == AppLanguage.URDU) "فوری بکنگ تجویز کردہ" else "Recommended: Instant Booking"
+                                        "diagnostic" -> if (language == AppLanguage.URDU) "معائنے کے بعد تخمینہ تجویز کردہ" else "Recommended: Diagnostic Inspection"
+                                        else -> if (language == AppLanguage.URDU) "کسٹم کوٹ تجویز کردہ" else "Recommended: Custom Quote"
+                                    }
+                                    Text(
+                                        text = bookingLabel,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DeepIndigo
+                                    )
+                                }
+
+                                if (result.needsClarification && !result.clarificationQuestion.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = result.clarificationQuestion,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextSlate
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = aiClarificationInput,
+                                            onValueChange = { aiClarificationInput = it },
+                                            placeholder = {
+                                                Text(
+                                                    text = Strings.get("ai_clarify_hint", language),
+                                                    fontSize = 12.sp
+                                                )
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("ai_clarification_input"),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                if (aiClarificationInput.isNotBlank() && !isAiLoading) {
+                                                    coroutineScope.launch {
+                                                        isAiLoading = true
+                                                        val updated = detectCategoryAction(aiProblemInput, aiClarificationInput)
+                                                        isAiLoading = false
+                                                        if (updated.success && updated.supported && updated.categoryId != null) {
+                                                            aiDetectionResult = updated
+                                                        } else {
+                                                            aiErrorMessage = updated.unsupportedReason ?: updated.error
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            enabled = aiClarificationInput.isNotBlank() && !isAiLoading,
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                                        ) {
+                                            Text(
+                                                text = Strings.get("ai_clarify_submit", language),
+                                                fontSize = 11.5.sp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
 
                                 Text(
                                     text = continuePrompt,
@@ -488,10 +563,12 @@ fun CustomerRequestFlowScreen(
                                             result.categoryId?.let { catId ->
                                                 selectedCatId = catId
                                                 selectedServiceDetail = result.serviceNote ?: ""
-                                                problemDescription = aiProblemInput.trim()
-                                                if (catId == "dry_cleaning") {
-                                                    laundryItemsNote = aiProblemInput.trim()
+                                                val fullDesc = if (aiClarificationInput.isNotBlank()) {
+                                                    "${aiProblemInput.trim()} (${aiClarificationInput.trim()})"
+                                                } else {
+                                                    aiProblemInput.trim()
                                                 }
+                                                problemDescription = fullDesc
                                             }
                                             aiDetectionResult = null
                                         },

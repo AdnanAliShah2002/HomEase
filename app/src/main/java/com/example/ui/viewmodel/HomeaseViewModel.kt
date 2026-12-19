@@ -99,6 +99,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     // Monotonic attempt token prevents stale/concurrent OTP callbacks from authenticating the wrong session
     private val authAttemptSeq = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile
+    private var lastOtpSentEpochMs: Long = 0L
+    @Volatile
     private var pendingClientRequestId: String? = null
     private val providerRemoteService = ProviderRemoteService(application)
     private val supabaseClient = HomEaseSupabaseClient.getInstance(application)
@@ -134,6 +136,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     private val _isSignInMode = MutableStateFlow(false)
     val isSignInMode: StateFlow<Boolean> = _isSignInMode.asStateFlow()
+
+    private val _isGuestMode = MutableStateFlow(false)
+    val isGuestMode: StateFlow<Boolean> = _isGuestMode.asStateFlow()
 
     private val _currentPhoneNumber = MutableStateFlow("")
     val currentPhoneNumber: StateFlow<String> = _currentPhoneNumber.asStateFlow()
@@ -644,14 +649,29 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 val user = repository.getUser(savedPhone)
+                _isGuestMode.value = false
                 if (user != null) {
                     _currentUser.value = user
-                } else {
+                } else if (savedRole == UserRole.PROVIDER) {
+                    val remoteProvider = supabaseClient.getProviderOwnProfile(supabaseSession.userId).getOrNull()
+                        ?: supabaseClient.getProviderByPhone(savedPhone).getOrNull()
+                    val remoteStatus = remoteProvider?.optString("status", "pending")?.uppercase() ?: "PENDING"
                     val defaultUser = UserEntity(
                         phone = savedPhone,
-                        role = session.role,
-                        name = if (savedRole == UserRole.PROVIDER) "Service Provider" else "Customer",
-                        cityArea = "",
+                        role = "PROVIDER",
+                        name = remoteProvider?.optString("full_name")?.takeIf { it.isNotBlank() && it != "null" } ?: "Service Provider",
+                        cityArea = remoteProvider?.optString("city_area")?.takeIf { it.isNotBlank() && it != "null" } ?: "",
+                        status = remoteStatus
+                    )
+                    repository.saveUser(defaultUser)
+                    _currentUser.value = defaultUser
+                } else {
+                    val remoteUser = supabaseClient.getUserProfile(savedPhone).getOrNull()
+                    val defaultUser = UserEntity(
+                        phone = savedPhone,
+                        role = "CUSTOMER",
+                        name = remoteUser?.optString("full_name")?.takeIf { it.isNotBlank() && it != "null" } ?: "Customer",
+                        cityArea = remoteUser?.optString("city")?.takeIf { it.isNotBlank() && it != "null" } ?: "",
                         status = "ACTIVE"
                     )
                     repository.saveUser(defaultUser)
@@ -685,19 +705,41 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startCreateAccount() {
+        _isGuestMode.value = false
         _isSignInMode.value = false
         _otpSendError.value = null
         _currentDestination.value = AppNavDestination.PHONE_ENTRY
     }
 
     fun startSignIn() {
+        _isGuestMode.value = false
         _isSignInMode.value = true
         _otpSendError.value = null
         _currentDestination.value = AppNavDestination.PHONE_ENTRY
     }
 
-    fun onSendCode(phone: String, activity: Activity) {
+    fun enterGuestBrowsing() {
+        _activeRole.value = UserRole.CUSTOMER
+        _isGuestMode.value = true
+        _currentUser.value = null
+        _otpSendError.value = null
+        _otpVerifyError.value = null
+        _currentDestination.value = AppNavDestination.CUSTOMER_HOME
+    }
+
+    fun onSendCode(phone: String, @Suppress("UNUSED_PARAMETER") activity: Activity? = null) {
         val formattedPhone = OtpRemoteService.normalizePhone(phone)
+        if (!OtpRemoteService.isValidPakistanOrE164(formattedPhone)) {
+            _otpSendError.value = "Please enter a valid Pakistani mobile number (+92 3XX XXXXXXX)."
+            return
+        }
+        val elapsedSecs = ((System.currentTimeMillis() - lastOtpSentEpochMs) / 1000L).toInt()
+        if (lastOtpSentEpochMs > 0L && elapsedSecs < 45 && formattedPhone == _currentPhoneNumber.value) {
+            val remaining = (45 - elapsedSecs).coerceAtLeast(1)
+            _otpSendError.value = "Please wait ${remaining}s before requesting another WhatsApp code."
+            return
+        }
+
         val attemptId = authAttemptSeq.incrementAndGet()
         _currentPhoneNumber.value = formattedPhone
         _isSendingOtp.value = true
@@ -707,112 +749,70 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         firebaseResendToken = null
 
         viewModelScope.launch {
-            val startResult = firebasePhoneAuthService.startPhoneVerification(
-                activity = activity,
-                phone = formattedPhone,
-                onLateAutoVerified = { credential ->
-                    if (authAttemptSeq.get() == attemptId) {
-                        completeFirebaseCredentialSignIn(credential, formattedPhone, attemptId)
-                    }
-                }
-            )
+            val sendResult = supabaseClient.sendWhatsAppOtp(formattedPhone)
             if (authAttemptSeq.get() != attemptId) return@launch
             _isSendingOtp.value = false
-            when (startResult) {
-                is PhoneAuthStartResult.CodeSent -> {
-                    firebaseVerificationId = startResult.verificationId
-                    firebaseResendToken = startResult.resendToken
-                    _otpVerifyError.value = null
-                    _currentDestination.value = AppNavDestination.OTP_VERIFICATION
-                }
-                is PhoneAuthStartResult.AutoVerified -> {
-                    completeFirebaseCredentialSignIn(startResult.credential, formattedPhone, attemptId)
-                }
-                is PhoneAuthStartResult.Failed -> {
-                    _otpSendError.value = startResult.message
-                }
+            if (sendResult.isSuccess) {
+                lastOtpSentEpochMs = System.currentTimeMillis()
+                _otpVerifyError.value = null
+                _currentDestination.value = AppNavDestination.OTP_VERIFICATION
+            } else {
+                _otpSendError.value = sendResult.exceptionOrNull()?.message
+                    ?: "Failed to send WhatsApp verification code. Please try again."
             }
         }
     }
 
-    fun resendOtpCode(activity: Activity) {
+    fun resendOtpCode(@Suppress("UNUSED_PARAMETER") activity: Activity? = null) {
         val phone = OtpRemoteService.normalizePhone(_currentPhoneNumber.value)
+        if (!OtpRemoteService.isValidPakistanOrE164(phone)) {
+            _otpVerifyError.value = "Invalid phone number. Please go back and re-enter your number."
+            return
+        }
+        val elapsedSecs = ((System.currentTimeMillis() - lastOtpSentEpochMs) / 1000L).toInt()
+        if (lastOtpSentEpochMs > 0L && elapsedSecs < 45) {
+            val remaining = (45 - elapsedSecs).coerceAtLeast(1)
+            _otpVerifyError.value = "Please wait ${remaining}s before resending the WhatsApp code."
+            return
+        }
+
         val attemptId = authAttemptSeq.incrementAndGet()
         _isSendingOtp.value = true
         _otpVerifyError.value = null
         viewModelScope.launch {
-            val startResult = firebasePhoneAuthService.startPhoneVerification(
-                activity = activity,
-                phone = phone,
-                forceResendingToken = firebaseResendToken,
-                onLateAutoVerified = { credential ->
-                    if (authAttemptSeq.get() == attemptId) {
-                        completeFirebaseCredentialSignIn(credential, phone, attemptId)
-                    }
-                }
-            )
+            val sendResult = supabaseClient.sendWhatsAppOtp(phone)
             if (authAttemptSeq.get() != attemptId) return@launch
             _isSendingOtp.value = false
-            when (startResult) {
-                is PhoneAuthStartResult.CodeSent -> {
-                    firebaseVerificationId = startResult.verificationId
-                    firebaseResendToken = startResult.resendToken
-                }
-                is PhoneAuthStartResult.AutoVerified -> {
-                    completeFirebaseCredentialSignIn(startResult.credential, phone, attemptId)
-                }
-                is PhoneAuthStartResult.Failed -> {
-                    _otpVerifyError.value = startResult.message
-                }
-            }
-        }
-    }
-
-    private fun completeFirebaseCredentialSignIn(
-        credential: PhoneAuthCredential,
-        phone: String,
-        attemptId: Long = authAttemptSeq.get()
-    ) {
-        if (_isVerifyingOtp.value || authAttemptSeq.get() != attemptId) return
-        _isVerifyingOtp.value = true
-        _otpSendError.value = null
-        _otpVerifyError.value = null
-        viewModelScope.launch {
-            val result = firebasePhoneAuthService.signInWithCredentialAndExchange(credential, phone)
-            if (authAttemptSeq.get() != attemptId) return@launch
-            _isVerifyingOtp.value = false
-            if (result.isSuccess) {
-                completeVerifiedLogin(phone, result.getOrThrow())
+            if (sendResult.isSuccess) {
+                lastOtpSentEpochMs = System.currentTimeMillis()
             } else {
-                val msg = result.exceptionOrNull()?.message ?: "Phone verification failed. Please try again."
-                if (_currentDestination.value == AppNavDestination.PHONE_ENTRY) {
-                    _otpSendError.value = msg
-                } else {
-                    _otpVerifyError.value = msg
-                }
+                _otpVerifyError.value = sendResult.exceptionOrNull()?.message
+                    ?: "Could not resend WhatsApp code. Please try again."
             }
         }
     }
 
     fun onOtpVerified(code: String) {
         val phone = OtpRemoteService.normalizePhone(_currentPhoneNumber.value)
-        val verificationId = firebaseVerificationId
+        val cleanCode = code.filter { it.isDigit() }
         val attemptId = authAttemptSeq.get()
-        if (verificationId.isNullOrBlank()) {
-            _otpVerifyError.value = "Verification session expired. Please request a new SMS code."
+        if (cleanCode.length != 6) {
+            _otpVerifyError.value = "Please enter the 6-digit WhatsApp verification code."
             return
         }
         if (_isVerifyingOtp.value) return
         _isVerifyingOtp.value = true
         _otpVerifyError.value = null
         viewModelScope.launch {
-            val result = firebasePhoneAuthService.signInWithCodeAndExchange(verificationId, code, phone)
+            val result = supabaseClient.verifyWhatsAppOtp(phone, cleanCode)
             if (authAttemptSeq.get() != attemptId) return@launch
             _isVerifyingOtp.value = false
             if (result.isSuccess) {
+                _isGuestMode.value = false
                 completeVerifiedLogin(phone, result.getOrThrow())
             } else {
-                _otpVerifyError.value = result.exceptionOrNull()?.message ?: "Incorrect code. Please try again."
+                _otpVerifyError.value = result.exceptionOrNull()?.message
+                    ?: "Incorrect or expired WhatsApp code. Please try again."
             }
         }
     }
@@ -1096,11 +1096,13 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun logout() {
         authAttemptSeq.incrementAndGet()
+        lastOtpSentEpochMs = 0L
         ProviderLocationService.stop(getApplication())
         supabaseClient.acknowledgeSessionExpired()
         firebasePhoneAuthService.signOut()
         firebaseVerificationId = null
         firebaseResendToken = null
+        _isGuestMode.value = false
         _isSendingOtp.value = false
         _isVerifyingOtp.value = false
         _sessionExpiredMessage.value = null
@@ -1115,11 +1117,32 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _currentDestination.value = AppNavDestination.ROLE_SELECT
     }
 
-    suspend fun detectCategory(description: String): CategoryDetectionResult {
-        return categoryDetectionService.detectCategory(description)
+    suspend fun detectCategory(
+        description: String,
+        clarificationAnswer: String? = null
+    ): CategoryDetectionResult {
+        return categoryDetectionService.detectCategory(
+            description = description,
+            clarificationAnswer = clarificationAnswer,
+            accessTokenProvider = {
+                if (_isGuestMode.value || !supabaseClient.isAuthenticated()) null
+                else supabaseClient.requireValidAuthHeaders()
+                    .getOrNull()
+                    ?.get("Authorization")
+                    ?.removePrefix("Bearer ")
+                    ?.trim()
+            }
+        )
     }
 
     fun startNewRequestFlow(categoryId: String?) {
+        if (_isGuestMode.value || !supabaseClient.isAuthenticated()) {
+            _isGuestMode.value = false
+            _isSignInMode.value = true
+            _otpSendError.value = "Please sign in with WhatsApp to request a technician."
+            _currentDestination.value = AppNavDestination.PHONE_ENTRY
+            return
+        }
         _initialCategoryForRequest.value = categoryId
         _activeLiveRequest.value = null
         _incomingOffers.value = emptyList()
@@ -2184,6 +2207,60 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun submitProviderJobQuote(job: ServiceRequestEntity, quotedRepairPriceRs: Int) {
+        viewModelScope.launch {
+            val remoteId = job.remoteId ?: return@launch
+            _providerActionError.value = null
+            _isProviderActionLoading.value = true
+            val quoteRes = supabaseClient.submitJobQuote(remoteId, quotedRepairPriceRs)
+            _isProviderActionLoading.value = false
+            if (quoteRes.isFailure) {
+                _providerActionError.value = formatActionError(
+                    "Could not submit repair quote",
+                    quoteRes.exceptionOrNull(),
+                    "Server rejected quote"
+                )
+                return@launch
+            }
+            val updated = job.copy(
+                quotedRepairPriceRs = quotedRepairPriceRs,
+                quoteApprovedAt = null
+            )
+            repository.syncRemoteJob(updated)
+            val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
+            supabaseClient.sendJobMessage(
+                remoteId,
+                currentPhone,
+                "provider",
+                "Submitted inspection repair quote: Rs $quotedRepairPriceRs. Please approve in the app to proceed."
+            )
+        }
+    }
+
+    fun approveCustomerJobQuote(job: ServiceRequestEntity) {
+        viewModelScope.launch {
+            val remoteId = job.remoteId ?: return@launch
+            val quoted = job.quotedRepairPriceRs ?: return@launch
+            _requestSubmissionError.value = null
+            val approveRes = supabaseClient.approveJobQuote(remoteId, quoted)
+            if (approveRes.isFailure) {
+                _requestSubmissionError.value = formatActionError(
+                    "Could not approve repair quote",
+                    approveRes.exceptionOrNull(),
+                    "Server rejected quote approval"
+                )
+                return@launch
+            }
+            val updated = job.copy(
+                agreedPriceRs = quoted,
+                quoteApprovedAt = System.currentTimeMillis()
+            )
+            repository.syncRemoteJob(updated)
+            if (_trackingJob.value?.id == job.id) _trackingJob.value = updated
+            if (_activeLiveRequest.value?.id == job.id) _activeLiveRequest.value = updated
+        }
+    }
+
     fun completeActiveJob(jobId: Long) {
         viewModelScope.launch {
             val job = repository.getRequestById(jobId) ?: return@launch
@@ -2906,8 +2983,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun navigateBack() {
         when (_currentDestination.value) {
-            AppNavDestination.OTP_VERIFICATION -> _currentDestination.value = AppNavDestination.PHONE_ENTRY
-            AppNavDestination.PHONE_ENTRY -> _currentDestination.value = AppNavDestination.AUTH_CHOICE
+            AppNavDestination.OTP_VERIFICATION -> {
+                _otpVerifyError.value = null
+                _currentDestination.value = AppNavDestination.PHONE_ENTRY
+            }
+            AppNavDestination.PHONE_ENTRY -> {
+                _otpSendError.value = null
+                _currentDestination.value = AppNavDestination.AUTH_CHOICE
+            }
+            AppNavDestination.CUSTOMER_HOME -> if (_isGuestMode.value) {
+                _isGuestMode.value = false
+                _currentDestination.value = AppNavDestination.AUTH_CHOICE
+            }
             AppNavDestination.AUTH_CHOICE -> _currentDestination.value = AppNavDestination.ROLE_SELECT
             AppNavDestination.ROLE_SELECT -> _currentDestination.value = AppNavDestination.LANGUAGE_SELECT
             AppNavDestination.CUSTOMER_REQUEST_FLOW -> _currentDestination.value = AppNavDestination.CUSTOMER_HOME

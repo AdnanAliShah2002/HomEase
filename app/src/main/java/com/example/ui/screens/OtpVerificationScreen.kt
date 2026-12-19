@@ -73,7 +73,7 @@ fun OtpVerificationScreen(
     onVerified: (String) -> Unit
 ) {
     var otpValue by remember { mutableStateOf("") }
-    var countdown by remember { mutableIntStateOf(30) }
+    var countdown by remember { mutableIntStateOf(45) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -277,12 +277,12 @@ fun OtpVerificationScreen(
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier
                                             .clickable {
-                                                countdown = 30
+                                                countdown = 45
                                                 otpValue = ""
                                                 onResend()
                                                 coroutineScope.launch {
                                                     snackbarHostState.showSnackbar(
-                                                        if (language == AppLanguage.URDU) "تصدیقی کوڈ ایس ایم ایس پر دوبارہ بھیج دیا گیا۔" else "Verification code resent via SMS."
+                                                        if (language == AppLanguage.URDU) "تصدیقی کوڈ واٹس ایپ پر دوبارہ بھیج دیا گیا۔" else "Verification code resent on WhatsApp."
                                                     )
                                                 }
                                             }

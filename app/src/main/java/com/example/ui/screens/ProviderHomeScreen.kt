@@ -141,6 +141,7 @@ fun ProviderHomeScreen(
     onStartTrip: (ServiceRequestEntity) -> Unit = {},
     onArrived: (ServiceRequestEntity) -> Unit = {},
     onStartWork: (ServiceRequestEntity) -> Unit = {},
+    onSubmitQuote: (ServiceRequestEntity, Int) -> Unit = { _, _ -> },
     onCompleteActiveJob: (Long) -> Unit,
     onOpenChat: (ServiceRequestEntity) -> Unit = {},
     onStartCall: (ServiceRequestEntity) -> Unit = {},
@@ -724,6 +725,7 @@ fun ProviderHomeScreen(
                                 },
                                 onArrived = { onArrived(activeJob) },
                                 onStartWork = { onStartWork(activeJob) },
+                                onSubmitQuote = { priceRs -> onSubmitQuote(activeJob, priceRs) },
                                 onComplete = { showCompleteConfirmation = true },
                                 onOpenChat = { onOpenChat(activeJob) },
                                 onStartCall = { onStartCall(activeJob) },
@@ -1373,12 +1375,14 @@ fun SimplifiedActiveJobCard(
     onStartTrip: () -> Unit = {},
     onArrived: () -> Unit = {},
     onStartWork: () -> Unit = {},
+    onSubmitQuote: (Int) -> Unit = {},
     onComplete: () -> Unit = {},
     onOpenChat: () -> Unit = {},
     onStartCall: () -> Unit = {},
     onCancelJob: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    var repairQuoteInput by remember(job.id) { mutableStateOf("") }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1637,57 +1641,128 @@ fun SimplifiedActiveJobCard(
                     }
                 }
 
-                "ARRIVED" -> {
-                    Button(
-                        onClick = onStartWork,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("provider_start_work_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppleSystemTeal,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Work,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (language == AppLanguage.URDU) "کام شروع کریں" else "Start Work",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                "ARRIVED", "IN_PROGRESS" -> {
+                    val statusUpper = job.status.uppercase()
+                    // Diagnostic repair quote submission when on-site
+                    if (job.bookingType.equals("diagnostic", ignoreCase = true) || job.quotedRepairPriceRs != null) {
+                        val existingQuote = job.quotedRepairPriceRs
+                        if (existingQuote != null && existingQuote > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (job.quoteApprovedAt != null) Color(0xFFECFDF5) else Color(0xFFFFFBEB))
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = if (job.quoteApprovedAt != null) {
+                                        if (language == AppLanguage.URDU) "مرمت کی قیمت منظور: Rs $existingQuote" else "Repair Quote Approved: Rs $existingQuote"
+                                    } else {
+                                        if (language == AppLanguage.URDU) "بھیجی گئی قیمت: Rs $existingQuote (کسٹمر کی منظوری کا انتظار)" else "Repair Quote Sent: Rs $existingQuote (Awaiting customer approval)"
+                                    },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (job.quoteApprovedAt != null) Color(0xFF047857) else Color(0xFFB45309)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = repairQuoteInput,
+                                    onValueChange = { repairQuoteInput = it.filter { c -> c.isDigit() }.take(6) },
+                                    label = {
+                                        Text(
+                                            text = if (language == AppLanguage.URDU) "مرمت کی قیمت (PKR)" else "Repair Quote (PKR)",
+                                            fontSize = 12.sp
+                                        )
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("provider_quote_input"),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                Button(
+                                    onClick = {
+                                        val amount = repairQuoteInput.toIntOrNull()
+                                        if (amount != null && amount > 0) {
+                                            onSubmitQuote(amount)
+                                        }
+                                    },
+                                    enabled = (repairQuoteInput.toIntOrNull() ?: 0) > 0,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(52.dp)
+                                        .testTag("provider_submit_quote_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AppleSystemIndigo)
+                                ) {
+                                    Text(
+                                        text = if (language == AppLanguage.URDU) "بھیجیں" else "Send Quote",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
                     }
-                }
 
-                "IN_PROGRESS" -> {
-                    Button(
-                        onClick = onComplete,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("provider_complete_job_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppleSystemGreen,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = Strings.get("job_completed", language),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    if (statusUpper == "ARRIVED") {
+                        Button(
+                            onClick = onStartWork,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("provider_start_work_btn"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppleSystemTeal,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Work,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (language == AppLanguage.URDU) "کام شروع کریں" else "Start Work",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = onComplete,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("provider_complete_job_btn"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppleSystemGreen,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = Strings.get("job_completed", language),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 

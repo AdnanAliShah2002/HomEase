@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
             val language by viewModel.language.collectAsStateWithLifecycle()
             val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
             val isSignInMode by viewModel.isSignInMode.collectAsStateWithLifecycle()
+            val isGuestMode by viewModel.isGuestMode.collectAsStateWithLifecycle()
             val currentPhoneNumber by viewModel.currentPhoneNumber.collectAsStateWithLifecycle()
             val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
             val isSendingOtp by viewModel.isSendingOtp.collectAsStateWithLifecycle()
@@ -105,7 +106,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     // System back button handling
                     BackHandler(enabled = currentDestination != AppNavDestination.SPLASH &&
-                            currentDestination != AppNavDestination.CUSTOMER_HOME &&
+                            !(currentDestination == AppNavDestination.CUSTOMER_HOME && !isGuestMode) &&
                             currentDestination != AppNavDestination.PROVIDER_HOME) {
                         viewModel.navigateBack()
                     }
@@ -138,7 +139,8 @@ class MainActivity : ComponentActivity() {
                                 role = activeRole,
                                 language = language,
                                 onCreateAccount = { viewModel.startCreateAccount() },
-                                onSignIn = { viewModel.startSignIn() }
+                                onSignIn = { viewModel.startSignIn() },
+                                onBrowseAsGuest = { viewModel.enterGuestBrowsing() }
                             )
                         }
 
@@ -253,6 +255,7 @@ class MainActivity : ComponentActivity() {
                                 onStartTrip = { job -> viewModel.startProviderJobTrip(job) },
                                 onArrived = { job -> viewModel.markProviderJobArrived(job) },
                                 onStartWork = { job -> viewModel.startProviderJobWork(job) },
+                                onSubmitQuote = { job, price -> viewModel.submitProviderJobQuote(job, price) },
                                 onCompleteActiveJob = { jobId -> viewModel.completeActiveJob(jobId) },
                                 onOpenChat = { job -> viewModel.openJobChat(job) },
                                 onStartCall = { job -> viewModel.startVoiceCall(job) },
@@ -286,7 +289,8 @@ class MainActivity : ComponentActivity() {
                                 onSelectOffer = { offer -> viewModel.selectOfferForRequest(offer) },
                                 onDoneViewingConfirmed = { viewModel.navigateToHome() },
                                 onOpenLiveTracking = { job -> viewModel.openLiveTracking(job) },
-                                onCancelRequest = { job, reason -> viewModel.cancelJobByCustomer(job, reason) }
+                                onCancelRequest = { job, reason -> viewModel.cancelJobByCustomer(job, reason) },
+                                onDetectCategory = { desc, clarif -> viewModel.detectCategory(desc, clarif) }
                             )
                         }
 

@@ -808,6 +808,62 @@ fun LiveTrackingMapScreen(
                     )
                 }
 
+                val quotedPrice = job.quotedRepairPriceRs
+                if (quotedPrice != null && quotedPrice > 0 && job.status.uppercase() in listOf("ARRIVED", "IN_PROGRESS")) {
+                    val isApproved = job.quoteApprovedAt != null
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isApproved) Color(0xFFECFDF5) else Color(0xFFFFFBEB),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isApproved) StatusGreen else Color(0xFFF59E0B)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isApproved) {
+                                        if (language == AppLanguage.URDU) "مرمت کی قیمت منظور ہو گئی" else "Repair Quote Approved"
+                                    } else {
+                                        if (language == AppLanguage.URDU) "ٹیکنیشن نے مرمت کی قیمت بھیجی ہے" else "Provider Repair Quote"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isApproved) StatusGreen else Color(0xFFB45309)
+                                )
+                                Text(
+                                    text = "Rs $quotedPrice",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextSlate
+                                )
+                            }
+                            if (!isApproved) {
+                                Button(
+                                    onClick = { viewModel.approveCustomerJobQuote(job) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo),
+                                    modifier = Modifier.testTag("customer_approve_quote_btn")
+                                ) {
+                                    Text(
+                                        text = if (language == AppLanguage.URDU) "منظور کریں" else "Approve Quote",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
                 val unreadCount by viewModel.getUnreadCountFlow(canonicalJobId).collectAsState(initial = 0)
 
                 // Primary Action Buttons: In-App Voice Call (Agora HD) & In-App Chat

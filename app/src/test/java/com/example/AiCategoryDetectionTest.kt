@@ -12,8 +12,10 @@ import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.remote.CategoryDetectionRemoteService
 import com.example.data.remote.CategoryDetectionResult
+import com.example.data.remote.OtpRemoteService
 import com.example.ui.screens.CustomerRequestFlowScreen
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -72,10 +74,39 @@ class AiCategoryDetectionTest {
         assertEquals("Appliance Repair", applianceResult?.category)
         assertEquals("diagnostic", applianceResult?.bookingType)
 
-        // 5. Discontinued verticals return null instead of misclassifying
-        assertEquals(null, service.localHeuristicClassify("need 5 shalwar kameez suits washed and ironed"))
-        assertEquals(null, service.localHeuristicClassify("car wash and interior detailing needed at home"))
-        assertEquals(null, service.localHeuristicClassify("wooden cabinet door lock repair"))
+        // 5. Discontinued / unsupported verticals fail gracefully with supported = false
+        val laundry = service.localHeuristicClassify("need 5 shalwar kameez suits washed and ironed")
+        assertNotNull(laundry)
+        assertFalse(laundry!!.supported)
+
+        val carWash = service.localHeuristicClassify("car wash and interior detailing needed at home")
+        assertNotNull(carWash)
+        assertFalse(carWash!!.supported)
+
+        val carpentry = service.localHeuristicClassify("wooden cabinet door furniture repair")
+        assertNotNull(carpentry)
+        assertFalse(carpentry!!.supported)
+    }
+
+    @Test
+    fun `verify multilingual English Urdu and Roman Urdu fallback classification and E164 phone normalization`() {
+        val service = CategoryDetectionRemoteService()
+
+        val romanUrAc = service.localHeuristicClassify("ghar ka AC thanda nahi kar raha")
+        assertEquals("ac_repair", romanUrAc?.categoryId)
+        assertEquals("roman_ur", romanUrAc?.detectedLanguage)
+        assertTrue(romanUrAc?.supported == true)
+
+        val urduPlumb = service.localHeuristicClassify("باورچی خانے کا نل لیک ہو رہا ہے")
+        assertEquals("plumbing", urduPlumb?.categoryId)
+        assertEquals("ur", urduPlumb?.detectedLanguage)
+        assertTrue(urduPlumb?.supported == true)
+
+        assertEquals("+923001234567", OtpRemoteService.normalizePhone("03001234567"))
+        assertEquals("+923001234567", OtpRemoteService.normalizePhone("9203001234567"))
+        assertEquals("+923001234567", OtpRemoteService.normalizePhone("+92 300 1234567"))
+        assertTrue(OtpRemoteService.isValidPakistanOrE164("+923001234567"))
+        assertFalse(OtpRemoteService.isValidPakistanOrE164("+92123"))
     }
 
     @Test
@@ -115,10 +146,10 @@ class AiCategoryDetectionTest {
                 onSubmitRequest = { submittedRequest = it },
                 onSelectOffer = {},
                 onDoneViewingConfirmed = {},
-                onDetectCategory = { desc ->
+                onDetectCategory = { _, _ ->
                     CategoryDetectionResult(
                         success = true,
-                        category = "Plumbing",
+                        category = "Plumbing & Water",
                         categoryId = "plumbing",
                         serviceNote = "Leaking tap/pipe",
                         confidence = "high"
@@ -164,10 +195,10 @@ class AiCategoryDetectionTest {
                 onSubmitRequest = {},
                 onSelectOffer = {},
                 onDoneViewingConfirmed = {},
-                onDetectCategory = { desc ->
+                onDetectCategory = { _, _ ->
                     CategoryDetectionResult(
                         success = true,
-                        category = "AC Servicing",
+                        category = "AC & Climate",
                         categoryId = "ac_repair",
                         serviceNote = "AC not cooling",
                         confidence = "low"

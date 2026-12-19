@@ -2074,6 +2074,225 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         }
     }
 
+    // ========================================================================
+    // WhatsApp-First Authentication (Native Supabase Phone Auth + Send SMS Hook)
+    // ========================================================================
+
+    private fun parseAuthErrorMessage(bodyStr: String, fallback: String): String {
+        return try {
+            val json = JSONObject(bodyStr)
+            listOf("msg", "error_description", "message", "error")
+                .firstNotNullOfOrNull { key ->
+                    json.optString(key, "").takeIf { it.isNotBlank() && it != "null" }
+                } ?: fallback
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    /**
+     * Triggers native Supabase Phone Auth OTP delivery routed through the signed
+     * Send SMS Hook (`send-whatsapp-otp-hook`) -> Meta WhatsApp Cloud API.
+     */
+    suspend fun sendWhatsAppOtp(phone: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        val e164 = OtpRemoteService.normalizePhone(phone)
+        if (!OtpRemoteService.isValidPakistanOrE164(e164)) {
+            return@withContext Result.failure(
+                IOException("Please enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
+            )
+        }
+        try {
+            val url = "$SUPABASE_URL/auth/v1/otp"
+            val payload = JSONObject().apply {
+                put("phone", e164)
+                put("create_user", true)
+            }.toString()
+
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("apikey", SUPABASE_ANON_KEY)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    Result.success(true)
+                } else {
+                    val serverMsg = parseAuthErrorMessage(
+                        bodyStr,
+                        if (response.code == 429) {
+                            "Please wait before requesting another WhatsApp verification code."
+                        } else {
+                            "Could not send WhatsApp verification code (HTTP ${response.code})."
+                        }
+                    )
+                    android.util.Log.w("HomEaseSupabaseClient", "WhatsApp OTP dispatch rejected (HTTP ${response.code}): $serverMsg")
+                    Result.failure(IOException(serverMsg))
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("HomEaseSupabaseClient", "WhatsApp OTP request error: ${e.message}")
+            Result.failure(IOException("Network error while sending WhatsApp code. Please try again.", e))
+        }
+    }
+
+    /**
+     * Verifies a 6-digit OTP via native Supabase Auth `/auth/v1/verify`, obtaining
+     * genuine Supabase JWT + refresh tokens without duplicate accounts.
+     */
+    suspend fun verifyWhatsAppOtp(phone: String, code: String): Result<OtpVerifyResult> = withContext(Dispatchers.IO) {
+        val e164 = OtpRemoteService.normalizePhone(phone)
+        val cleanCode = code.filter { it.isDigit() }
+        if (cleanCode.length != 6) {
+            return@withContext Result.failure(IOException("Please enter the 6-digit verification code."))
+        }
+        try {
+            val url = "$SUPABASE_URL/auth/v1/verify"
+            val payload = JSONObject().apply {
+                put("phone", e164)
+                put("token", cleanCode)
+                put("type", "sms")
+            }.toString()
+
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("apikey", SUPABASE_ANON_KEY)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val rawErr = parseAuthErrorMessage(bodyStr, "Incorrect or expired verification code.")
+                    val friendly = when {
+                        rawErr.contains("expired", ignoreCase = true) ->
+                            "Verification code expired. Please tap Resend Code on WhatsApp."
+                        rawErr.contains("invalid", ignoreCase = true) || response.code == 401 || response.code == 403 ->
+                            "Incorrect 6-digit WhatsApp verification code. Please check and try again."
+                        else -> rawErr
+                    }
+                    return@withContext Result.failure(IOException(friendly))
+                }
+
+                val json = JSONObject(bodyStr)
+                val accessToken = json.optString("access_token", "").takeIf { it.isNotBlank() && it != "null" }
+                val refreshToken = json.optString("refresh_token", "").takeIf { it.isNotBlank() && it != "null" }
+                val userObj = json.optJSONObject("user")
+                val userId = userObj?.optString("id", "")?.takeIf { it.isNotBlank() && it != "null" }
+                if (accessToken == null || userId == null) {
+                    return@withContext Result.failure(IOException("Authentication succeeded but session was incomplete."))
+                }
+
+                // Store verified session temporarily so profile existence checks run authenticated
+                setSession(
+                    SupabaseSession(
+                        userId = userId,
+                        phone = e164,
+                        accessToken = accessToken,
+                        role = inMemorySession?.role ?: "customer",
+                        refreshToken = refreshToken
+                    )
+                )
+
+                val existingUser = getUserProfile(e164).getOrNull()
+                val existingProvider = getProviderByPhone(e164).getOrNull()
+                    ?: getProviderOwnProfile(userId).getOrNull()
+                val isNewUser = existingUser == null && existingProvider == null
+
+                Result.success(
+                    OtpVerifyResult(
+                        isNewUser = isNewUser,
+                        userId = userId,
+                        accessToken = accessToken,
+                        refreshToken = refreshToken,
+                        phone = e164
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("HomEaseSupabaseClient", "WhatsApp OTP verification error: ${e.message}")
+            Result.failure(IOException("Verification failed due to a network error. Please try again.", e))
+        }
+    }
+
+    /**
+     * Submits a diagnostic repair quote from the assigned provider on site via
+     * `submit_job_quote_atomic`. Never alters agreed price until the customer approves.
+     */
+    suspend fun submitJobQuote(jobId: String, quotedRepairPriceRs: Int): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (quotedRepairPriceRs <= 0) {
+            return@withContext Result.failure(IOException("Quote amount must be greater than Rs 0."))
+        }
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/submit_job_quote_atomic"
+            val rpcPayload = JSONObject().apply {
+                put("p_job_id", jobId)
+                put("p_quoted_repair_price_rs", quotedRepairPriceRs)
+            }.toString()
+
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(rpcPayload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { response ->
+                val body = response.body?.string().orEmpty().trim()
+                if (response.isSuccessful && body == "true") {
+                    Result.success(true)
+                } else {
+                    val err = parseAuthErrorMessage(body, "Unable to submit repair quote (HTTP ${response.code}).")
+                    Result.failure(IOException(err))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Customer approves the authoritative provider-submitted diagnostic quote via
+     * `approve_job_quote_atomic`. Backend enforces quote existence and authoritative amount.
+     */
+    suspend fun approveJobQuote(jobId: String, expectedQuotedPriceRs: Int? = null): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/approve_job_quote_atomic"
+            val rpcPayload = JSONObject().apply {
+                put("p_job_id", jobId)
+                if (expectedQuotedPriceRs != null) put("p_approved_price_rs", expectedQuotedPriceRs)
+            }.toString()
+
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(rpcPayload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { response ->
+                val body = response.body?.string().orEmpty().trim()
+                if (response.isSuccessful && body == "true") {
+                    Result.success(true)
+                } else {
+                    val err = parseAuthErrorMessage(body, "Unable to approve repair quote (HTTP ${response.code}).")
+                    Result.failure(IOException(err))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     data class AgoraTokenResponse(
         val token: String,
         val channelName: String,
