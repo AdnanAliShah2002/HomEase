@@ -81,6 +81,8 @@ import com.example.data.db.UserEntity
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.UserRole
+import com.example.ui.components.BookingModelBadge
+import com.example.ui.components.EditorialSectionHeader
 import com.example.ui.components.GlassBadge
 import com.example.ui.components.GlassBadgeTone
 import com.example.ui.components.GlassButton
@@ -91,7 +93,21 @@ import com.example.ui.components.HomEaseTopBar
 import com.example.ui.components.JobCancellationDialog
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.ProviderCompleteConfirmationDialog
+import com.example.ui.components.ServiceLifecycleTimeline
 import com.example.ui.components.getCategoryIcon
+import com.example.ui.theme.CedarAmber
+import com.example.ui.theme.CedarAmberContainer
+import com.example.ui.theme.ForestContainer
+import com.example.ui.theme.ForestPrimary
+import com.example.ui.theme.HairlineStone
+import com.example.ui.theme.LinenWhite
+import com.example.ui.theme.MossJade
+import com.example.ui.theme.MossJadeContainer
+import com.example.ui.theme.OatGround
+import com.example.ui.theme.PineInk
+import com.example.ui.theme.SageSecondary
+import com.example.ui.theme.SageTintSurface
+import com.example.ui.theme.SlateMoss
 import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.BorderStroke
 import com.example.ui.theme.DeepIndigo
@@ -592,16 +608,25 @@ fun ProviderHomeScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-            // Apple Liquid Glass Availability Card & Verification Status
+            // Botanical Operations Dispatch Eyebrow
             item {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        text = Strings.get("provider_work_eyebrow", language).uppercase(),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SageSecondary,
+                        letterSpacing = 0.8.sp
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassCard(shape = RoundedCornerShape(22.dp))
+                            .liquidGlassCard(shape = RoundedCornerShape(20.dp))
                     ) {
                         Row(
                             modifier = Modifier
@@ -923,22 +948,22 @@ fun ProviderHomeScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
-                GlassDock(shape = RoundedCornerShape(28.dp)) {
+                GlassDock(shape = RoundedCornerShape(24.dp)) {
                     ProfessionalBottomNavItem(
                         icon = Icons.Default.Work,
-                        label = if (language == AppLanguage.URDU) "کام" else "Jobs",
+                        label = Strings.get("nav_work", language),
                         isActive = currentNavTab == "jobs",
                         onClick = { currentNavTab = "jobs" }
                     )
                     ProfessionalBottomNavItem(
                         icon = Icons.Default.Assignment,
-                        label = if (language == AppLanguage.URDU) "تاریخچہ" else "History",
+                        label = Strings.get("nav_jobs", language),
                         isActive = currentNavTab == "bookings",
                         onClick = { currentNavTab = "bookings" }
                     )
                     ProfessionalBottomNavItem(
                         icon = Icons.Default.Person,
-                        label = if (language == AppLanguage.URDU) "پروفائل" else "Profile",
+                        label = Strings.get("nav_account", language),
                         isActive = currentNavTab == "profile",
                         onClick = { currentNavTab = "profile" }
                     )
@@ -1253,21 +1278,60 @@ fun SimplifiedJobPingCard(
                 }
             }
 
+            // Booking model + urgency/schedule metadata chips
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BookingModelBadge(bookingType = job.bookingType, language = language)
+                GlassBadge(
+                    text = job.urgencyLevel.lowercase().replaceFirstChar { it.uppercase() },
+                    tone = if (job.urgencyLevel.equals("URGENT", ignoreCase = true)) GlassBadgeTone.GOLD else GlassBadgeTone.GRAY
+                )
+                if (job.preferredSchedule.isNotBlank()) {
+                    GlassBadge(
+                        text = job.preferredSchedule,
+                        tone = GlassBadgeTone.VIOLET
+                    )
+                }
+            }
+
+            if (job.assetName.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "${Strings.get("intake_asset_label", language)}: ${job.assetName}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SageSecondary
+                )
+            }
+
             if (job.description.isNotBlank()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Box(
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFF2F2F7).copy(alpha = 0.8f))
-                        .border(0.5.dp, Color(0x10000000), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .background(SageTintSurface)
+                        .border(1.dp, HairlineStone, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
-                        text = "📝 \"${job.description}\"",
-                        fontSize = 13.sp,
-                        color = TextSlate,
-                        fontWeight = FontWeight.Medium
+                        text = Strings.get("provider_ai_brief", language).uppercase(),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SageSecondary,
+                        letterSpacing = 0.6.sp
+                    )
+                    Text(
+                        text = job.description,
+                        fontSize = 13.5.sp,
+                        color = PineInk,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.Normal
                     )
                 }
             }
@@ -1475,15 +1539,52 @@ fun SimplifiedActiveJobCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Next Required Action & Lifecycle Timeline
+            val nextStepHint = when (job.status.uppercase()) {
+                "ACCEPTED" -> if (language == AppLanguage.URDU) "گاہک کے مقام کی طرف روانہ ہوں" else "Depart toward the customer's address"
+                "ON_THE_WAY" -> if (language == AppLanguage.URDU) "پہنچنے پر اطلاع دیں" else "Mark arrived when at the property"
+                "ARRIVED" -> if (job.bookingType.equals("diagnostic", true) && job.quotedRepairPriceRs == null) {
+                    if (language == AppLanguage.URDU) "معائنہ کر کے مرمت کی قیمت بھیجیں یا کام شروع کریں" else "Inspect on-site and submit diagnostic repair quote"
+                } else {
+                    if (language == AppLanguage.URDU) "معائنہ مکمل ہو تو کام شروع کریں" else "Begin repair work once ready"
+                }
+                "IN_PROGRESS" -> if (language == AppLanguage.URDU) "مکمل ہونے پر کسٹمر تصدیق کے لیے نشان زد کریں" else "Complete work and request customer confirmation"
+                else -> Strings.get("stage_awaiting_confirm", language)
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ForestContainer)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    text = Strings.get("provider_next_action", language).uppercase(),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ForestPrimary,
+                    letterSpacing = 0.6.sp
+                )
+                Text(
+                    text = nextStepHint,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = PineInk
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Unlocked Customer Address Box
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFF2F2F7).copy(alpha = 0.8f))
-                    .border(0.5.dp, Color(0x10000000), RoundedCornerShape(14.dp))
+                    .background(SageTintSurface)
+                    .border(1.dp, HairlineStone, RoundedCornerShape(14.dp))
                     .padding(14.dp)
             ) {
                 Column {

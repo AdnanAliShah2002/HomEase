@@ -1,11 +1,18 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,8 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ElectricBolt
@@ -27,59 +34,54 @@ import androidx.compose.material.icons.filled.FormatPaint
 import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Iron
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.Plumbing
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Thermostat
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.UserRole
-import com.example.ui.theme.AppleGlassSpecularBorder
-import com.example.ui.theme.BorderStroke
-import com.example.ui.theme.DeepIndigo
-import com.example.ui.theme.glassLiveBackdropBlur
-import com.example.ui.theme.DeepIndigoContainer
-import com.example.ui.theme.SoftOrange
-import com.example.ui.theme.SoftOrangeContainer
-import com.example.ui.theme.StatusGreen
-import com.example.ui.theme.StatusGreenContainer
-import com.example.ui.theme.SurfaceVariantLight
-import com.example.ui.theme.TextSlateMuted
-import com.example.ui.theme.StatusYellow
-import com.example.ui.theme.StatusYellowContainer
-import com.example.ui.theme.TextSlate
-import com.example.ui.theme.TextSlateMuted
-
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.graphicsLayer
+import com.example.ui.theme.CedarAmber
+import com.example.ui.theme.CedarAmberContainer
+import com.example.ui.theme.ForestContainer
+import com.example.ui.theme.ForestPrimary
+import com.example.ui.theme.HairlineStone
+import com.example.ui.theme.LinenWhite
+import com.example.ui.theme.MadderClay
+import com.example.ui.theme.MadderClayContainer
+import com.example.ui.theme.MossJade
+import com.example.ui.theme.MossJadeContainer
+import com.example.ui.theme.MutedLichen
+import com.example.ui.theme.OatGround
+import com.example.ui.theme.PineInk
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SageSecondary
+import com.example.ui.theme.SageTintSurface
+import com.example.ui.theme.SlateMoss
+import com.example.ui.theme.SubtleStone
 
 @Composable
 fun PrimaryCtaButton(
@@ -88,43 +90,41 @@ fun PrimaryCtaButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    backgroundColor: Color = SoftOrange,
-    contentColor: Color = Color.White,
+    backgroundColor: Color = ForestPrimary,
+    contentColor: Color = LinenWhite,
     isProviderStyle: Boolean = false,
     testTag: String = "primary_cta_button"
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
+        targetValue = if (enabled && !isLoading && isPressed) 0.975f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "apple_button_press_scale"
+        label = "editorial_cta_scale"
     )
 
     Button(
-        onClick = onClick,
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .height(if (isProviderStyle) 54.dp else 50.dp)
+            .height(if (isProviderStyle) 54.dp else 52.dp)
             .scale(scale)
-            .shadow(
-                elevation = if (isPressed) 1.dp else 3.dp,
-                shape = RoundedCornerShape(14.dp),
-                spotColor = Color(0x1A000000),
-                ambientColor = Color(0x0F000000)
-            )
             .testTag(testTag),
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = backgroundColor,
             contentColor = contentColor,
-            disabledContainerColor = Color(0xFFE5E5EA),
-            disabledContentColor = Color(0xFF8E8E93)
+            disabledContainerColor = SageTintSurface,
+            disabledContentColor = MutedLichen
         ),
         elevation = ButtonDefaults.buttonElevation(
             defaultElevation = 0.dp,
@@ -134,15 +134,15 @@ fun PrimaryCtaButton(
         if (isLoading) {
             CircularProgressIndicator(
                 color = contentColor,
-                strokeWidth = 2.5.dp,
+                strokeWidth = 2.2.dp,
                 modifier = Modifier.size(20.dp)
             )
         } else {
             Text(
                 text = text,
-                fontSize = if (isProviderStyle) 16.sp else 15.sp,
+                fontSize = if (isProviderStyle) 15.5.sp else 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.2).sp
+                letterSpacing = (-0.15).sp
             )
         }
     }
@@ -164,40 +164,28 @@ fun HomEaseTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .glassLiveBackdropBlur(
-                shape = androidx.compose.ui.graphics.RectangleShape,
-                blurRadius = 38f,
-                refractionHeight = 0f,
-                refractionAmount = 0f,
-                chromaticAberration = 0f,
-                cornerRadiusDp = 0.dp,
-                backgroundColor = Color.White.copy(alpha = 0.62f),
-                borderBrush = Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)),
-                borderWidth = 0.dp,
-                elevation = 0.dp
-            )
+            .background(OatGround)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            HomeaseHeaderLogo(markSize = 32.dp)
+            HomeaseHeaderLogo(markSize = 30.dp)
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Clean Language Toggle Glass Pill (accessible touch target)
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(Color.White.copy(alpha = 0.78f))
-                        .border(0.85.dp, AppleGlassSpecularBorder, RoundedCornerShape(19.dp))
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(LinenWhite)
+                        .border(1.dp, HairlineStone, RoundedCornerShape(20.dp))
                         .clickable { onToggleLanguage() }
                         .padding(horizontal = 14.dp)
                         .testTag("language_toggle"),
@@ -207,63 +195,55 @@ fun HomEaseTopBar(
                         text = if (language == AppLanguage.ENGLISH) "EN" else "اردو",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF0F172A),
-                        letterSpacing = (-0.1).sp
+                        color = PineInk
                     )
                 }
 
                 if (showRoleSwitcher) {
-                    // Clean Role Switcher Glass Pill (User / Pro)
+                    val isProvider = currentRole == UserRole.PROVIDER
                     Box(
                         modifier = Modifier
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(19.dp))
-                            .background(
-                                if (currentRole == UserRole.PROVIDER) Color(0xFF0F172A).copy(alpha = 0.90f)
-                                else Color.White.copy(alpha = 0.78f)
-                            )
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (isProvider) ForestPrimary else LinenWhite)
                             .border(
-                                width = 0.85.dp,
-                                brush = if (currentRole == UserRole.PROVIDER)
-                                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.08f)))
-                                else
-                                    AppleGlassSpecularBorder,
-                                shape = RoundedCornerShape(19.dp)
+                                width = 1.dp,
+                                color = if (isProvider) ForestPrimary else HairlineStone,
+                                shape = RoundedCornerShape(20.dp)
                             )
                             .clickable { onToggleRole() }
-                            .padding(horizontal = 13.dp)
+                            .padding(horizontal = 14.dp)
                             .testTag("role_switcher"),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = if (currentRole == UserRole.PROVIDER) Icons.Default.Handyman else Icons.Default.Home,
-                                contentDescription = if (currentRole == UserRole.PROVIDER) "Switch to Customer" else "Switch to Provider",
-                                tint = if (currentRole == UserRole.PROVIDER) Color.White else Color(0xFF0F172A),
+                                imageVector = if (isProvider) Icons.Default.Handyman else Icons.Default.Home,
+                                contentDescription = if (isProvider) "Switch to Customer" else "Switch to Provider",
+                                tint = if (isProvider) LinenWhite else PineInk,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (currentRole == UserRole.PROVIDER) {
+                                text = if (isProvider) {
                                     if (language == AppLanguage.URDU) "کاریگر" else "Pro"
                                 } else {
-                                    if (language == AppLanguage.URDU) "صارف" else "Customer"
+                                    if (language == AppLanguage.URDU) "صارف" else "Home"
                                 },
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (currentRole == UserRole.PROVIDER) Color.White else Color(0xFF0F172A)
+                                color = if (isProvider) LinenWhite else PineInk
                             )
                         }
                     }
                 }
             }
         }
-        // Subtle hairline bottom border separating the floating glass bar from scrolled content
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(0.75.dp)
-                .background(Color(0x140F172A))
+                .height(1.dp)
+                .background(HairlineStone.copy(alpha = 0.7f))
         )
     }
 }
@@ -273,42 +253,247 @@ fun StatusBadge(
     statusText: String,
     isSuccess: Boolean = false,
     isWarning: Boolean = false,
+    isError: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val bgColor = when {
-        isSuccess -> StatusGreenContainer
-        isWarning -> StatusYellowContainer
-        else -> DeepIndigoContainer
+        isError -> MadderClayContainer
+        isSuccess -> MossJadeContainer
+        isWarning -> CedarAmberContainer
+        else -> ForestContainer
     }
     val textColor = when {
-        isSuccess -> StatusGreen
-        isWarning -> StatusYellow
-        else -> DeepIndigo
+        isError -> MadderClay
+        isSuccess -> MossJade
+        isWarning -> CedarAmber
+        else -> ForestPrimary
     }
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(
             text = statusText,
             color = textColor,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold
         )
     }
 }
 
+@Composable
+fun BookingModelBadge(
+    bookingType: String,
+    language: AppLanguage,
+    modifier: Modifier = Modifier
+) {
+    val (label, bg, fg) = when (bookingType.lowercase()) {
+        "instant" -> Triple(
+            Strings.get("booking_type_instant_short", language),
+            MossJadeContainer,
+            MossJade
+        )
+        "diagnostic" -> Triple(
+            Strings.get("booking_type_diagnostic_short", language),
+            CedarAmberContainer,
+            CedarAmber
+        )
+        else -> Triple(
+            Strings.get("booking_type_custom_short", language),
+            SageContainer,
+            ForestPrimary
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+fun EditorialSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    eyebrow: String? = null,
+    actionText: String? = null,
+    onActionClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            if (!eyebrow.isNullOrBlank()) {
+                Text(
+                    text = eyebrow.uppercase(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SageSecondary,
+                    letterSpacing = 0.8.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+            }
+            Text(
+                text = title,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = PineInk,
+                letterSpacing = (-0.2).sp
+            )
+        }
+        if (actionText != null && onActionClick != null) {
+            Text(
+                text = actionText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ForestPrimary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onActionClick() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Persisted service lifecycle timeline backed exclusively by real job statuses.
+ */
+@Composable
+fun ServiceLifecycleTimeline(
+    currentStatus: String,
+    language: AppLanguage,
+    hasPendingQuote: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val stages = listOf(
+        "SEARCHING" to Strings.get("stage_requested", language),
+        "ACCEPTED" to Strings.get("stage_assigned", language),
+        "ON_THE_WAY" to Strings.get("stage_on_the_way", language),
+        "ARRIVED" to Strings.get("stage_arrived", language),
+        "IN_PROGRESS" to Strings.get("stage_in_progress", language),
+        "AWAITING_CUSTOMER_CONFIRMATION" to Strings.get("stage_awaiting_confirm", language),
+        "COMPLETED" to Strings.get("stage_completed", language)
+    )
+
+    val currentIndex = stages.indexOfFirst { it.first == currentStatus }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SageTintSurface)
+            .border(1.dp, HairlineStone, RoundedCornerShape(14.dp))
+            .padding(14.dp)
+    ) {
+        stages.forEachIndexed { idx, (_, label) ->
+            val isDone = currentIndex > idx || (currentStatus == "COMPLETED" && idx == stages.lastIndex)
+            val isActive = currentIndex == idx && currentStatus != "COMPLETED"
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isDone -> MossJade
+                                isActive -> ForestPrimary
+                                else -> LinenWhite
+                            }
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = when {
+                                isDone -> MossJade
+                                isActive -> ForestPrimary
+                                else -> SubtleStone
+                            },
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isDone) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = LinenWhite,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    } else if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(LinenWhite)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                        color = when {
+                            isActive -> PineInk
+                            isDone -> SlateMoss
+                            else -> MutedLichen
+                        }
+                    )
+                    if (isActive && hasPendingQuote) {
+                        Text(
+                            text = Strings.get("timeline_quote_action_needed", language),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = CedarAmber
+                        )
+                    }
+                }
+            }
+            if (idx < stages.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 9.dp, top = 2.dp, bottom = 2.dp)
+                        .width(2.dp)
+                        .height(10.dp)
+                        .background(if (isDone) MossJade.copy(alpha = 0.5f) else HairlineStone)
+                )
+            }
+        }
+    }
+}
+
 fun getCategoryIcon(iconType: String): ImageVector {
-    return when (iconType) {
+    return when (iconType.lowercase()) {
         "plumbing" -> Icons.Default.Plumbing
         "electrical" -> Icons.Default.ElectricBolt
         "carpentry" -> Icons.Default.Build
         "dry_cleaning" -> Icons.Default.Iron
         "car_care" -> Icons.Default.DirectionsCar
-        "ac_repair" -> Icons.Default.Thermostat
+        "ac_repair", "ac_climate" -> Icons.Default.Thermostat
+        "appliance_repair", "appliances" -> Icons.Default.Kitchen
         "painting" -> Icons.Default.FormatPaint
         "cleaning" -> Icons.Default.CleaningServices
         else -> Icons.Default.Handyman
@@ -322,24 +507,25 @@ fun PaymentStubDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = LinenWhite,
         title = {
             Text(
-                text = "Payment Method",
-                fontWeight = FontWeight.Bold,
-                color = TextSlate
+                text = Strings.get("payment_method", language),
+                fontWeight = FontWeight.SemiBold,
+                color = PineInk
             )
         },
         text = {
             Column {
                 Text(
                     text = Strings.get("payment_placeholder", language),
-                    color = TextSlateMuted,
+                    color = SlateMoss,
                     fontSize = 14.sp
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "💵 Cash on completion\n📱 JazzCash / EasyPaisa QR to provider",
-                    color = TextSlate,
+                    text = Strings.get("cash_on_completion", language),
+                    color = PineInk,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -348,9 +534,9 @@ fun PaymentStubDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary)
             ) {
-                Text(Strings.get("done", language))
+                Text(Strings.get("done", language), color = LinenWhite)
             }
         }
     )
@@ -363,26 +549,27 @@ fun RatingStubDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = LinenWhite,
         title = {
             Text(
                 text = Strings.get("ratings_stub_title", language),
-                fontWeight = FontWeight.Bold,
-                color = TextSlate
+                fontWeight = FontWeight.SemiBold,
+                color = PineInk
             )
         },
         text = {
             Text(
                 text = Strings.get("ratings_stub_desc", language),
-                color = TextSlateMuted,
+                color = SlateMoss,
                 fontSize = 14.sp
             )
         },
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary)
             ) {
-                Text(Strings.get("done", language))
+                Text(Strings.get("done", language), color = LinenWhite)
             }
         }
     )
@@ -391,29 +578,30 @@ fun RatingStubDialog(
 @Composable
 fun AppleCard(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = Color.White,
-    cornerRadius: androidx.compose.ui.unit.Dp = 18.dp,
-    borderWidth: androidx.compose.ui.unit.Dp = 0.5.dp,
-    borderColor: Color = Color(0x0F000000),
-    elevation: androidx.compose.ui.unit.Dp = 1.dp,
+    backgroundColor: Color = LinenWhite,
+    cornerRadius: Dp = 18.dp,
+    borderWidth: Dp = 1.dp,
+    borderColor: Color = HairlineStone,
+    elevation: Dp = 0.5.dp,
     onClick: (() -> Unit)? = null,
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+    content: @Composable ColumnScope.() -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && isPressed) 0.98f else 1f,
+        targetValue = if (onClick != null && isPressed) 0.985f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "apple_card_scale"
+        label = "editorial_apple_card"
     )
 
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = backgroundColor,
-        border = androidx.compose.foundation.BorderStroke(borderWidth, borderColor),
+        border = BorderStroke(borderWidth, borderColor),
         shadowElevation = elevation,
         modifier = modifier
             .scale(scale)
@@ -422,7 +610,10 @@ fun AppleCard(
                     Modifier.clickable(
                         interactionSource = interactionSource,
                         indication = null
-                    ) { onClick() }
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    }
                 } else Modifier
             )
     ) {
@@ -443,23 +634,23 @@ fun AppleSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title.uppercase(),
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF8E8E93),
-            letterSpacing = 0.6.sp
+            color = SageSecondary,
+            letterSpacing = 0.8.sp
         )
         if (actionText != null && onActionClick != null) {
             Text(
                 text = actionText,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF007AFF),
+                color = ForestPrimary,
                 modifier = Modifier.clickable { onActionClick() }
             )
         }
@@ -476,36 +667,37 @@ fun AppleSegmentedControl(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFFE5E5EA))
-            .padding(2.dp)
+            .height(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SageTintSurface)
+            .border(1.dp, HairlineStone, RoundedCornerShape(12.dp))
+            .padding(3.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             items.forEachIndexed { index, title ->
                 val isSelected = index == selectedIndex
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) Color.White else Color.Transparent)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (isSelected) LinenWhite else Color.Transparent)
                         .then(
                             if (isSelected) {
-                                Modifier.shadow(1.dp, RoundedCornerShape(8.dp), spotColor = Color(0x15000000))
+                                Modifier.shadow(0.5.dp, RoundedCornerShape(9.dp), spotColor = Color(0x10141E1A))
                             } else Modifier
                         )
                         .clickable { onSelectIndex(index) }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = title,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) Color(0xFF1C1C1E) else Color(0xFF8E8E93)
+                        color = if (isSelected) ForestPrimary else SlateMoss
                     )
                 }
             }
@@ -525,10 +717,10 @@ fun AppleLiveActivityCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x14000000)),
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(18.dp),
+        color = LinenWhite,
+        border = BorderStroke(1.dp, HairlineStone),
+        shadowElevation = 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() }
@@ -544,19 +736,18 @@ fun AppleLiveActivityCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                // Frosted Squircle Icon Container
                 Box(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFEBF5FF)),
+                        .background(ForestContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = Color(0xFF007AFF),
-                        modifier = Modifier.size(22.dp)
+                        tint = ForestPrimary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
@@ -567,17 +758,17 @@ fun AppleLiveActivityCard(
                         if (isPulseActive) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF34C759))
+                                    .background(MossJade)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
                         Text(
                             text = statusText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF007AFF)
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ForestPrimary
                         )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
@@ -585,12 +776,12 @@ fun AppleLiveActivityCard(
                         text = title,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF1C1C1E)
+                        color = PineInk
                     )
                     Text(
                         text = subtitle,
-                        fontSize = 12.sp,
-                        color = Color(0xFF8E8E93)
+                        fontSize = 12.5.sp,
+                        color = SlateMoss
                     )
                 }
             }
@@ -598,19 +789,18 @@ fun AppleLiveActivityCard(
             if (trailingText != null) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFF2F2F7))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SageTintSurface)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = trailingText,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1C1C1E)
+                        fontWeight = FontWeight.SemiBold,
+                        color = PineInk
                     )
                 }
             }
         }
     }
 }
-

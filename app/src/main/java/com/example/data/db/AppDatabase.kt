@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         JobMessageEntity::class,
         CallLogEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -65,6 +65,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_13_14 = object : androidx.room.migration.Migration(13, 14) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN urgencyLevel TEXT NOT NULL DEFAULT 'STANDARD'")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN preferredSchedule TEXT NOT NULL DEFAULT 'Today, ASAP'")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN assetName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -72,7 +80,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "homease_database"
                 )
-                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                 .fallbackToDestructiveMigration(true)
                 .build()
                 INSTANCE = instance

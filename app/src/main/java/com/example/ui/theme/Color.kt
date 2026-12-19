@@ -7,162 +7,189 @@ import androidx.compose.ui.graphics.Color
 import com.example.data.model.MobileAppTheme
 
 /**
- * HomEase Unified Glassy UI Palette.
+ * HomEase Phase 3 — Restrained Botanical Editorial Design Tokens
  *
- * Grounded, restrained color architecture with zero rainbow/indigo-purple slop:
- * - Primary Brand Action: Cobalt Azure (#0067D9) — crisp contrast on translucent glass
- * - Craftsman Warm Accent: Terracotta Vermilion (#E05324) — warm, localized physical craft accent
- * - Functional Semantics: Jade Emerald (#14A874), Warm Amber (#D9820B), Rose Crimson (#DC2645)
- * - Neutrals: Deep Ink Slate (#0F172A), Slate Muted (#475569), Cool Pearl Ground (#F2F5FA)
+ * Product Philosophy: Understand -> Resolve -> Remember
+ * - Ground Canvas: Warm Alabaster Off-White (#F5F6F1)
+ * - Elevated Linen Surface: (#FFFFFF) & Soft Sage Wash (#EAECE5)
+ * - Primary Accent: Deep Forest Green (#183E34) & Canopy Moss (#245447)
+ * - Botanical Secondary: Eucalyptus Sage (#5C7C6B), Botanical Tint (#E6EDE9)
+ * - Restrained Semantics: Moss Jade (#1D6B52), Cedar Amber (#9E632B), Madder Clay (#B5413C)
+ * - Typography Ink: Pine Obsidian (#141E1A), Slate Moss (#4A5952), Muted Lichen (#738079)
  */
 
-// Primary Brand - Cobalt Azure (unified across Glassy UI & Material roles)
-val AppleIrisPrimary = Color(0xFF0067D9)
-val AppleIrisPrimaryDark = Color(0xFF004FA8)
-val AppleIrisPrimaryLight = Color(0xFF2B84EB)
-val AppleIrisContainer = Color(0xFFEAF3FD)
+// Botanical Editorial Canonical Palette
+val ForestPrimary = Color(0xFF183E34)
+val ForestPrimaryDark = Color(0xFF102B24)
+val ForestPrimaryLight = Color(0xFF285C4E)
+val ForestContainer = Color(0xFFE5ECE8)
 
-// Craftsman Warm Accent - Terracotta Vermilion
-val AppleWarmChampagne = Color(0xFFE05324)
-val AppleWarmChampagneDark = Color(0xFFB83E16)
-val AppleWarmChampagneLight = Color(0xFFF27348)
-val AppleWarmChampagneContainer = Color(0xFFFDF0EB)
+val SageSecondary = Color(0xFF5C7C6B)
+val SageSecondaryDark = Color(0xFF425C4E)
+val SageSecondaryLight = Color(0xFF7B9B8A)
+val SageContainer = Color(0xFFEBF0EC)
 
-// Functional Semantic Colors
-val AppleSystemEmerald = Color(0xFF14A874)
-val AppleSystemEmeraldDark = Color(0xFF0E8058)
-val AppleSystemEmeraldLight = Color(0xFF33D69F)
-val AppleSystemEmeraldContainer = Color(0xFFE8FAF2)
+val OatGround = Color(0xFFF5F6F1)
+val LinenWhite = Color(0xFFFFFFFF)
+val SageTintSurface = Color(0xFFECEEE7)
+val HairlineStone = Color(0xFFDDE2D8)
 
-val AppleSystemGreen = AppleSystemEmerald
-val AppleSystemGreenContainer = AppleSystemEmeraldContainer
+val PineInk = Color(0xFF141E1A)
+val SlateMoss = Color(0xFF4A5952)
+val MutedLichen = Color(0xFF738079)
+val SubtleStone = Color(0xFFC8CFC5)
 
-val AppleSystemYellow = Color(0xFFD9820B)
-val AppleSystemYellowContainer = Color(0xFFFEF6E7)
+// Restrained Semantic Accents
+val MossJade = Color(0xFF1D6B52)
+val MossJadeContainer = Color(0xFFE4F2EC)
+val CedarAmber = Color(0xFF9E632B)
+val CedarAmberContainer = Color(0xFFFBF3EA)
+val MadderClay = Color(0xFFB5413C)
+val MadderClayContainer = Color(0xFFFDF0EF)
 
-val AppleSystemRed = Color(0xFFDC2645)
-val AppleSystemRedContainer = Color(0xFFFDECEF)
+// Unified Legacy Token Mappings (keeps every screen coherent without rainbow clashes)
+val AppleIrisPrimary = ForestPrimary
+val AppleIrisPrimaryDark = ForestPrimaryDark
+val AppleIrisPrimaryLight = ForestPrimaryLight
+val AppleIrisContainer = ForestContainer
 
-val AppleSystemIndigo = Color(0xFF0067D9)
-val AppleSystemIndigoContainer = Color(0xFFEAF3FD)
+val AppleWarmChampagne = ForestPrimary
+val AppleWarmChampagneDark = ForestPrimaryDark
+val AppleWarmChampagneLight = ForestPrimaryLight
+val AppleWarmChampagneContainer = ForestContainer
 
-val AppleSystemTeal = Color(0xFF0F766E)
-val AppleSystemTealContainer = Color(0xFFE6F6F4)
+val AppleSystemEmerald = MossJade
+val AppleSystemEmeraldDark = ForestPrimaryDark
+val AppleSystemEmeraldLight = SageSecondary
+val AppleSystemEmeraldContainer = MossJadeContainer
 
-val AppleSystemPurple = Color(0xFF5B4BDB)
-val AppleSystemPink = Color(0xFFDC2645)
+val AppleSystemGreen = MossJade
+val AppleSystemGreenContainer = MossJadeContainer
 
-// Unified aliases so all existing references cleanly inherit the cohesive HomEase palette
-val AppleSystemBlue = AppleIrisPrimary
-val AppleSystemBlueDark = AppleIrisPrimaryDark
-val AppleSystemBlueLight = AppleIrisPrimaryLight
-val AppleSystemBlueContainer = AppleIrisContainer
+val AppleSystemYellow = CedarAmber
+val AppleSystemYellowContainer = CedarAmberContainer
 
-val AppleSystemOrange = AppleWarmChampagne
-val AppleSystemOrangeDark = AppleWarmChampagneDark
-val AppleSystemOrangeLight = AppleWarmChampagneLight
-val AppleSystemOrangeContainer = AppleWarmChampagneContainer
+val AppleSystemRed = MadderClay
+val AppleSystemRedContainer = MadderClayContainer
 
-// Neutrals & Grouped Surfaces
-val AppleGroupedBackground = Color(0xFFF2F5FA)
-val AppleSecondaryGroupedBackground = Color(0xFFFFFFFF)
-val AppleTertiaryGroupedBackground = Color(0xFFF8FAFC)
+val AppleSystemIndigo = ForestPrimary
+val AppleSystemIndigoContainer = ForestContainer
 
-val AppleLabelPrimary = Color(0xFF0F172A)
-val AppleLabelSecondary = Color(0xFF475569)
-val AppleLabelTertiary = Color(0xFF64748B)
-val AppleLabelQuaternary = Color(0xFFCBD5E1)
+val AppleSystemTeal = SageSecondary
+val AppleSystemTealContainer = SageContainer
 
-val AppleSeparator = Color(0x1F1E293B)
-val AppleOpaqueSeparator = Color(0xFFE2E8F0)
-val AppleHairlineBorder = Color(0x0F000000)
+val AppleSystemPurple = ForestPrimary
+val AppleSystemPink = MadderClay
 
-// HomEase Brand Colors
-val CoralPrimary = AppleIrisPrimary
-val CoralPrimaryDark = AppleIrisPrimaryDark
-val CoralPrimaryLight = AppleIrisPrimaryLight
-val CoralPrimaryContainer = AppleIrisContainer
+val AppleSystemBlue = ForestPrimary
+val AppleSystemBlueDark = ForestPrimaryDark
+val AppleSystemBlueLight = ForestPrimaryLight
+val AppleSystemBlueContainer = ForestContainer
 
-val TealAccent = AppleWarmChampagne
-val TealAccentDark = AppleWarmChampagneDark
-val TealAccentLight = AppleWarmChampagneLight
-val TealAccentContainer = AppleWarmChampagneContainer
+val AppleSystemOrange = CedarAmber
+val AppleSystemOrangeDark = Color(0xFF7D4D20)
+val AppleSystemOrangeLight = Color(0xFFB87C44)
+val AppleSystemOrangeContainer = CedarAmberContainer
 
-val BackgroundCream = AppleGroupedBackground
-val SurfaceCream = AppleSecondaryGroupedBackground
-val SurfaceVariantCream = AppleTertiaryGroupedBackground
+val AppleGroupedBackground = OatGround
+val AppleSecondaryGroupedBackground = LinenWhite
+val AppleTertiaryGroupedBackground = SageTintSurface
 
-val TextWarmDark = AppleLabelPrimary
-val TextWarmMuted = AppleLabelSecondary
-val TextWarmSubtle = AppleLabelTertiary
+val AppleLabelPrimary = PineInk
+val AppleLabelSecondary = SlateMoss
+val AppleLabelTertiary = MutedLichen
+val AppleLabelQuaternary = SubtleStone
 
-val WarmBorder = AppleOpaqueSeparator
-val WarmBorderFocused = AppleIrisPrimary
+val AppleSeparator = Color(0x1A141E1A)
+val AppleOpaqueSeparator = HairlineStone
+val AppleHairlineBorder = Color(0x12141E1A)
 
-// Status indicators
-val StatusGreen = AppleSystemEmerald
-val StatusGreenContainer = AppleSystemEmeraldContainer
-val StatusYellow = AppleSystemYellow
-val StatusYellowContainer = AppleSystemYellowContainer
-val StatusRed = AppleSystemRed
-val StatusRedContainer = AppleSystemRedContainer
+val CoralPrimary = ForestPrimary
+val CoralPrimaryDark = ForestPrimaryDark
+val CoralPrimaryLight = ForestPrimaryLight
+val CoralPrimaryContainer = ForestContainer
 
-val EmeraldGreen = AppleSystemEmerald
+val TealAccent = SageSecondary
+val TealAccentDark = SageSecondaryDark
+val TealAccentLight = SageSecondaryLight
+val TealAccentContainer = SageContainer
+
+val BackgroundCream = OatGround
+val SurfaceCream = LinenWhite
+val SurfaceVariantCream = SageTintSurface
+
+val TextWarmDark = PineInk
+val TextWarmMuted = SlateMoss
+val TextWarmSubtle = MutedLichen
+
+val WarmBorder = HairlineStone
+val WarmBorderFocused = ForestPrimary
+
+val StatusGreen = MossJade
+val StatusGreenContainer = MossJadeContainer
+val StatusYellow = CedarAmber
+val StatusYellowContainer = CedarAmberContainer
+val StatusRed = MadderClay
+val StatusRedContainer = MadderClayContainer
+
+val EmeraldGreen = MossJade
 
 /**
- * Dynamic runtime theme state holder.
+ * Dynamic runtime theme holder — defaults to Botanical Editorial (#183E34 / #F5F6F1).
  */
 object DynamicThemeHolder {
     var currentTheme by mutableStateOf(MobileAppTheme.DEFAULT_FALLBACK_THEME)
         private set
 
-    var primary by mutableStateOf(CoralPrimary)
-    var primaryDark by mutableStateOf(CoralPrimaryDark)
-    var primaryLight by mutableStateOf(CoralPrimaryLight)
-    var primaryContainer by mutableStateOf(CoralPrimaryContainer)
+    var primary by mutableStateOf(ForestPrimary)
+    var primaryDark by mutableStateOf(ForestPrimaryDark)
+    var primaryLight by mutableStateOf(ForestPrimaryLight)
+    var primaryContainer by mutableStateOf(ForestContainer)
 
-    var accent by mutableStateOf(TealAccent)
-    var accentDark by mutableStateOf(TealAccentDark)
-    var accentLight by mutableStateOf(TealAccentLight)
-    var accentContainer by mutableStateOf(TealAccentContainer)
+    var accent by mutableStateOf(SageSecondary)
+    var accentDark by mutableStateOf(SageSecondaryDark)
+    var accentLight by mutableStateOf(SageSecondaryLight)
+    var accentContainer by mutableStateOf(SageContainer)
 
-    var background by mutableStateOf(BackgroundCream)
-    var surface by mutableStateOf(SurfaceCream)
-    var surfaceVariant by mutableStateOf(SurfaceVariantCream)
+    var background by mutableStateOf(OatGround)
+    var surface by mutableStateOf(LinenWhite)
+    var surfaceVariant by mutableStateOf(SageTintSurface)
 
-    var text by mutableStateOf(TextWarmDark)
-    var textMuted by mutableStateOf(TextWarmMuted)
-    var textSubtle by mutableStateOf(TextWarmSubtle)
+    var text by mutableStateOf(PineInk)
+    var textMuted by mutableStateOf(SlateMoss)
+    var textSubtle by mutableStateOf(MutedLichen)
 
-    var border by mutableStateOf(WarmBorder)
-    var borderFocused by mutableStateOf(WarmBorderFocused)
+    var border by mutableStateOf(HairlineStone)
+    var borderFocused by mutableStateOf(ForestPrimary)
 
     fun updateFromTheme(theme: MobileAppTheme) {
-        currentTheme = theme
-        val p = parseColorSafe(theme.primaryColor, CoralPrimary)
-        val a = parseColorSafe(theme.accentColor, TealAccent)
-        val bg = parseColorSafe(theme.backgroundColor, BackgroundCream)
-        val t = parseColorSafe(theme.textColor, TextWarmDark)
+        // Phase 3 editorial palette governs unless an explicit non-legacy editorial override is supplied
+        val useIncoming = theme.name.contains("Botanical", ignoreCase = true)
+        currentTheme = if (useIncoming) theme else MobileAppTheme.DEFAULT_FALLBACK_THEME
+        val p = if (useIncoming) parseColorSafe(theme.primaryColor, ForestPrimary) else ForestPrimary
+        val a = if (useIncoming) parseColorSafe(theme.accentColor, SageSecondary) else SageSecondary
+        val bg = if (useIncoming) parseColorSafe(theme.backgroundColor, OatGround) else OatGround
+        val t = if (useIncoming) parseColorSafe(theme.textColor, PineInk) else PineInk
 
         primary = p
-        primaryDark = darken(p, 0.18f)
-        primaryLight = lighten(p, 0.18f)
-        primaryContainer = p.copy(alpha = 0.12f)
+        primaryDark = darken(p, 0.22f)
+        primaryLight = lighten(p, 0.16f)
+        primaryContainer = ForestContainer
 
         accent = a
-        accentDark = darken(a, 0.18f)
-        accentLight = lighten(a, 0.18f)
-        accentContainer = a.copy(alpha = 0.12f)
+        accentDark = darken(a, 0.20f)
+        accentLight = lighten(a, 0.16f)
+        accentContainer = SageContainer
 
         background = bg
-        surface = Color.White
-        surfaceVariant = if (bg == Color.White) Color(0xFFF8FAFC) else bg.copy(alpha = 0.85f)
+        surface = LinenWhite
+        surfaceVariant = SageTintSurface
 
         text = t
-        textMuted = t.copy(alpha = 0.65f)
-        textSubtle = t.copy(alpha = 0.45f)
+        textMuted = SlateMoss
+        textSubtle = MutedLichen
 
-        border = t.copy(alpha = 0.14f)
+        border = HairlineStone
         borderFocused = p
     }
 }

@@ -67,6 +67,9 @@ class MainActivity : ComponentActivity() {
             val otpVerifyError by viewModel.otpVerifyError.collectAsStateWithLifecycle()
             val activeLiveRequest by viewModel.activeLiveRequest.collectAsStateWithLifecycle()
             val initialCategoryForRequest by viewModel.initialCategoryForRequest.collectAsStateWithLifecycle()
+            val initialProblemDraft by viewModel.initialProblemDraft.collectAsStateWithLifecycle()
+            val initialAssetDraft by viewModel.initialAssetDraft.collectAsStateWithLifecycle()
+            val initialAiIntakeResult by viewModel.initialAiIntakeResult.collectAsStateWithLifecycle()
             val incomingOffers by viewModel.incomingOffers.collectAsStateWithLifecycle()
             val fullscreenPingJob by viewModel.fullscreenPingJob.collectAsStateWithLifecycle()
             val isSubmittingRequest by viewModel.isSubmittingRequest.collectAsStateWithLifecycle()
@@ -202,9 +205,14 @@ class MainActivity : ComponentActivity() {
                                 activeRequests = customerRequests,
                                 awaitingRatingJob = customerAwaitingRatingJob,
                                 language = language,
+                                isGuestMode = isGuestMode,
                                 onToggleRole = { viewModel.toggleRole() },
                                 onToggleLanguage = { viewModel.toggleLanguage() },
                                 onStartNewRequest = { catId -> viewModel.startNewRequestFlow(catId) },
+                                onStartNewRequestWithContext = { catId, problem, asset, aiResult ->
+                                    viewModel.startNewRequestFlow(catId, problem, asset, aiResult)
+                                },
+                                onDetectCategory = { desc, clarif -> viewModel.detectCategory(desc, clarif) },
                                 onOpenRequestDetails = { reqId ->
                                     val target = customerRequests.firstOrNull { it.id == reqId }
                                     if (target != null && target.status.uppercase() in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")) {
@@ -214,11 +222,17 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenLiveTracking = { job -> viewModel.openLiveTracking(job) },
+                                onApproveQuote = { job -> viewModel.approveCustomerJobQuote(job) },
+                                onOpenChat = { job -> viewModel.openJobChat(job) },
+                                onStartCall = { job -> viewModel.startVoiceCall(job) },
+                                onCancelJob = { job, reason -> viewModel.cancelJobByCustomer(job, reason) },
+                                onLinkAsset = { job, assetName -> viewModel.updateJobAssetName(job, assetName) },
                                 onSubmitRating = { jobId, rating, comment -> viewModel.submitCustomerRating(jobId, rating, comment) },
                                 onReportIssue = { jobId, category, description -> viewModel.reportCustomerIssue(jobId, category, description) },
                                 onAutoCompleteJob = { jobId -> viewModel.autoCompleteJobWithoutRating(jobId) },
                                 onUpdateProfile = { name, cityArea, savedAddresses -> viewModel.updateCustomerProfile(name, cityArea, savedAddresses) },
                                 onOpenLiquidGlassShowcase = { viewModel.openLiquidGlassShowcase() },
+                                onSignInFromGuest = { viewModel.startSignIn() },
                                 onLogout = { viewModel.logout() }
                             )
                         }
@@ -283,12 +297,17 @@ class MainActivity : ComponentActivity() {
                                 incomingOffers = incomingOffers,
                                 isSubmitting = isSubmittingRequest,
                                 submissionError = requestSubmissionError,
+                                initialProblemDraft = initialProblemDraft,
+                                initialAssetDraft = initialAssetDraft,
+                                initialAiIntakeResult = initialAiIntakeResult,
                                 onDismissError = { viewModel.clearRequestSubmissionError() },
                                 onBack = { viewModel.navigateBack() },
                                 onSubmitRequest = { req -> viewModel.submitServiceRequest(req) },
                                 onSelectOffer = { offer -> viewModel.selectOfferForRequest(offer) },
                                 onDoneViewingConfirmed = { viewModel.navigateToHome() },
                                 onOpenLiveTracking = { job -> viewModel.openLiveTracking(job) },
+                                onOpenChat = { job -> viewModel.openJobChat(job) },
+                                onStartCall = { job -> viewModel.startVoiceCall(job) },
                                 onCancelRequest = { job, reason -> viewModel.cancelJobByCustomer(job, reason) },
                                 onDetectCategory = { desc, clarif -> viewModel.detectCategory(desc, clarif) }
                             )

@@ -92,7 +92,31 @@ import com.example.ui.theme.TextSlate
 import com.example.ui.theme.TextSlateMuted
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.AppleSystemBlue
+import com.example.ui.theme.ForestContainer
+import com.example.ui.theme.ForestPrimary
+import com.example.ui.theme.HairlineStone
+import com.example.ui.theme.LinenWhite
+import com.example.ui.theme.MadderClay
+import com.example.ui.theme.MossJade
+import com.example.ui.theme.MossJadeContainer
+import com.example.ui.theme.OatGround
+import com.example.ui.theme.PineInk
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SageSecondary
+import com.example.ui.theme.SlateMoss
 import com.example.ui.theme.AppleSystemGreen
+import com.example.ui.theme.ForestContainer
+import com.example.ui.theme.ForestPrimary
+import com.example.ui.theme.HairlineStone
+import com.example.ui.theme.LinenWhite
+import com.example.ui.theme.MadderClay
+import com.example.ui.theme.MossJade
+import com.example.ui.theme.MossJadeContainer
+import com.example.ui.theme.OatGround
+import com.example.ui.theme.PineInk
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SageSecondary
+import com.example.ui.theme.SlateMoss
 import com.example.ui.theme.AppleSystemGreenContainer
 import com.example.ui.theme.AppleSystemOrange
 import com.example.ui.theme.AppleSystemOrangeDark
@@ -109,9 +133,12 @@ import com.example.ui.theme.AppleLabelSecondary
 fun CustomerProfileView(
     user: UserEntity,
     language: AppLanguage,
+    isGuestMode: Boolean = false,
     onToggleRole: () -> Unit,
     onToggleLanguage: () -> Unit,
     onSaveProfile: (name: String, cityArea: String, savedAddresses: String) -> Unit,
+    onSignInFromGuest: () -> Unit = {},
+    onReportSupportIssue: (category: String, description: String) -> Unit = { _, _ -> },
     onLogout: () -> Unit
 ) {
     var isEditingName by remember { mutableStateOf(false) }
@@ -451,14 +478,14 @@ fun CustomerProfileView(
                     icon = Icons.Default.Language,
                     title = Strings.get("app_language", language),
                     subtitle = if (language == AppLanguage.ENGLISH) "English" else "اردو",
-                    badgeColor = Color(0xFF007AFF),
-                    badgeContainerColor = Color(0xFFEBF5FF),
+                    badgeColor = ForestPrimary,
+                    badgeContainerColor = ForestContainer,
                     onClick = onToggleLanguage
                 )
 
                 HorizontalDivider(
-                    color = Color(0x0F000000),
-                    thickness = 0.5.dp,
+                    color = HairlineStone,
+                    thickness = 1.dp,
                     modifier = Modifier.padding(start = 62.dp)
                 )
 
@@ -467,14 +494,14 @@ fun CustomerProfileView(
                     icon = Icons.Default.SwapHoriz,
                     title = Strings.get("role_provider_title", language),
                     subtitle = Strings.get("switch_to_provider_sub", language),
-                    badgeColor = Color(0xFF5856D6),
-                    badgeContainerColor = Color(0xFFEFEFFB),
+                    badgeColor = SageSecondary,
+                    badgeContainerColor = SageContainer,
                     onClick = onToggleRole
                 )
 
                 HorizontalDivider(
-                    color = Color(0x0F000000),
-                    thickness = 0.5.dp,
+                    color = HairlineStone,
+                    thickness = 1.dp,
                     modifier = Modifier.padding(start = 62.dp)
                 )
 
@@ -483,8 +510,8 @@ fun CustomerProfileView(
                     icon = Icons.Default.HelpOutline,
                     title = Strings.get("help_and_support", language),
                     subtitle = if (language == AppLanguage.URDU) "ہیلپ لائن، عمومی سوالات اور واٹس ایپ" else "Helpline, FAQs & WhatsApp assistance",
-                    badgeColor = Color(0xFF34C759),
-                    badgeContainerColor = Color(0xFFEAF9EE),
+                    badgeColor = MossJade,
+                    badgeContainerColor = MossJadeContainer,
                     onClick = { showHelpDialog = true }
                 )
             }
@@ -492,16 +519,16 @@ fun CustomerProfileView(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Apple Settings style Logout Cell
+        // Sign In (when Guest) or Logout Cell
         Surface(
-            onClick = onLogout,
+            onClick = if (isGuestMode) onSignInFromGuest else onLogout,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
-                .testTag("customer_logout_btn"),
+                .testTag(if (isGuestMode) "customer_guest_signin_btn" else "customer_logout_btn"),
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x0F000000)),
+            color = if (isGuestMode) ForestPrimary else LinenWhite,
+            border = androidx.compose.foundation.BorderStroke(1.dp, if (isGuestMode) ForestPrimary else HairlineStone),
             shadowElevation = 1.dp
         ) {
             Box(
@@ -509,18 +536,20 @@ fun CustomerProfileView(
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Logout,
-                        contentDescription = null,
-                        tint = Color(0xFFFF3B30),
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (!isGuestMode) {
+                        Icon(
+                            Icons.Default.Logout,
+                            contentDescription = null,
+                            tint = MadderClay,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     Text(
-                        text = Strings.get("logout_btn", language),
+                        text = if (isGuestMode) Strings.get("sign_in_cta", language) else Strings.get("logout_btn", language),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
-                        color = Color(0xFFFF3B30)
+                        color = if (isGuestMode) LinenWhite else MadderClay
                     )
                 }
             }
@@ -1178,14 +1207,14 @@ fun ProviderProfileView(
                     icon = Icons.Default.Language,
                     title = Strings.get("app_language", language),
                     subtitle = if (language == AppLanguage.ENGLISH) "English" else "اردو",
-                    badgeColor = Color(0xFF007AFF),
-                    badgeContainerColor = Color(0xFFEBF5FF),
+                    badgeColor = ForestPrimary,
+                    badgeContainerColor = ForestContainer,
                     onClick = onToggleLanguage
                 )
 
                 HorizontalDivider(
-                    color = Color(0x0F000000),
-                    thickness = 0.5.dp,
+                    color = HairlineStone,
+                    thickness = 1.dp,
                     modifier = Modifier.padding(start = 62.dp)
                 )
 
@@ -1193,14 +1222,14 @@ fun ProviderProfileView(
                     icon = Icons.Default.SwapHoriz,
                     title = Strings.get("role_customer_title", language),
                     subtitle = Strings.get("switch_to_customer_sub", language),
-                    badgeColor = Color(0xFF5856D6),
-                    badgeContainerColor = Color(0xFFEFEFFB),
+                    badgeColor = SageSecondary,
+                    badgeContainerColor = SageContainer,
                     onClick = onToggleRole
                 )
 
                 HorizontalDivider(
-                    color = Color(0x0F000000),
-                    thickness = 0.5.dp,
+                    color = HairlineStone,
+                    thickness = 1.dp,
                     modifier = Modifier.padding(start = 62.dp)
                 )
 
@@ -1208,8 +1237,8 @@ fun ProviderProfileView(
                     icon = Icons.Default.HelpOutline,
                     title = Strings.get("help_and_support", language),
                     subtitle = if (language == AppLanguage.URDU) "ہیلپ لائن، تنازعات اور واٹس ایپ" else "Helpline, Dispute Support & WhatsApp",
-                    badgeColor = Color(0xFF34C759),
-                    badgeContainerColor = Color(0xFFEAF9EE),
+                    badgeColor = MossJade,
+                    badgeContainerColor = MossJadeContainer,
                     onClick = { showHelpDialog = true }
                 )
             }
@@ -1217,7 +1246,6 @@ fun ProviderProfileView(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Apple Settings style Logout Cell
         Surface(
             onClick = onLogout,
             modifier = Modifier
@@ -1225,8 +1253,8 @@ fun ProviderProfileView(
                 .height(50.dp)
                 .testTag("provider_logout_btn"),
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x0F000000)),
+            color = LinenWhite,
+            border = androidx.compose.foundation.BorderStroke(1.dp, HairlineStone),
             shadowElevation = 1.dp
         ) {
             Box(
@@ -1237,7 +1265,7 @@ fun ProviderProfileView(
                     Icon(
                         Icons.Default.Logout,
                         contentDescription = null,
-                        tint = Color(0xFFFF3B30),
+                        tint = MadderClay,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1245,7 +1273,7 @@ fun ProviderProfileView(
                         text = Strings.get("logout_btn", language),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
-                        color = Color(0xFFFF3B30)
+                        color = MadderClay
                     )
                 }
             }
@@ -1260,8 +1288,8 @@ fun ProfileMenuRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
-    badgeColor: Color = Color(0xFF007AFF),
-    badgeContainerColor: Color = Color(0xFFEBF5FF),
+    badgeColor: Color = ForestPrimary,
+    badgeContainerColor: Color = ForestContainer,
     onClick: () -> Unit
 ) {
     Row(
@@ -1271,11 +1299,10 @@ fun ProfileMenuRow(
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Apple Settings style squircle icon container
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .size(34.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(badgeContainerColor),
             contentAlignment = Alignment.Center
         ) {
@@ -1294,14 +1321,13 @@ fun ProfileMenuRow(
                 text = title,
                 fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
-                color = Color(0xFF1C1C1E),
-                letterSpacing = (-0.1).sp
+                color = PineInk
             )
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
                     fontSize = 12.sp,
-                    color = Color(0xFF8E8E93)
+                    color = SlateMoss
                 )
             }
         }
@@ -1309,7 +1335,7 @@ fun ProfileMenuRow(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
             contentDescription = "Navigate",
-            tint = Color(0xFFC7C7CC),
+            tint = HairlineStone,
             modifier = Modifier.size(16.dp)
         )
     }

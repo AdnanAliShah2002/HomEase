@@ -265,17 +265,30 @@ fun PhoneEntryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFFEF2F2))
-                                    .border(1.dp, Color(0xFFFCA5A5), RoundedCornerShape(12.dp))
+                                    .background(com.example.ui.theme.MadderClayContainer)
+                                    .border(1.dp, com.example.ui.theme.MadderClay.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                                     .padding(12.dp)
                             ) {
-                                Text(
-                                    text = "⚠️ $errorMessage",
-                                    color = Color(0xFFDC2626),
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                val showMetaPending = errorMessage.contains("template", ignoreCase = true) ||
+                                    errorMessage.contains("whatsapp", ignoreCase = true) ||
+                                    errorMessage.contains("132001", ignoreCase = true)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = errorMessage,
+                                        color = com.example.ui.theme.MadderClay,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (showMetaPending) {
+                                        Text(
+                                            text = Strings.get("whatsapp_template_pending_note", language),
+                                            color = com.example.ui.theme.SlateMoss,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

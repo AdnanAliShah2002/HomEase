@@ -299,6 +299,10 @@ class HomeaseRepository(private val database: AppDatabase) {
         requestDao.reportJobIssue(requestId, category, description)
     }
 
+    suspend fun updateJobAssetName(requestId: Long, assetName: String) {
+        requestDao.updateJobAssetName(requestId, assetName.trim())
+    }
+
     fun getPastJobsForProvider(providerPhone: String): Flow<List<ServiceRequestEntity>> =
         requestDao.getPastJobsForProviderFlow(providerPhone)
 

@@ -256,7 +256,7 @@ fun InCallScreen(
                             .size(150.dp)
                             .scale(pulseScale)
                             .clip(CircleShape)
-                            .background(Color(0xFF007AFF).copy(alpha = 0.22f))
+                            .background(com.example.ui.theme.ForestPrimary.copy(alpha = 0.28f))
                     )
                 }
 
@@ -447,7 +447,7 @@ fun InCallScreen(
                             FilledIconButton(
                                 onClick = onCallClosed,
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = Color(0xFF007AFF),
+                                    containerColor = com.example.ui.theme.ForestPrimary,
                                     contentColor = Color.White
                                 ),
                                 modifier = Modifier

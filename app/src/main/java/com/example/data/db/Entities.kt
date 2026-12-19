@@ -82,7 +82,10 @@ data class ServiceRequestEntity(
     val bookingType: String = "custom_quote", // instant | diagnostic | custom_quote
     val diagnosticFeeRs: Int = 0,
     val quotedRepairPriceRs: Int? = null,
-    val quoteApprovedAt: Long? = null
+    val quoteApprovedAt: Long? = null,
+    val urgencyLevel: String = "STANDARD", // URGENT | STANDARD | FLEXIBLE
+    val preferredSchedule: String = "Today, ASAP",
+    val assetName: String = ""
 ) {
     val latitude: Double? get() = lat
     val longitude: Double? get() = lng

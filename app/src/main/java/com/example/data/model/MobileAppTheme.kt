@@ -57,23 +57,23 @@ data class MobileAppTheme(
     val backgroundColorInt: Int get() = try {
         android.graphics.Color.parseColor(backgroundColor)
     } catch (e: Exception) {
-        0xFFF6F7FB.toInt()
+        0xFFF5F6F1.toInt()
     }
 
     val textColorInt: Int get() = try {
         android.graphics.Color.parseColor(textColor)
     } catch (e: Exception) {
-        0xFF1E293B.toInt()
+        0xFF141E1A.toInt()
     }
 
     companion object {
         val DEFAULT_FALLBACK_THEME = MobileAppTheme(
-            id = "default_apple_pro_liquid",
-            name = "Apple Pro Liquid",
-            primaryColor = "#4F46E5",
-            accentColor = "#D97706",
-            backgroundColor = "#F6F7FB",
-            textColor = "#1E293B",
+            id = "default_botanical_editorial",
+            name = "Botanical Editorial",
+            primaryColor = "#183E34",
+            accentColor = "#5C7C6B",
+            backgroundColor = "#F5F6F1",
+            textColor = "#141E1A",
             isActive = true
         )
 

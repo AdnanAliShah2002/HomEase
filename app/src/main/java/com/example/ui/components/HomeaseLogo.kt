@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -30,24 +28,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.DeepIndigo
-import com.example.ui.theme.SoftOrange
-import com.example.ui.theme.TextSlate
-import com.example.ui.theme.TextSlateMuted
+import com.example.ui.theme.ForestPrimary
+import com.example.ui.theme.HairlineStone
+import com.example.ui.theme.PineInk
+import com.example.ui.theme.SageSecondary
+import com.example.ui.theme.SlateMoss
 
 @Composable
 fun HomeaseLogoMark(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp,
-    primaryColor: Color = DeepIndigo,
-    accentColor: Color = SoftOrange,
+    primaryColor: Color = ForestPrimary,
+    accentColor: Color = SageSecondary,
     doorColor: Color = Color.White
 ) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
 
-        // House roofline + location pin peak
         val path = Path().apply {
             moveTo(w * 0.5f, h * 0.18f)
             lineTo(w * 0.88f, h * 0.44f)
@@ -62,7 +60,6 @@ fun HomeaseLogoMark(
         }
         drawPath(path = path, color = primaryColor, style = Fill)
 
-        // Door cutout inside house
         val doorWidth = w * 0.20f
         val doorHeight = h * 0.28f
         val doorLeft = (w - doorWidth) / 2f
@@ -74,20 +71,10 @@ fun HomeaseLogoMark(
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f, w * 0.08f)
         )
 
-        // Location pin orange dot accent at the roof peak tip
-        val pinDotRadius = w * 0.09f
+        val pinDotRadius = w * 0.085f
         val pinDotCenter = Offset(w * 0.5f, h * 0.16f)
-        drawCircle(
-            color = accentColor,
-            radius = pinDotRadius,
-            center = pinDotCenter
-        )
-        // Inner highlight dot
-        drawCircle(
-            color = Color.White,
-            radius = pinDotRadius * 0.42f,
-            center = pinDotCenter
-        )
+        drawCircle(color = accentColor, radius = pinDotRadius, center = pinDotCenter)
+        drawCircle(color = Color.White, radius = pinDotRadius * 0.42f, center = pinDotCenter)
     }
 }
 
@@ -104,40 +91,32 @@ fun HomeaseHeaderLogo(
             modifier = Modifier
                 .size(markSize)
                 .clip(RoundedCornerShape(10.dp))
-                .background(
-                    androidx.compose.ui.graphics.Brush.linearGradient(
-                        colors = listOf(Color(0xFF0067D9), Color(0xFF004FA8))
-                    )
-                )
-                .border(
-                    0.75.dp,
-                    Color.White.copy(alpha = 0.45f),
-                    RoundedCornerShape(10.dp)
-                ),
+                .background(ForestPrimary)
+                .border(0.75.dp, HairlineStone, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
         ) {
             HomeaseLogoMark(
                 size = markSize * 0.72f,
                 primaryColor = Color.White,
-                accentColor = Color(0xFFE05324),
-                doorColor = Color(0xFF004FA8)
+                accentColor = SageSecondary,
+                doorColor = ForestPrimary
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(9.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "Hom",
                 fontWeight = FontWeight.Bold,
                 fontSize = 19.sp,
-                color = com.example.ui.theme.AppleLabelPrimary,
+                color = PineInk,
                 letterSpacing = (-0.5).sp,
                 fontFamily = FontFamily.SansSerif
             )
             Text(
                 text = "Ease",
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 fontSize = 19.sp,
-                color = com.example.ui.theme.AppleIrisPrimary,
+                color = ForestPrimary,
                 letterSpacing = (-0.5).sp,
                 fontFamily = FontFamily.SansSerif
             )
@@ -148,7 +127,7 @@ fun HomeaseHeaderLogo(
 @Composable
 fun HomeaseSplashBranding(
     modifier: Modifier = Modifier,
-    tagline: String = "Home help, on demand."
+    tagline: String = "Understand. Resolve. Remember."
 ) {
     Column(
         modifier = modifier,
@@ -157,35 +136,34 @@ fun HomeaseSplashBranding(
     ) {
         Box(
             modifier = Modifier
-                .size(100.dp)
-                .shadow(elevation = 12.dp, shape = RoundedCornerShape(26.dp), spotColor = DeepIndigo)
-                .clip(RoundedCornerShape(26.dp))
-                .background(DeepIndigo),
+                .size(88.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(ForestPrimary),
             contentAlignment = Alignment.Center
         ) {
             HomeaseLogoMark(
-                size = 78.dp,
+                size = 66.dp,
                 primaryColor = Color.White,
-                accentColor = SoftOrange,
-                doorColor = DeepIndigo
+                accentColor = SageSecondary,
+                doorColor = ForestPrimary
             )
         }
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "Hom",
                 fontWeight = FontWeight.Bold,
-                fontSize = 38.sp,
-                color = DeepIndigo,
-                letterSpacing = (-0.5).sp,
+                fontSize = 34.sp,
+                color = PineInk,
+                letterSpacing = (-0.7).sp,
                 fontFamily = FontFamily.SansSerif
             )
             Text(
                 text = "Ease",
-                fontWeight = FontWeight.Black,
-                fontSize = 38.sp,
-                color = SoftOrange,
-                letterSpacing = (-0.5).sp,
+                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
+                color = ForestPrimary,
+                letterSpacing = (-0.7).sp,
                 fontFamily = FontFamily.SansSerif
             )
         }
@@ -193,8 +171,8 @@ fun HomeaseSplashBranding(
         Text(
             text = tagline,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSlateMuted,
-            fontSize = 15.sp,
+            color = SlateMoss,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium
         )
     }

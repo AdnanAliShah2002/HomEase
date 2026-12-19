@@ -166,6 +166,15 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val _initialCategoryForRequest = MutableStateFlow<String?>(null)
     val initialCategoryForRequest: StateFlow<String?> = _initialCategoryForRequest.asStateFlow()
 
+    private val _initialProblemDraft = MutableStateFlow("")
+    val initialProblemDraft: StateFlow<String> = _initialProblemDraft.asStateFlow()
+
+    private val _initialAssetDraft = MutableStateFlow("")
+    val initialAssetDraft: StateFlow<String> = _initialAssetDraft.asStateFlow()
+
+    private val _initialAiIntakeResult = MutableStateFlow<CategoryDetectionResult?>(null)
+    val initialAiIntakeResult: StateFlow<CategoryDetectionResult?> = _initialAiIntakeResult.asStateFlow()
+
     private val _incomingOffers = MutableStateFlow<List<JobOfferEntity>>(emptyList())
     val incomingOffers: StateFlow<List<JobOfferEntity>> = _incomingOffers.asStateFlow()
 
@@ -1135,18 +1144,37 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun startNewRequestFlow(categoryId: String?) {
+    fun startNewRequestFlow(
+        categoryId: String?,
+        prefilledProblem: String = "",
+        prefilledAsset: String = "",
+        prefilledAiResult: CategoryDetectionResult? = null
+    ) {
         if (_isGuestMode.value || !supabaseClient.isAuthenticated()) {
             _isGuestMode.value = false
             _isSignInMode.value = true
-            _otpSendError.value = "Please sign in with WhatsApp to request a technician."
+            _otpSendError.value = "Sign in with WhatsApp to schedule a technician."
             _currentDestination.value = AppNavDestination.PHONE_ENTRY
             return
         }
-        _initialCategoryForRequest.value = categoryId
+        _initialCategoryForRequest.value = categoryId ?: prefilledAiResult?.categoryId
+        _initialProblemDraft.value = prefilledProblem
+        _initialAssetDraft.value = prefilledAsset
+        _initialAiIntakeResult.value = prefilledAiResult
         _activeLiveRequest.value = null
         _incomingOffers.value = emptyList()
         _currentDestination.value = AppNavDestination.CUSTOMER_REQUEST_FLOW
+    }
+
+    fun updateJobAssetName(job: ServiceRequestEntity, assetName: String) {
+        val clean = assetName.trim().take(80)
+        viewModelScope.launch {
+            val remoteId = job.remoteId
+            if (!remoteId.isNullOrBlank() && supabaseClient.isAuthenticated()) {
+                supabaseClient.updateJobAssetName(remoteId, clean)
+            }
+            repository.updateJobAssetName(job.id, clean)
+        }
     }
 
     fun openRequestDetails(requestId: Long) {
@@ -1780,6 +1808,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         val diagnosticFeeRs = obj.optInt("diagnostic_fee_rs", 0)
         val quotedRepairPriceRs = if (obj.has("quoted_repair_price_rs") && !obj.isNull("quoted_repair_price_rs")) obj.optInt("quoted_repair_price_rs") else null
         val quoteApprovedAt = if (obj.has("quote_approved_at") && !obj.isNull("quote_approved_at")) parseIsoOrNow(obj.optString("quote_approved_at")) else null
+        val urgencyLevel = obj.optString("urgency", "standard").ifBlank { "standard" }.uppercase()
+        val preferredSchedule = obj.optString("preferred_schedule", "Today, ASAP").ifBlank { "Today, ASAP" }
+        val assetName = if (obj.has("asset_name") && !obj.isNull("asset_name")) obj.optString("asset_name", "") else ""
 
         return ServiceRequestEntity(
             id = 0,
@@ -1806,7 +1837,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             bookingType = bookingType,
             diagnosticFeeRs = diagnosticFeeRs,
             quotedRepairPriceRs = quotedRepairPriceRs,
-            quoteApprovedAt = quoteApprovedAt
+            quoteApprovedAt = quoteApprovedAt,
+            urgencyLevel = urgencyLevel,
+            preferredSchedule = preferredSchedule,
+            assetName = assetName
         )
     }
 
@@ -1860,7 +1894,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 lng = request.lng,
                 bookingType = request.bookingType,
                 diagnosticFeeRs = request.diagnosticFeeRs,
-                clientRequestId = clientRequestId
+                clientRequestId = clientRequestId,
+                urgency = request.urgencyLevel.lowercase(),
+                preferredSchedule = request.preferredSchedule,
+                assetName = request.assetName.takeIf { it.isNotBlank() }
             )
 
             // 2. If the Supabase write fails, show an accurate error and DO NOT fall back to local-only

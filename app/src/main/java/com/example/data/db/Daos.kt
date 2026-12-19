@@ -122,6 +122,9 @@ interface ServiceRequestDao {
     @Query("UPDATE service_requests SET issueCategory = :category, issueDescription = :description WHERE id = :id")
     suspend fun reportJobIssue(id: Long, category: String, description: String)
 
+    @Query("UPDATE service_requests SET assetName = :assetName WHERE id = :id")
+    suspend fun updateJobAssetName(id: Long, assetName: String)
+
     @Query("UPDATE service_requests SET budgetRs = 1500 WHERE budgetRs > 100000")
     suspend fun sanitizeCorruptedBudgets()
 

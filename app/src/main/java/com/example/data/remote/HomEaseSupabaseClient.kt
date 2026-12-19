@@ -1096,7 +1096,10 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         lng: Double? = null,
         bookingType: String = "custom_quote",
         diagnosticFeeRs: Int = 0,
-        clientRequestId: String? = null
+        clientRequestId: String? = null,
+        urgency: String = "standard",
+        preferredSchedule: String? = null,
+        assetName: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val url = "$SUPABASE_URL/rest/v1/jobs"
@@ -1117,6 +1120,13 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                     put("budget_rs", budgetRs)
                     put("status", "searching")
                     put("booking_type", bookingType)
+                    put("urgency", urgency.lowercase())
+                    if (!preferredSchedule.isNullOrBlank()) {
+                        put("preferred_schedule", preferredSchedule.trim())
+                    }
+                    if (!assetName.isNullOrBlank()) {
+                        put("asset_name", assetName.trim().take(80))
+                    }
                     if (diagnosticFeeRs > 0) {
                         put("diagnostic_fee_rs", diagnosticFeeRs)
                     }
@@ -2300,6 +2310,37 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         val expiresIn: Int,
         val appId: String = ""
     )
+
+    /**
+     * Associates a completed or active booking with a named household asset via `update_job_asset_name`.
+     */
+    suspend fun updateJobAssetName(jobId: String, assetName: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/update_job_asset_name"
+            val payload = JSONObject().apply {
+                put("p_job_id", jobId)
+                put("p_asset_name", assetName.trim().take(80))
+            }.toString()
+
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { response ->
+                val body = response.body?.string().orEmpty().trim()
+                if (response.isSuccessful) Result.success(body == "true")
+                else Result.failure(IOException("Unable to update asset label (HTTP ${response.code})."))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     /**
      * Fetches a short-lived Agora RTC voice token from the secure Supabase Edge Function

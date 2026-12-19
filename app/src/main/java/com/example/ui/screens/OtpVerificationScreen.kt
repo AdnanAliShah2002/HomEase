@@ -241,8 +241,8 @@ fun OtpVerificationScreen(
                                         .padding(12.dp)
                                 ) {
                                     Text(
-                                        text = "⚠️ $errorMessage",
-                                        color = Color(0xFFDC2626),
+                                        text = errorMessage,
+                                        color = com.example.ui.theme.MadderClay,
                                         fontSize = 13.sp,
                                         lineHeight = 18.sp,
                                         fontWeight = FontWeight.Medium

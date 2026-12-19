@@ -1,11 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,11 +16,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,39 +38,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Message
-import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.PinDrop
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import com.example.ui.components.LocationPickerInput
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.TextButton
-import com.example.data.model.UserRole
-import com.example.ui.components.JobCancellationDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,12 +67,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.db.JobOfferEntity
@@ -88,33 +79,45 @@ import com.example.data.db.ServiceRequestEntity
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.ServiceCatalog
+import com.example.data.model.UserRole
 import com.example.data.remote.CategoryDetectionRemoteService
 import com.example.data.remote.CategoryDetectionResult
-import com.example.ui.components.AutoLocationFetcher
+import com.example.ui.components.BookingModelBadge
+import com.example.ui.components.EditorialSectionHeader
+import com.example.ui.components.GlassBadge
+import com.example.ui.components.GlassBadgeTone
+import com.example.ui.components.GlassButton
+import com.example.ui.components.GlassButtonVariant
+import com.example.ui.components.GlassInput
+import com.example.ui.components.JobCancellationDialog
+import com.example.ui.components.LocationPickerInput
 import com.example.ui.components.PrimaryCtaButton
-import com.example.ui.components.getCategoryIcon
-import kotlinx.coroutines.launch
-import com.example.ui.theme.BackgroundLight
-import com.example.ui.theme.BorderStroke
-import com.example.ui.theme.DeepIndigo
-import com.example.ui.theme.DeepIndigoContainer
-import com.example.ui.theme.SoftOrange
-import com.example.ui.theme.SoftOrangeContainer
-import com.example.ui.theme.StatusGreen
-import com.example.ui.theme.StatusGreenContainer
-import com.example.ui.theme.SurfaceVariantLight
-import com.example.ui.theme.TextSlate
-import com.example.ui.theme.TextSlateMuted
-import com.example.ui.theme.AppleIrisContainer
-import com.example.ui.theme.AppleIrisPrimary
-import com.example.ui.theme.AppleLabelPrimary
-import com.example.ui.theme.AppleLabelSecondary
-import com.example.ui.theme.AppleWarmChampagne
-import com.example.ui.theme.AppleWarmChampagneContainer
-import com.example.ui.theme.AppleWarmChampagneDark
+import com.example.ui.components.ServiceLifecycleTimeline
+import com.example.ui.theme.CedarAmber
+import com.example.ui.theme.CedarAmberContainer
+import com.example.ui.theme.ForestContainer
+import com.example.ui.theme.ForestPrimary
+import com.example.ui.theme.HairlineStone
+import com.example.ui.theme.LinenWhite
 import com.example.ui.theme.LiquidAmbientCanvas
-import com.example.ui.theme.liquidGlassCard
+import com.example.ui.theme.MadderClay
+import com.example.ui.theme.MadderClayContainer
+import com.example.ui.theme.MossJade
+import com.example.ui.theme.MossJadeContainer
+import com.example.ui.theme.MutedLichen
+import com.example.ui.theme.OatGround
+import com.example.ui.theme.PineInk
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SageSecondary
+import com.example.ui.theme.SageTintSurface
+import com.example.ui.theme.SlateMoss
+import kotlinx.coroutines.launch
 
+/**
+ * Phase 3 Guided Intelligent Intake & Resolution Flow
+ * Understand -> Visit Details (Urgency, Schedule, Asset, Location) -> Review & Confirm
+ * Preserves all AiCategoryDetectionTest UI tags & localized copy cleanly.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CustomerRequestFlowScreen(
@@ -130,27 +133,31 @@ fun CustomerRequestFlowScreen(
     incomingOffers: List<JobOfferEntity>,
     isSubmitting: Boolean = false,
     submissionError: String? = null,
+    initialProblemDraft: String = "",
+    initialAssetDraft: String = "",
+    initialAiIntakeResult: CategoryDetectionResult? = null,
     onDismissError: () -> Unit = {},
     onBack: () -> Unit,
     onSubmitRequest: (ServiceRequestEntity) -> Unit,
     onSelectOffer: (JobOfferEntity) -> Unit,
     onDoneViewingConfirmed: () -> Unit,
     onOpenLiveTracking: (ServiceRequestEntity) -> Unit = {},
+    onOpenChat: (ServiceRequestEntity) -> Unit = {},
+    onStartCall: (ServiceRequestEntity) -> Unit = {},
     onCancelRequest: ((ServiceRequestEntity, String) -> Unit)? = null,
     onDetectCategory: (suspend (String, String?) -> CategoryDetectionResult)? = null
 ) {
-    // If there is already an active live request being viewed (either searching or accepted)
     if (activeLiveRequest != null) {
         if (activeLiveRequest.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")) {
-            // Screen 10 Step 7: Job Confirmed with Live Tracking Access
             JobConfirmedView(
                 request = activeLiveRequest,
                 language = language,
                 onOpenLiveTracking = onOpenLiveTracking,
+                onOpenChat = { onOpenChat(activeLiveRequest) },
+                onStartCall = { onStartCall(activeLiveRequest) },
                 onDone = onDoneViewingConfirmed
             )
         } else {
-            // Screen 10 Step 6: Finding providers + InDrive responses list
             FindingProvidersView(
                 request = activeLiveRequest,
                 offers = incomingOffers,
@@ -165,80 +172,76 @@ fun CustomerRequestFlowScreen(
         return
     }
 
-    // Step-by-step Request Creation
     val defaultDetector = remember { CategoryDetectionRemoteService() }
     val detectCategoryAction: suspend (String, String?) -> CategoryDetectionResult =
         onDetectCategory ?: { desc, clarif -> defaultDetector.detectCategory(desc, clarif) }
     val coroutineScope = rememberCoroutineScope()
 
-    var aiProblemInput by remember { mutableStateOf("") }
+    var aiProblemInput by remember { mutableStateOf(initialProblemDraft) }
     var aiClarificationInput by remember { mutableStateOf("") }
     var isAiLoading by remember { mutableStateOf(false) }
-    var aiDetectionResult by remember { mutableStateOf<CategoryDetectionResult?>(null) }
+    var aiDetectionResult by remember {
+        mutableStateOf(
+            if (initialAiIntakeResult != null && initialAiIntakeResult.needsClarification) {
+                initialAiIntakeResult
+            } else null
+        )
+    }
     var aiErrorMessage by remember { mutableStateOf<String?>(null) }
 
     var selectedCatId by remember {
-        mutableStateOf(initialCategoryId ?: ServiceCatalog.categories.first().id)
+        mutableStateOf(
+            initialCategoryId
+                ?: initialAiIntakeResult?.categoryId
+                ?: ServiceCatalog.categories.first().id
+        )
     }
     val currentCat = ServiceCatalog.categories.firstOrNull { it.id == selectedCatId }
         ?: ServiceCatalog.categories.first()
 
-    // Laundry specific state
-    var laundryServiceType by remember { mutableStateOf("wash_and_iron") } // "iron_only", "wash_only", "wash_and_iron"
-    var laundrySuitCount by remember { mutableIntStateOf(5) }
-    var laundryItemsNote by remember { mutableStateOf("") }
-
     var selectedServiceDetail by remember {
-        mutableStateOf(currentCat.popularServices.firstOrNull() ?: "General Service")
+        mutableStateOf(
+            initialAiIntakeResult?.serviceNote?.takeIf { it.isNotBlank() }
+                ?: currentCat.popularServices.firstOrNull()
+                ?: Strings.get(currentCat.nameKey, language)
+        )
     }
-    var problemDescription by remember {
-        mutableStateOf("")
+    var problemDescription by remember { mutableStateOf(initialProblemDraft) }
+    var selectedBookingType by remember {
+        mutableStateOf(
+            initialAiIntakeResult?.bookingType?.takeIf { it in listOf("instant", "diagnostic", "custom_quote") }
+                ?: currentCat.defaultBookingType.wireValue
+        )
     }
+
+    var selectedUrgency by remember { mutableStateOf("STANDARD") }
+    var selectedSchedule by remember { mutableStateOf(Strings.get("schedule_asap", language)) }
+    var assetNameInput by remember { mutableStateOf(initialAssetDraft) }
+
     var activeCityArea by remember { mutableStateOf(cityArea) }
-    var addressInput by remember {
-        mutableStateOf(savedAddress)
-    }
-    var requestLat by remember { mutableStateOf<Double?>(initialLat) }
-    var requestLng by remember { mutableStateOf<Double?>(initialLng) }
+    var addressInput by remember { mutableStateOf(savedAddress) }
+    var requestLat by remember { mutableStateOf(initialLat) }
+    var requestLng by remember { mutableStateOf(initialLng) }
 
-    // Dynamic reference pricing calculation
-    val (refMin, refMax, refBasis) = if (selectedCatId == "dry_cleaning") {
-        val (rMin, rMax) = when (laundryServiceType) {
-            "iron_only" -> 40 to 60
-            "wash_only" -> 60 to 90
-            else -> 90 to 150
-        }
-        Triple(rMin * laundrySuitCount, rMax * laundrySuitCount, "$laundrySuitCount ${if (language == AppLanguage.URDU) "سوٹ" else "suits"}")
-    } else {
-        Triple(currentCat.priceMin, currentCat.priceMax, currentCat.priceBasis)
-    }
-    val suggestedMidpoint = (refMin + refMax) / 2
-
+    val suggestedMidpoint = (currentCat.priceMin + currentCat.priceMax) / 2
     var budgetInput by remember { mutableStateOf(suggestedMidpoint.toString()) }
 
-    // Pre-fill suggested asking price when category or laundry selections change
-    LaunchedEffect(selectedCatId, laundryServiceType, laundrySuitCount) {
-        val newMidpoint = if (selectedCatId == "dry_cleaning") {
-            val (rMin, rMax) = when (laundryServiceType) {
-                "iron_only" -> 40 to 60
-                "wash_only" -> 60 to 90
-                else -> 90 to 150
-            }
-            ((rMin + rMax) / 2) * laundrySuitCount
-        } else {
-            (currentCat.priceMin + currentCat.priceMax) / 2
+    LaunchedEffect(selectedCatId) {
+        val cat = ServiceCatalog.categories.firstOrNull { it.id == selectedCatId }
+            ?: ServiceCatalog.categories.first()
+        budgetInput = ((cat.priceMin + cat.priceMax) / 2).toString()
+        if (initialAiIntakeResult?.categoryId != selectedCatId) {
+            selectedBookingType = cat.defaultBookingType.wireValue
         }
-        budgetInput = newMidpoint.toString()
+        if (selectedServiceDetail.isBlank() || initialCategoryId == null && initialAiIntakeResult == null) {
+            selectedServiceDetail = cat.popularServices.firstOrNull() ?: Strings.get(cat.nameKey, language)
+        }
     }
 
     LiquidAmbientCanvas {
         Scaffold(
             topBar = {
-                Surface(
-                    color = Color.White.copy(alpha = 0.82f),
-                    shadowElevation = 0.dp,
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x14000000))
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().background(OatGround)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -253,1021 +256,640 @@ fun CustomerRequestFlowScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
-                                tint = Color(0xFF1C1C1E)
+                                tint = PineInk
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = Strings.get("request_service_cta", language),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1C1C1E),
-                            letterSpacing = (-0.3).sp
-                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = Strings.get(currentCat.nameKey, language),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PineInk
+                            )
+                            Text(
+                                text = Strings.get("home_hero_eyebrow", language),
+                                fontSize = 11.sp,
+                                color = SageSecondary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        BookingModelBadge(bookingType = selectedBookingType, language = language)
                     }
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(HairlineStone))
                 }
             },
-            containerColor = Color.Transparent
+            containerColor = OatGround
         ) { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // AI Smart Assistant: Describe Your Problem Card
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassCard(shape = RoundedCornerShape(20.dp))
-                        .testTag("ai_assistant_card")
+                // ================================================================
+                // STEP 1: UNDERSTAND — AI Problem Composer & 4 Consolidated Verticals
+                // ================================================================
+                EditorialSectionHeader(
+                    eyebrow = Strings.get("intake_step_understand", language),
+                    title = Strings.get("ai_describe_title", language)
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = LinenWhite,
+                    border = BorderStroke(1.dp, HairlineStone),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(DeepIndigoContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = DeepIndigo,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = Strings.get("ai_describe_title", language),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextSlate
-                            )
-                            Text(
-                                text = Strings.get("ai_describe_subtitle", language),
-                                fontSize = 12.sp,
-                                color = TextSlateMuted
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = aiProblemInput,
-                        onValueChange = {
-                            aiProblemInput = it
-                            aiErrorMessage = null
-                        },
-                        placeholder = {
-                            Text(
-                                text = Strings.get("ai_describe_placeholder", language),
-                                fontSize = 13.sp,
-                                color = TextSlateMuted
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_problem_input"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = DeepIndigo,
-                            unfocusedBorderColor = BorderStroke,
-                            focusedContainerColor = BackgroundLight,
-                            unfocusedContainerColor = BackgroundLight
-                        ),
-                        minLines = 2,
-                        maxLines = 4
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                if (aiProblemInput.isNotBlank() && !isAiLoading) {
-                                    coroutineScope.launch {
-                                        isAiLoading = true
-                                        aiErrorMessage = null
-                                        aiDetectionResult = null
-                                        aiClarificationInput = ""
-                                        val res = detectCategoryAction(aiProblemInput, null)
-                                        isAiLoading = false
-                                        if (res.success && res.supported && res.categoryId != null) {
-                                            aiDetectionResult = res
-                                        } else {
-                                            aiErrorMessage = res.unsupportedReason
-                                                ?: res.error
-                                                ?: Strings.get("ai_unclassified_notice", language)
-                                        }
-                                    }
-                                }
+                        OutlinedTextField(
+                            value = aiProblemInput,
+                            onValueChange = {
+                                aiProblemInput = it
+                                problemDescription = it
+                                aiErrorMessage = null
                             },
-                            enabled = aiProblemInput.isNotBlank() && !isAiLoading,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = DeepIndigo,
-                                disabledContainerColor = DeepIndigo.copy(alpha = 0.4f)
+                            placeholder = {
+                                Text(
+                                    text = Strings.get("ai_describe_hint", language),
+                                    color = MutedLichen,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = OatGround,
+                                unfocusedContainerColor = OatGround,
+                                focusedBorderColor = ForestPrimary,
+                                unfocusedBorderColor = HairlineStone,
+                                focusedTextColor = PineInk,
+                                unfocusedTextColor = PineInk
                             ),
-                            modifier = Modifier.testTag("ai_suggest_service_btn")
-                        ) {
-                            if (isAiLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = Strings.get("ai_analyzing", language),
-                                    fontSize = 13.sp,
-                                    color = Color.White
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = Strings.get("ai_suggest_service_button", language),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    // Show AI Suggestion if available
-                    if (aiDetectionResult != null) {
-                        val result = aiDetectionResult!!
-                        val isLowConfidence = result.confidence?.lowercase() == "low"
-                        val framingPrefix = if (isLowConfidence) {
-                            Strings.get("ai_might_be_prefix", language)
-                        } else {
-                            Strings.get("ai_looks_like_prefix", language)
-                        }
-                        val continuePrompt = Strings.get("ai_continue_prompt", language)
-
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("ai_suggestion_card"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isLowConfidence) SoftOrangeContainer else DeepIndigoContainer.copy(alpha = 0.45f)
-                            ),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isLowConfidence) SoftOrange.copy(alpha = 0.5f) else DeepIndigo.copy(alpha = 0.3f)
+                                .testTag("ai_problem_input")
+                        )
+
+                        GlassButton(
+                            text = if (isAiLoading) Strings.get("ai_thinking", language) else Strings.get("ai_suggest_service_button", language),
+                            variant = GlassButtonVariant.SUBTLE,
+                            leadingIcon = Icons.Default.AutoAwesome,
+                            isLoading = isAiLoading,
+                            enabled = aiProblemInput.trim().length >= 3 && !isAiLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_suggest_service_btn"),
+                            onClick = {
+                                isAiLoading = true
+                                aiErrorMessage = null
+                                coroutineScope.launch {
+                                    val res = detectCategoryAction(aiProblemInput, null)
+                                    isAiLoading = false
+                                    if (res.success || res.supported) {
+                                        aiDetectionResult = res
+                                    } else {
+                                        aiErrorMessage = res.error ?: res.unsupportedReason
+                                        aiDetectionResult = res
+                                    }
+                                }
+                            }
+                        )
+
+                        if (aiErrorMessage != null) {
+                            Text(
+                                text = aiErrorMessage!!,
+                                fontSize = 12.5.sp,
+                                color = MadderClay
                             )
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
+                        }
+
+                        // Suggestion / Single Clarification Card (Preserves ai_suggestion_card & buttons)
+                        val suggestion = aiDetectionResult
+                        if (suggestion != null && suggestion.supported && suggestion.categoryId != null) {
+                            val isHighConfidence = suggestion.confidence == "high"
+                            val prefixText = if (isHighConfidence) {
+                                Strings.get("ai_looks_like_prefix", language)
+                            } else {
+                                Strings.get("ai_might_be_prefix", language)
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SageTintSurface)
+                                    .border(1.dp, ForestPrimary.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                                    .padding(14.dp)
+                                    .testTag("ai_suggestion_card"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = framingPrefix,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (isLowConfidence) SoftOrange else DeepIndigo
-                                    )
-                                    val badgeKey = when (result.confidence?.lowercase()) {
-                                        "high" -> "ai_confidence_high"
-                                        "medium" -> "ai_confidence_medium"
-                                        else -> "ai_confidence_low"
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (isLowConfidence) SoftOrange.copy(alpha = 0.2f) else StatusGreenContainer
-                                    ) {
-                                        Text(
-                                            text = Strings.get(badgeKey, language),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isLowConfidence) SoftOrange else StatusGreen,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Text(
-                                    text = "${result.category} → ${result.serviceNote}",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextSlate
-                                )
-
-                                result.bookingType?.let { bType ->
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    val bookingLabel = when (bType.lowercase()) {
-                                        "instant" -> if (language == AppLanguage.URDU) "فوری بکنگ تجویز کردہ" else "Recommended: Instant Booking"
-                                        "diagnostic" -> if (language == AppLanguage.URDU) "معائنے کے بعد تخمینہ تجویز کردہ" else "Recommended: Diagnostic Inspection"
-                                        else -> if (language == AppLanguage.URDU) "کسٹم کوٹ تجویز کردہ" else "Recommended: Custom Quote"
-                                    }
-                                    Text(
-                                        text = bookingLabel,
-                                        fontSize = 11.5.sp,
+                                        text = "$prefixText ${suggestion.category ?: suggestion.categoryId}",
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = DeepIndigo
+                                        color = PineInk,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    BookingModelBadge(
+                                        bookingType = suggestion.bookingType ?: "diagnostic",
+                                        language = language
                                     )
                                 }
 
-                                if (result.needsClarification && !result.clarificationQuestion.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                if (!suggestion.serviceNote.isNullOrBlank()) {
                                     Text(
-                                        text = result.clarificationQuestion,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextSlate
+                                        text = suggestion.serviceNote,
+                                        fontSize = 13.sp,
+                                        color = SlateMoss
                                     )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = aiClarificationInput,
-                                            onValueChange = { aiClarificationInput = it },
-                                            placeholder = {
-                                                Text(
-                                                    text = Strings.get("ai_clarify_hint", language),
-                                                    fontSize = 12.sp
-                                                )
-                                            },
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("ai_clarification_input"),
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
-                                        Button(
-                                            onClick = {
-                                                if (aiClarificationInput.isNotBlank() && !isAiLoading) {
-                                                    coroutineScope.launch {
-                                                        isAiLoading = true
-                                                        val updated = detectCategoryAction(aiProblemInput, aiClarificationInput)
-                                                        isAiLoading = false
-                                                        if (updated.success && updated.supported && updated.categoryId != null) {
-                                                            aiDetectionResult = updated
-                                                        } else {
-                                                            aiErrorMessage = updated.unsupportedReason ?: updated.error
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            enabled = aiClarificationInput.isNotBlank() && !isAiLoading,
-                                            shape = RoundedCornerShape(8.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
-                                        ) {
-                                            Text(
-                                                text = Strings.get("ai_clarify_submit", language),
-                                                fontSize = 11.5.sp
-                                            )
-                                        }
-                                    }
                                 }
 
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Text(
-                                    text = continuePrompt,
-                                    fontSize = 13.sp,
-                                    color = TextSlateMuted
-                                )
-
-                                Spacer(modifier = Modifier.height(12.dp))
+                                if (suggestion.needsClarification && !suggestion.clarificationQuestion.isNullOrBlank()) {
+                                    Text(
+                                        text = suggestion.clarificationQuestion,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = PineInk
+                                    )
+                                    GlassInput(
+                                        value = aiClarificationInput,
+                                        onValueChange = { aiClarificationInput = it },
+                                        placeholder = Strings.get("intake_clarification_hint", language),
+                                        minHeight = 42.dp
+                                    )
+                                    GlassButton(
+                                        text = Strings.get("intake_clarification_submit", language),
+                                        variant = GlassButtonVariant.SURFACE,
+                                        enabled = aiClarificationInput.isNotBlank() && !isAiLoading,
+                                        height = 40.dp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            isAiLoading = true
+                                            coroutineScope.launch {
+                                                val refined = detectCategoryAction(aiProblemInput, aiClarificationInput)
+                                                aiDetectionResult = refined
+                                                val merged = "$aiProblemInput — $aiClarificationInput"
+                                                aiProblemInput = merged
+                                                problemDescription = merged
+                                                aiClarificationInput = ""
+                                                isAiLoading = false
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    Text(
+                                        text = Strings.get("ai_continue_prompt", language),
+                                        fontSize = 12.5.sp,
+                                        color = SlateMoss
+                                    )
+                                }
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Confirm Button (Pre-fills existing form)
-                                    Button(
+                                    GlassButton(
+                                        text = Strings.get("ai_confirm_button", language),
+                                        variant = GlassButtonVariant.PROMINENT,
+                                        height = 42.dp,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("ai_confirm_suggestion_btn"),
                                         onClick = {
-                                            result.categoryId?.let { catId ->
-                                                selectedCatId = catId
-                                                selectedServiceDetail = result.serviceNote ?: ""
-                                                val fullDesc = if (aiClarificationInput.isNotBlank()) {
-                                                    "${aiProblemInput.trim()} (${aiClarificationInput.trim()})"
-                                                } else {
-                                                    aiProblemInput.trim()
-                                                }
-                                                problemDescription = fullDesc
+                                            selectedCatId = suggestion.categoryId
+                                            if (!suggestion.serviceNote.isNullOrBlank()) {
+                                                selectedServiceDetail = suggestion.serviceNote
                                             }
+                                            if (!suggestion.bookingType.isNullOrBlank()) {
+                                                selectedBookingType = suggestion.bookingType
+                                            }
+                                            problemDescription = aiProblemInput
                                             aiDetectionResult = null
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("ai_confirm_suggestion_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CheckCircle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = Color.White
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = Strings.get("ai_confirm_button", language),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                        }
+                                    )
+                                    GlassButton(
+                                        text = Strings.get("ai_choose_myself", language),
+                                        variant = GlassButtonVariant.GHOST,
+                                        height = 42.dp,
+                                        modifier = Modifier.testTag("ai_dismiss_suggestion_btn"),
+                                        onClick = { aiDetectionResult = null }
+                                    )
+                                }
+                            }
+                        }
 
-                                    // Fallback Button: "Not quite, let me choose myself"
-                                    OutlinedButton(
-                                        onClick = {
-                                            aiDetectionResult = null
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSlate),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                        // Consolidated 4 Service Verticals Selector
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ServiceCatalog.categories.forEach { cat ->
+                                val selected = cat.id == selectedCatId
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) ForestPrimary else SageTintSurface)
+                                        .border(
+                                            1.dp,
+                                            if (selected) ForestPrimary else HairlineStone,
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            selectedCatId = cat.id
+                                            selectedServiceDetail = cat.popularServices.firstOrNull()
+                                                ?: Strings.get(cat.nameKey, language)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = LinenWhite,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                    }
+                                    Text(
+                                        text = Strings.get(cat.nameKey, language),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) LinenWhite else PineInk
+                                    )
+                                }
+                            }
+                        }
+
+                        // Common task chips within the chosen vertical
+                        if (currentCat.popularServices.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                currentCat.popularServices.forEach { task ->
+                                    val active = selectedServiceDetail == task
+                                    Box(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("ai_dismiss_suggestion_btn")
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) ForestContainer else LinenWhite)
+                                            .border(
+                                                1.dp,
+                                                if (active) ForestPrimary.copy(alpha = 0.4f) else HairlineStone,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { selectedServiceDetail = task }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
                                         Text(
-                                            text = Strings.get("ai_choose_myself", language),
+                                            text = task,
                                             fontSize = 12.sp,
-                                            maxLines = 2,
-                                            textAlign = TextAlign.Center
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) ForestPrimary else SlateMoss
                                         )
                                     }
                                 }
                             }
                         }
                     }
+                }
 
-                    // Show Unclassified Notice if any
-                    if (aiErrorMessage != null) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = SoftOrangeContainer,
-                            modifier = Modifier.fillMaxWidth()
+                // ================================================================
+                // STEP 2: VISIT DETAILS — Urgency, Preferred Time, Asset & Location
+                // ================================================================
+                EditorialSectionHeader(
+                    eyebrow = Strings.get("intake_step_configure", language),
+                    title = Strings.get("intake_schedule_label", language)
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = LinenWhite,
+                    border = BorderStroke(1.dp, HairlineStone),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Urgency Selection
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = Strings.get("intake_urgency_label", language),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SlateMoss
+                            )
+                            val urgencies = listOf(
+                                "URGENT" to Strings.get("urgency_urgent", language),
+                                "STANDARD" to Strings.get("urgency_standard", language),
+                                "FLEXIBLE" to Strings.get("urgency_flexible", language)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                urgencies.forEach { (code, label) ->
+                                    val selected = selectedUrgency == code
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) ForestPrimary else SageTintSurface)
+                                            .border(
+                                                1.dp,
+                                                if (selected) ForestPrimary else HairlineStone,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { selectedUrgency = code }
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (selected) LinenWhite else PineInk
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Preferred Availability Window
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = Strings.get("intake_schedule_label", language),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SlateMoss
+                            )
+                            val scheduleOptions = listOf(
+                                Strings.get("schedule_asap", language),
+                                Strings.get("schedule_today_evening", language),
+                                Strings.get("schedule_tomorrow_morning", language),
+                                Strings.get("schedule_this_week", language)
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                scheduleOptions.forEach { option ->
+                                    val selected = selectedSchedule == option
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) ForestContainer else LinenWhite)
+                                            .border(
+                                                1.dp,
+                                                if (selected) ForestPrimary else HairlineStone,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { selectedSchedule = option }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Schedule,
+                                            contentDescription = null,
+                                            tint = if (selected) ForestPrimary else SlateMoss,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = option,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) ForestPrimary else PineInk
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Optional Household Asset Link (for My Home memory)
+                        GlassInput(
+                            value = assetNameInput,
+                            onValueChange = { assetNameInput = it },
+                            label = Strings.get("intake_asset_label", language),
+                            placeholder = Strings.get("intake_asset_hint", language),
+                            leadingIcon = Icons.Default.Inventory2,
+                            textFieldTestTag = "intake_asset_input"
+                        )
+
+                        // Service Location
+                        LocationPickerInput(
+                            label = Strings.get("city_area", language),
+                            addressValue = addressInput,
+                            cityAreaValue = activeCityArea,
+                            latitude = requestLat,
+                            longitude = requestLng,
+                            language = language,
+                            testTagPrefix = "request_location",
+                            isRequired = true,
+                            showGpsShortcut = true,
+                            onLocationSelected = { address, city, lat, lng ->
+                                addressInput = address
+                                activeCityArea = city
+                                requestLat = lat
+                                requestLng = lng
+                            }
+                        )
+
+                        // Customer Offer / Visit Budget
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GlassInput(
+                                value = budgetInput,
+                                onValueChange = { input -> budgetInput = input.filter { it.isDigit() } },
+                                label = Strings.get("customer_offer_label", language) + " (Rs ${currentCat.priceMin}–${currentCat.priceMax} ${currentCat.priceBasis})",
+                                placeholder = suggestedMidpoint.toString(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                textFieldTestTag = "budget_input"
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(200, 500, 1000).forEach { inc ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(SageTintSurface)
+                                            .border(1.dp, HairlineStone, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val currentVal = budgetInput.toIntOrNull() ?: suggestedMidpoint
+                                                budgetInput = (currentVal + inc).toString()
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "+ Rs $inc",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ForestPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ================================================================
+                // STEP 3: REVIEW & CONFIRM + BOOKING MODEL EXPLANATION
+                // ================================================================
+                EditorialSectionHeader(
+                    eyebrow = Strings.get("intake_step_confirm", language),
+                    title = Strings.get("intake_summary_title", language)
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = LinenWhite,
+                    border = BorderStroke(1.dp, HairlineStone),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GlassInput(
+                            value = selectedServiceDetail,
+                            onValueChange = { selectedServiceDetail = it },
+                            label = Strings.get(currentCat.nameKey, language),
+                            placeholder = Strings.get(currentCat.nameKey, language)
+                        )
+
+                        GlassInput(
+                            value = problemDescription,
+                            onValueChange = { problemDescription = it },
+                            label = Strings.get("details_label", language),
+                            placeholder = Strings.get("tell_us_more", language),
+                            singleLine = false,
+                            minHeight = 76.dp
+                        )
+
+                        // Booking & Pricing Model Explanation Card
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SageTintSurface)
+                                .border(1.dp, HairlineStone, RoundedCornerShape(14.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = Strings.get("booking_model_title", language),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PineInk
+                                )
+                                BookingModelBadge(bookingType = selectedBookingType, language = language)
+                            }
+                            Text(
+                                text = when (selectedBookingType) {
+                                    "instant" -> Strings.get("booking_model_instant_desc", language)
+                                    "diagnostic" -> Strings.get("booking_model_diagnostic_desc", language)
+                                    else -> Strings.get("booking_model_custom_desc", language)
+                                },
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = SlateMoss
+                            )
+                        }
+
+                        if (submissionError != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MadderClayContainer)
+                                    .border(1.dp, MadderClay.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = SoftOrange,
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = "Error",
+                                    tint = MadderClay,
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = aiErrorMessage!!,
-                                    fontSize = 12.sp,
-                                    color = TextSlate,
+                                    text = submissionError,
+                                    color = MadderClay,
+                                    fontSize = 12.5.sp,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconButton(
-                                    onClick = { aiErrorMessage = null },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Text("✕", fontSize = 12.sp, color = TextSlateMuted)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 1. Select Category (Always available manual grid)
-            Text(
-                text = Strings.get("ai_or_manual_header", language),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = DeepIndigo
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ServiceCatalog.categories.forEach { cat ->
-                    val isSelected = cat.id == selectedCatId
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (isSelected) DeepIndigo else Color.White)
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) DeepIndigo else BorderStroke,
-                                shape = RoundedCornerShape(20.dp)
-                            )
-                            .clickable {
-                                selectedCatId = cat.id
-                                selectedServiceDetail = cat.popularServices.firstOrNull() ?: ""
-                                if (cat.id == "dry_cleaning") {
-                                    problemDescription = ""
-                                } else if (problemDescription.isBlank()) {
-                                    problemDescription = "Need experienced technician to inspect and resolve issue."
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = getCategoryIcon(cat.iconType),
-                            contentDescription = null,
-                            tint = if (isSelected) Color.White else DeepIndigo,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = Strings.get(cat.nameKey, language),
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else TextSlate
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 2. Specific Requirements: Laundry selector OR General Category Form
-            Text(
-                text = Strings.get("step_details", language),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = DeepIndigo
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (selectedCatId == "dry_cleaning") {
-                // Dedicated Laundry & Ironing Selector
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = Strings.get("laundry_service_type", language),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextSlate
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Service Types: Wash & Iron, Ironing Only, Wash Only
-                        val serviceTypes = listOf(
-                            Triple("wash_and_iron", Strings.get("laundry_wash_and_iron", language), "Rs 90–150/suit"),
-                            Triple("iron_only", Strings.get("laundry_iron_only", language), "Rs 40–60/suit"),
-                            Triple("wash_only", Strings.get("laundry_wash_only", language), "Rs 60–90/suit")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            serviceTypes.forEach { (typeId, label, rateText) ->
-                                val isChosen = laundryServiceType == typeId
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isChosen) DeepIndigoContainer else Color.White)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isChosen) DeepIndigo else BorderStroke,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable { laundryServiceType = typeId }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = label,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isChosen) DeepIndigo else TextSlate,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = rateText,
-                                            fontSize = 10.sp,
-                                            color = if (isChosen) DeepIndigo else TextSlateMuted,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
+                                IconButton(onClick = onDismissError) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "Dismiss",
+                                        tint = MadderClay,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Suit Count Stepper
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = Strings.get("laundry_suit_count", language),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextSlate
+                        PrimaryCtaButton(
+                            text = Strings.get("intake_confirm_cta", language),
+                            enabled = addressInput.isNotBlank() && budgetInput.isNotBlank() && !isSubmitting,
+                            isLoading = isSubmitting,
+                            testTag = "submit_service_request_btn",
+                            onClick = {
+                                val parsed = budgetInput.toIntOrNull() ?: suggestedMidpoint
+                                val budget = parsed.coerceIn(100, 100000)
+                                val req = ServiceRequestEntity(
+                                    customerPhone = customerPhone,
+                                    customerName = customerName,
+                                    categoryId = selectedCatId,
+                                    categoryTitle = Strings.get(currentCat.nameKey, language),
+                                    serviceTitle = selectedServiceDetail.ifBlank { Strings.get(currentCat.nameKey, language) },
+                                    description = problemDescription.ifBlank { selectedServiceDetail },
+                                    cityArea = activeCityArea,
+                                    fullAddress = addressInput,
+                                    budgetRs = budget,
+                                    customerAskingPrice = budget,
+                                    status = "SEARCHING",
+                                    lat = requestLat,
+                                    lng = requestLng,
+                                    bookingType = selectedBookingType,
+                                    diagnosticFeeRs = if (selectedBookingType == "diagnostic") currentCat.defaultDiagnosticFeeRs else 0,
+                                    urgencyLevel = selectedUrgency,
+                                    preferredSchedule = selectedSchedule,
+                                    assetName = assetNameInput.trim()
                                 )
-                                Text(
-                                    text = if (language == AppLanguage.URDU) "شلوار قمیض / پینٹ شرٹ" else "Number of Shalwar Kameez / Pants & Shirts",
-                                    fontSize = 11.sp,
-                                    color = TextSlateMuted
-                                )
+                                onSubmitRequest(req)
                             }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(BackgroundLight)
-                                    .border(1.dp, BorderStroke, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                IconButton(
-                                    onClick = { if (laundrySuitCount > 1) laundrySuitCount -= 1 },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Text("-", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = DeepIndigo)
-                                }
-                                Text(
-                                    text = "$laundrySuitCount",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = DeepIndigo,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                )
-                                IconButton(
-                                    onClick = { if (laundrySuitCount < 50) laundrySuitCount += 1 },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = DeepIndigo)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Optional Details
-                        OutlinedTextField(
-                            value = laundryItemsNote,
-                            onValueChange = { laundryItemsNote = it },
-                            placeholder = { Text(Strings.get("laundry_items_hint", language), color = TextSlateMuted, fontSize = 12.sp) },
-                            maxLines = 2,
-                            textStyle = androidx.compose.ui.text.TextStyle(color = TextSlate, fontSize = 13.sp),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = TextSlate,
-                                unfocusedTextColor = TextSlate,
-                                cursorColor = DeepIndigo,
-                                focusedBorderColor = DeepIndigo,
-                                unfocusedBorderColor = BorderStroke,
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color.White
-                            )
                         )
                     }
                 }
-            } else {
-                // Free-text and service chip selector for other categories
-                Text(
-                    text = Strings.get("service_detail_label", language),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextSlateMuted
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    currentCat.popularServices.forEach { sName ->
-                        val isChosen = sName == selectedServiceDetail
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(if (isChosen) DeepIndigoContainer else Color.White)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isChosen) DeepIndigo else BorderStroke,
-                                    shape = RoundedCornerShape(20.dp)
-                                )
-                                .clickable { selectedServiceDetail = sName }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = sName,
-                                fontSize = 13.sp,
-                                fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isChosen) DeepIndigo else TextSlate
-                            )
-                        }
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = Strings.get("problem_desc_label", language),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextSlateMuted
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = problemDescription,
-                    onValueChange = { problemDescription = it },
-                    placeholder = { Text(Strings.get("problem_desc_hint", language), color = TextSlateMuted) },
-                    maxLines = 3,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = TextSlate, fontSize = 14.sp),
-                    modifier = Modifier.fillMaxWidth().testTag("problem_desc_input"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextSlate,
-                        unfocusedTextColor = TextSlate,
-                        cursorColor = DeepIndigo,
-                        focusedBorderColor = DeepIndigo,
-                        unfocusedBorderColor = BorderStroke,
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White
-                    )
-                )
+                Spacer(modifier = Modifier.height(24.dp))
             }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 3. Location
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = Strings.get("step_location", language),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = DeepIndigo
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // InDrive/Uber style Autocomplete & Map Pin Picker
-            LocationPickerInput(
-                label = if (language == AppLanguage.URDU) "سروس کا مکمل پتہ" else "Delivery / Service Location",
-                hint = if (language == AppLanguage.URDU) "پتہ تلاش کریں یا نقشے سے نشان لگائیں..." else "Search address or tap map to locate...",
-                addressValue = addressInput,
-                cityAreaValue = activeCityArea,
-                latitude = requestLat,
-                longitude = requestLng,
-                language = language,
-                testTagPrefix = "request_address",
-                isRequired = true,
-                showGpsShortcut = true,
-                onLocationSelected = { address, city, lat, lng ->
-                    addressInput = address
-                    activeCityArea = city
-                    requestLat = lat
-                    requestLng = lng
-                }
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // 4. Reference Price Range & Customer Asking Price (Unified Pricing Model)
-            Text(
-                text = Strings.get("customer_asking_price_label", language),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = DeepIndigo
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = Strings.get("customer_asking_price_desc", language),
-                fontSize = 12.sp,
-                color = TextSlateMuted
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Reference Price Range Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceVariantLight),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = Strings.get("reference_price_title", language),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextSlateMuted
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Rs $refMin – Rs $refMax",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Black,
-                                color = DeepIndigo
-                            )
-                            Text(
-                                text = refBasis,
-                                fontSize = 11.sp,
-                                color = TextSlateMuted
-                            )
-                        }
-
-                        // Reset to suggested button
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = DeepIndigoContainer,
-                            modifier = Modifier.clickable { budgetInput = suggestedMidpoint.toString() }
-                        ) {
-                            Text(
-                                text = "${Strings.get("suggested_price_chip", language)}: Rs $suggestedMidpoint",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DeepIndigo,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    // Estimate Only Warning (Plumbing, Electrical, Appliance Repair, Carpentry, Painting)
-                    if (currentCat.isEstimateOnly) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(SoftOrangeContainer)
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = SoftOrange,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = Strings.get("estimate_only_badge", language),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SoftOrange
-                                )
-                                Text(
-                                    text = Strings.get("estimate_only_explanation", language),
-                                    fontSize = 11.sp,
-                                    color = TextSlate
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Asking Price Input
-            OutlinedTextField(
-                value = budgetInput,
-                onValueChange = { input ->
-                    val digits = input.filter { it.isDigit() }
-                    if (digits.length <= 6) {
-                        budgetInput = digits
-                    }
-                },
-                prefix = { Text(if (language == AppLanguage.URDU) "روپے " else "Rs ", fontWeight = FontWeight.Bold, color = DeepIndigo, fontSize = 18.sp) },
-                placeholder = { Text(if (language == AppLanguage.URDU) "اپنی پیشکش درج کریں" else "Enter asking price", color = TextSlateMuted) },
-                trailingIcon = {
-                    if (budgetInput.isNotEmpty()) {
-                        IconButton(onClick = { budgetInput = "" }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Clear",
-                                tint = TextSlateMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    color = TextSlate,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                modifier = Modifier.fillMaxWidth().testTag("request_budget_input"),
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = TextSlate,
-                    unfocusedTextColor = TextSlate,
-                    cursorColor = DeepIndigo,
-                    focusedBorderColor = DeepIndigo,
-                    unfocusedBorderColor = BorderStroke,
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White
-                )
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Preset asking price shortcuts
-            val presets = listOf(refMin, suggestedMidpoint, refMax, (refMax * 1.25).toInt()).distinct()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                presets.forEach { preset ->
-                    val isSelected = budgetInput == preset.toString()
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) DeepIndigoContainer else Color.White)
-                            .border(1.dp, if (isSelected) DeepIndigo else BorderStroke, RoundedCornerShape(8.dp))
-                            .clickable { budgetInput = preset.toString() }
-                            .padding(vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Rs $preset",
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) DeepIndigo else TextSlate
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Mathematical increment chips: +200, +500, +1000
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(200, 500, 1000).forEach { inc ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(SoftOrangeContainer)
-                            .clickable {
-                                val currentVal = budgetInput.toIntOrNull() ?: suggestedMidpoint
-                                budgetInput = (currentVal + inc).toString()
-                            }
-                            .padding(vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+ Rs $inc",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SoftOrange
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            // Submit Button
-            PrimaryCtaButton(
-                text = Strings.get("submit_request", language),
-                onClick = {
-                    val parsed = budgetInput.toIntOrNull() ?: suggestedMidpoint
-                    val budget = parsed.coerceIn(100, 100000)
-
-                    val finalDescription = if (selectedCatId == "dry_cleaning") {
-                        val typeLabel = when (laundryServiceType) {
-                            "iron_only" -> Strings.get("laundry_iron_only", language)
-                            "wash_only" -> Strings.get("laundry_wash_only", language)
-                            else -> Strings.get("laundry_wash_and_iron", language)
-                        }
-                        "$laundrySuitCount suits ($typeLabel)${if (laundryItemsNote.isNotBlank()) " - Details: $laundryItemsNote" else ""}"
-                    } else {
-                        problemDescription
-                    }
-
-                    val finalServiceTitle = if (selectedCatId == "dry_cleaning") {
-                        val typeLabel = when (laundryServiceType) {
-                            "iron_only" -> Strings.get("laundry_iron_only", language)
-                            "wash_only" -> Strings.get("laundry_wash_only", language)
-                            else -> Strings.get("laundry_wash_and_iron", language)
-                        }
-                        "Laundry ($laundrySuitCount suits $typeLabel)"
-                    } else {
-                        selectedServiceDetail.ifBlank { Strings.get(currentCat.nameKey, language) }
-                    }
-
-                    val req = ServiceRequestEntity(
-                        customerPhone = customerPhone,
-                        customerName = customerName,
-                        categoryId = selectedCatId,
-                        categoryTitle = Strings.get(currentCat.nameKey, language),
-                        serviceTitle = finalServiceTitle,
-                        description = finalDescription,
-                        cityArea = activeCityArea,
-                        fullAddress = addressInput,
-                        budgetRs = budget,
-                        customerAskingPrice = budget,
-                        status = "SEARCHING",
-                        lat = requestLat,
-                        lng = requestLng,
-                        bookingType = currentCat.defaultBookingType.wireValue,
-                        diagnosticFeeRs = if (currentCat.defaultBookingType.wireValue == "diagnostic") currentCat.defaultDiagnosticFeeRs else 0
-                    )
-                    onSubmitRequest(req)
-                },
-                enabled = addressInput.isNotBlank() && budgetInput.isNotBlank() && !isSubmitting,
-                isLoading = isSubmitting,
-                testTag = "submit_service_request_btn"
-            )
-
-            if (submissionError != null) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFDE8E8)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF87171))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = "Error",
-                            tint = Color(0xFFDC2626),
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = submissionError,
-                            color = Color(0xFF991B1B),
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = onDismissError) {
-                            Icon(
-                                imageVector = Icons.Default.Clear,
-                                contentDescription = "Dismiss",
-                                tint = Color(0xFF991B1B),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
         }
     }
-}
 }
 
 @Composable
@@ -1297,10 +919,10 @@ fun FindingProvidersView(
 
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val scale by infiniteTransition.animateFloat(
-        initialValue = 0.95f,
-        targetValue = 1.15f,
+        initialValue = 0.96f,
+        targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
+            animation = tween(1000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "radar"
@@ -1309,11 +931,7 @@ fun FindingProvidersView(
     LiquidAmbientCanvas {
         Scaffold(
             topBar = {
-                Surface(
-                    color = Color.White.copy(alpha = 0.82f),
-                    shadowElevation = 0.dp,
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x14000000))
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().background(OatGround)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1322,315 +940,215 @@ fun FindingProvidersView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color(0xFF1C1C1E))
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = PineInk)
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = request.serviceTitle,
                             fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1C1C1E),
-                            letterSpacing = (-0.3).sp
+                            fontWeight = FontWeight.SemiBold,
+                            color = PineInk,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (onCancelRequest != null) {
+                            TextButton(onClick = { showCancelDialog = true }) {
+                                Text(Strings.get("cancel", language), color = MadderClay, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(HairlineStone))
                 }
             },
-            containerColor = Color.Transparent
+            containerColor = OatGround
         ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Error banner for action failures (e.g. accepting already-taken offer)
-            if (!submissionError.isNullOrBlank()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEE2E2)),
-                        border = androidx.compose.foundation.BorderStroke(0.75.dp, Color(0xFFEF4444).copy(alpha = 0.5f))
-                    ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 20.dp),
+                contentPadding = PaddingValues(vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (!submissionError.isNullOrBlank()) {
+                    item {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MadderClayContainer)
+                                .border(1.dp, MadderClay.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = "Error",
-                                tint = Color(0xFFDC2626),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = submissionError,
-                                color = Color(0xFF991B1B),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = onDismissError,
-                                modifier = Modifier.size(24.dp)
+                            Icon(Icons.Default.Info, contentDescription = null, tint = MadderClay, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = submissionError, color = MadderClay, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            IconButton(onClick = onDismissError) {
+                                Icon(Icons.Default.Clear, contentDescription = null, tint = MadderClay, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = LinenWhite,
+                        border = BorderStroke(1.dp, HairlineStone),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .scale(scale)
+                                    .clip(CircleShape)
+                                    .background(ForestContainer),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Dismiss",
-                                    tint = Color(0xFF991B1B),
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = Icons.Default.Radar,
+                                    contentDescription = null,
+                                    tint = ForestPrimary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Text(
+                                text = Strings.get("stage_requested", language),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PineInk
+                            )
+                            Text(
+                                text = Strings.get("searching_real_msg", language),
+                                fontSize = 13.sp,
+                                color = SlateMoss,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 19.sp
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                BookingModelBadge(bookingType = request.bookingType, language = language)
+                                GlassBadge(
+                                    text = "Rs ${request.budgetRs}",
+                                    tone = GlassBadgeTone.GRAY
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            // Apple Liquid Glass Radar Animation & Search Status
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassCard(shape = RoundedCornerShape(22.dp))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // Pulsing Apple Iris Radar Orb
-                        Box(
-                            modifier = Modifier
-                                .size(78.dp)
-                                .scale(scale)
-                                .clip(CircleShape)
-                                .background(AppleIrisContainer)
-                                .border(1.dp, AppleIrisPrimary.copy(alpha = 0.25f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Radar,
-                                contentDescription = "Searching",
-                                tint = AppleIrisPrimary,
-                                modifier = Modifier.size(40.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Text(
-                            text = Strings.get("finding_providers_title", language),
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AppleLabelPrimary,
-                            letterSpacing = (-0.3).sp
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = Strings.get("finding_providers_desc", language),
-                            fontSize = 13.5.sp,
-                            color = AppleLabelSecondary,
-                            lineHeight = 18.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Frosted Offer Badge
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(AppleWarmChampagneContainer.copy(alpha = 0.85f))
-                                .border(0.5.dp, AppleWarmChampagne.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = "${if (language == AppLanguage.URDU) "آپ کی پیشکش: روپے" else "Your Offer: Rs"} ${request.budgetRs}  •  📍 ${request.cityArea}",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AppleWarmChampagneDark
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // InDrive-style Cancel Request Button
-                        TextButton(
-                            onClick = { showCancelDialog = true },
-                            modifier = Modifier.testTag("customer_cancel_searching_request_btn"),
-                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF3B30))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                                tint = Color(0xFFFF3B30)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (language == AppLanguage.URDU) "درخواست منسوخ کریں" else "Cancel Request",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color(0xFFFF3B30)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // InDrive-style Responses Header
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = Strings.get("incoming_offers", language),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextSlate
-                    )
-                    val responseCountText = if (offers.size == 1) "1 response" else "${offers.size} responses"
-                    Text(
-                        text = responseCountText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DeepIndigo
-                    )
-                }
-            }
-
-            // List of Provider Responses
-            if (offers.isEmpty()) {
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White)
-                    ) {
-                        Text(
-                            text = "Notifying nearby plumbers, electricians & technicians... Responses appear in seconds!",
-                            color = TextSlateMuted,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(16.dp)
+                    ServiceLifecycleTimeline(
+                        currentStatus = request.status,
+                        language = language
+                    )
+                }
+
+                if (offers.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = SageTintSurface,
+                            border = BorderStroke(1.dp, HairlineStone),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = Strings.get("waiting_for_offers", language),
+                                fontSize = 13.sp,
+                                color = SlateMoss,
+                                modifier = Modifier.padding(16.dp),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    item {
+                        EditorialSectionHeader(
+                            title = if (language == AppLanguage.URDU) "موصول شدہ پیشکشیں (${offers.size})" else "Specialist Proposals (${offers.size})"
                         )
                     }
-                }
-            } else {
-                items(offers) { offer ->
-                    ProviderOfferCard(
-                        offer = offer,
-                        customerBudget = request.budgetRs,
-                        language = language,
-                        onSelect = { onSelectOffer(offer) }
-                    )
+                    items(offers, key = { it.id }) { offer ->
+                        ProviderOfferCard(
+                            offer = offer,
+                            language = language,
+                            onSelect = { onSelectOffer(offer) }
+                        )
+                    }
                 }
             }
         }
     }
 }
-}
 
 @Composable
 fun ProviderOfferCard(
     offer: JobOfferEntity,
-    customerBudget: Int,
     language: AppLanguage,
     onSelect: () -> Unit
 ) {
-    val isCounter = offer.counterPriceRs != customerBudget
-    val displayPrice = if (offer.offerPriceRs > 0) offer.offerPriceRs else offer.counterPriceRs
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlassCard(shape = RoundedCornerShape(20.dp))
-            .testTag("provider_offer_card_${offer.id}")
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = LinenWhite,
+        border = BorderStroke(1.dp, HairlineStone),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = offer.providerName,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1C1C1E),
-                        letterSpacing = (-0.2).sp
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PineInk
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFCC00), modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "${offer.providerRating}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1C1C1E))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "• ${offer.distanceKm} ${Strings.get("km_away", language)}", fontSize = 13.sp, color = Color(0xFF8E8E93))
-                    }
-                }
-
-                // Apple-style Price Badge
-                Column(horizontalAlignment = Alignment.End) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isCounter) Color(0xFFFFF4E5) else Color(0xFFEAF9EE))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = CedarAmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = if (isCounter) (if (language == AppLanguage.URDU) "کاریگر کی پیشکش" else "Counter Price") else (if (language == AppLanguage.URDU) "منظور شدہ بجٹ" else "Accepted Budget"),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isCounter) Color(0xFFFF9500) else Color(0xFF34C759)
+                            text = "${offer.providerRating} · ${String.format("%.1f", offer.distanceKm)} km",
+                            fontSize = 12.5.sp,
+                            color = SlateMoss
                         )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${if (language == AppLanguage.URDU) "روپے" else "Rs"} $displayPrice",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isCounter) Color(0xFFFF9500) else Color(0xFF007AFF),
-                        letterSpacing = (-0.3).sp
-                    )
                 }
+                Text(
+                    text = "Rs ${offer.offerPriceRs}",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ForestPrimary
+                )
             }
 
-            // Note (e.g., "Rs 300 to inspect and quote" or "Accepted at your asking price")
             if (!offer.offerNote.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFF2F2F7))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = Color(0xFF007AFF),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = offer.offerNote,
-                        fontSize = 12.sp,
-                        color = Color(0xFF1C1C1E),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                Text(
+                    text = offer.offerNote,
+                    fontSize = 13.sp,
+                    color = SlateMoss
+                )
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
 
             PrimaryCtaButton(
-                text = "${Strings.get("select_provider", language)} (Rs $displayPrice)",
+                text = Strings.get("accept_offer", language),
                 onClick = onSelect,
-                backgroundColor = if (isCounter) Color(0xFFFF9500) else Color(0xFF007AFF),
                 testTag = "accept_offer_btn_${offer.id}"
             )
         }
@@ -1642,149 +1160,123 @@ fun JobConfirmedView(
     request: ServiceRequestEntity,
     language: AppLanguage,
     onOpenLiveTracking: (ServiceRequestEntity) -> Unit = {},
+    onOpenChat: () -> Unit = {},
+    onStartCall: () -> Unit = {},
     onDone: () -> Unit
 ) {
-    Scaffold(
-        containerColor = BackgroundLight
-    ) { innerPadding ->
+    Scaffold(containerColor = OatGround) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            Spacer(modifier = Modifier.height(12.dp))
+
             Box(
                 modifier = Modifier
-                    .size(80.dp)
+                    .size(72.dp)
                     .clip(CircleShape)
-                    .background(StatusGreenContainer),
+                    .background(MossJadeContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
-                    contentDescription = "Success",
-                    tint = StatusGreen,
-                    modifier = Modifier.size(52.dp)
+                    contentDescription = "Confirmed",
+                    tint = MossJade,
+                    modifier = Modifier.size(42.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
             Text(
                 text = Strings.get("job_confirmed_title", language),
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextSlate
+                fontSize = 23.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = PineInk,
+                textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = Strings.get("job_confirmed_desc", language),
-                fontSize = 14.sp,
-                color = TextSlateMuted,
-                lineHeight = 20.sp
+                fontSize = 13.5.sp,
+                color = SlateMoss,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Provider Contact Card
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                shape = RoundedCornerShape(18.dp),
+                color = LinenWhite,
+                border = BorderStroke(1.dp, HairlineStone)
             ) {
-                Column(modifier = Modifier.padding(18.dp)) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = if (language == AppLanguage.URDU) "منتخب شدہ سروس کاریگر" else "Assigned Service Provider",
-                        fontSize = 12.sp,
-                        color = TextSlateMuted,
-                        fontWeight = FontWeight.Medium
+                        text = Strings.get("my_home_technician_label", language),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SageSecondary
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = request.selectedProviderName ?: (if (language == AppLanguage.URDU) "تصدیق شدہ کاریگر" else "Verified Professional"),
+                        text = request.selectedProviderName ?: "Verified Specialist",
                         fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextSlate
+                        fontWeight = FontWeight.SemiBold,
+                        color = PineInk
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${if (language == AppLanguage.URDU) "طے شدہ قیمت: روپے" else "Agreed Price: Rs"} ${if (request.agreedPriceRs > 0) request.agreedPriceRs else request.budgetRs}",
+                        text = "Rs ${if (request.agreedPriceRs > 0) request.agreedPriceRs else request.budgetRs}",
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = StatusGreen
+                        fontWeight = FontWeight.SemiBold,
+                        color = MossJade
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Contact action buttons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
-                            onClick = { /* Simulated Call */ },
-                            modifier = Modifier.weight(1f).height(46.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
-                        ) {
-                            Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(Strings.get("call_provider", language), fontSize = 13.sp)
-                        }
-
-                        Button(
-                            onClick = { /* Simulated WhatsApp */ },
-                            modifier = Modifier.weight(1f).height(46.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366))
-                        ) {
-                            Icon(Icons.Default.Message, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(Strings.get("whatsapp_provider", language), fontSize = 13.sp)
-                        }
+                        GlassButton(
+                            text = Strings.get("call_provider", language),
+                            variant = GlassButtonVariant.SURFACE,
+                            leadingIcon = Icons.Default.Call,
+                            modifier = Modifier.weight(1f),
+                            onClick = onStartCall
+                        )
+                        GlassButton(
+                            text = if (language == AppLanguage.URDU) "چیٹ" else "Chat",
+                            variant = GlassButtonVariant.SURFACE,
+                            leadingIcon = Icons.Default.Message,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenChat
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Primary: InDrive-style Live GPS Tracking Button
-            Button(
-                onClick = { onOpenLiveTracking(request) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("track_job_on_map_btn"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFDC5F45), // Coral Sunset Primary
-                    contentColor = Color.White
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.LocationOn,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (language == AppLanguage.URDU) "لائیو نقشے پر ٹریک کریں" else "Track Live on Map",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
+            ServiceLifecycleTimeline(
+                currentStatus = request.status,
+                language = language,
+                hasPendingQuote = (request.quotedRepairPriceRs ?: 0) > 0 && request.quoteApprovedAt == null
+            )
 
             PrimaryCtaButton(
-                text = if (language == AppLanguage.URDU) "ہوم اسکرین پر واپس جائیں" else "Back to Home",
-                onClick = onDone,
-                backgroundColor = SurfaceVariantLight,
-                contentColor = TextSlate,
-                testTag = "job_confirmed_done_btn"
+                text = if (language == AppLanguage.URDU) "لائیو اسٹیٹس دیکھیں" else "Track Active Visit",
+                onClick = { onOpenLiveTracking(request) },
+                testTag = "track_job_on_map_btn"
+            )
+
+            GlassButton(
+                text = Strings.get("nav_home", language),
+                variant = GlassButtonVariant.SUBTLE,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .testTag("job_confirmed_done_btn"),
+                onClick = onDone
             )
         }
     }
