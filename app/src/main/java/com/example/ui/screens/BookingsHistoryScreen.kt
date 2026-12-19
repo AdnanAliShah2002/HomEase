@@ -180,8 +180,8 @@ fun CustomerBookingsView(
             Text(
                 text = Strings.get("nav_activity", language),
                 fontFamily = displayFont,
-                fontSize = 32.sp,
-                fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 31.sp,
+                fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.ExtraBold,
                 color = ConciergeInk,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
             )
@@ -354,9 +354,9 @@ fun RepairQuoteReviewScreen(
                 Text(
                     text = if (isUrdu) "کیا آگے بڑھنے کے لیے\nتیار ہیں؟" else "Ready to go ahead?",
                     fontFamily = displayFont,
-                    fontSize = 36.sp,
-                    lineHeight = 42.sp,
-                    fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 34.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.ExtraBold,
                     color = ConciergeInk
                 )
 
@@ -575,8 +575,8 @@ fun CustomerMyHomeView(
                     Text(
                         text = Strings.get("nav_my_home", language),
                         fontFamily = displayFont,
-                        fontSize = 32.sp,
-                        fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 31.sp,
+                        fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.ExtraBold,
                         color = ConciergeInk
                     )
                     Text(

@@ -10,19 +10,24 @@ import com.example.R
 import com.example.data.localization.AppLanguage
 
 /**
- * HomEase Phase 4 Concierge Typography
- * - Newsreader Medium (he_display_500) for expressive headlines & major monetary figures
- * - Manrope Medium/SemiBold/Bold/ExtraBold (he_ui_*) for interface controls & tabular numerals
- * - Noto Sans Arabic Medium/Bold (he_urdu_*) for Urdu RTL interfaces
+ * HomEase Phase 5 Contemporary Typography
+ * - Manrope Bold/ExtraBold (`he_ui_700`/`he_ui_800`) for confident English display headlines & key figures
+ * - Manrope Medium/SemiBold/Bold (`he_ui_*`) for interface controls & tabular numerals
+ * - Noto Sans Arabic Medium/Bold (`he_urdu_*`) for Urdu RTL interfaces
  */
-
-val HomEaseDisplayFont = FontFamily(
-    Font(R.font.he_display_500, FontWeight.Medium)
-)
 
 val HomEaseUiFont = FontFamily(
     Font(R.font.he_ui_500, FontWeight.Medium),
     Font(R.font.he_ui_600, FontWeight.SemiBold),
+    Font(R.font.he_ui_700, FontWeight.Bold),
+    Font(R.font.he_ui_800, FontWeight.ExtraBold)
+)
+
+// Display token backed by Manrope Bold/ExtraBold so English headlines feel contemporary & decisive.
+val HomEaseDisplayFont = FontFamily(
+    Font(R.font.he_ui_700, FontWeight.Normal),
+    Font(R.font.he_ui_800, FontWeight.Medium),
+    Font(R.font.he_ui_700, FontWeight.SemiBold),
     Font(R.font.he_ui_700, FontWeight.Bold),
     Font(R.font.he_ui_800, FontWeight.ExtraBold)
 )
@@ -42,24 +47,24 @@ fun homEaseFontFor(language: AppLanguage, display: Boolean = false): FontFamily 
 
 val Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = HomEaseDisplayFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = 38.sp,
-        lineHeight = 42.sp,
-        letterSpacing = (-1.1).sp
+        fontFamily = HomEaseUiFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 36.sp,
+        lineHeight = 41.sp,
+        letterSpacing = (-0.9).sp
     ),
     displayMedium = TextStyle(
-        fontFamily = HomEaseDisplayFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = 30.sp,
-        lineHeight = 35.sp,
-        letterSpacing = (-0.7).sp
+        fontFamily = HomEaseUiFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.6).sp
     ),
     displaySmall = TextStyle(
-        fontFamily = HomEaseDisplayFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
+        fontFamily = HomEaseUiFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
         letterSpacing = (-0.4).sp
     ),
     headlineLarge = TextStyle(
@@ -71,7 +76,7 @@ val Typography = Typography(
     ),
     headlineMedium = TextStyle(
         fontFamily = HomEaseUiFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
         lineHeight = 23.sp,
         letterSpacing = (-0.15).sp
@@ -79,8 +84,8 @@ val Typography = Typography(
     bodyLarge = TextStyle(
         fontFamily = HomEaseUiFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 17.sp,
-        lineHeight = 25.sp,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
         letterSpacing = 0.sp
     ),
     bodyMedium = TextStyle(
@@ -99,14 +104,14 @@ val Typography = Typography(
     ),
     labelLarge = TextStyle(
         fontFamily = HomEaseUiFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.sp
     ),
     labelMedium = TextStyle(
         fontFamily = HomEaseUiFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 17.sp,
         letterSpacing = 0.15.sp

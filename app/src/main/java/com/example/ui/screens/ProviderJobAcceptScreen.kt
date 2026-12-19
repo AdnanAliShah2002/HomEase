@@ -373,9 +373,14 @@ fun ProviderJobAcceptScreen(
                     }
                 }
 
-                // Accept at Offered Price (Large 56dp CTA)
+                // Accept / Offer at Offered Price (Large 56dp CTA)
+                val primaryFullscreenText = if (job.dispatchMode.equals("fastest_available", true)) {
+                    "${Strings.get("accept_btn", language)} (Rs ${job.budgetRs})"
+                } else {
+                    if (language == AppLanguage.URDU) "پیشکش بھیجیں (Rs ${job.budgetRs})" else "Offer Customer Budget (Rs ${job.budgetRs})"
+                }
                 PrimaryCtaButton(
-                    text = "${Strings.get("accept_btn", language)} (Rs ${job.budgetRs})",
+                    text = primaryFullscreenText,
                     onClick = { onAccept(job) },
                     backgroundColor = Color(0xFF007AFF),
                     isProviderStyle = true,

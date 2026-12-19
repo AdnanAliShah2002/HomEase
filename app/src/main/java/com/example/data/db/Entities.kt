@@ -85,7 +85,16 @@ data class ServiceRequestEntity(
     val quoteApprovedAt: Long? = null,
     val urgencyLevel: String = "STANDARD", // URGENT | STANDARD | FLEXIBLE
     val preferredSchedule: String = "Today, ASAP",
-    val assetName: String = ""
+    val assetName: String = "",
+    val dispatchMode: String = "compare_offers", // compare_offers | fastest_available
+    val requestedDateIso: String? = null,
+    val preferredTimeWindow: String? = null,
+    val scheduleFlexibility: String? = null,
+    val isSafetySensitive: Boolean = false,
+    val relatedPriorJobId: String? = null,
+    val priorServiceContext: String? = null,
+    val distanceKm: Double? = null,
+    val proximitySource: String? = null
 ) {
     val latitude: Double? get() = lat
     val longitude: Double? get() = lng
@@ -124,7 +133,10 @@ data class JobOfferEntity(
     val offerNote: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val remoteOfferId: String? = null,
-    val providerId: String? = null
+    val providerId: String? = null,
+    val proposedAvailability: String? = null,
+    val isSamePrice: Boolean = false,
+    val proximitySource: String? = null
 )
 
 @Entity(tableName = "service_categories")

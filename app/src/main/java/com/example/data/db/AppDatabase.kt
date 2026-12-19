@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         JobMessageEntity::class,
         CallLogEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -73,6 +73,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : androidx.room.migration.Migration(14, 15) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN dispatchMode TEXT NOT NULL DEFAULT 'compare_offers'")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN requestedDateIso TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN preferredTimeWindow TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN scheduleFlexibility TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN isSafetySensitive INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN relatedPriorJobId TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN priorServiceContext TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN distanceKm REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE service_requests ADD COLUMN proximitySource TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE job_offers ADD COLUMN proposedAvailability TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE job_offers ADD COLUMN isSamePrice INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE job_offers ADD COLUMN proximitySource TEXT DEFAULT NULL")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -80,7 +97,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "homease_database"
                 )
-                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                 .fallbackToDestructiveMigration(true)
                 .build()
                 INSTANCE = instance

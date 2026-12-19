@@ -932,6 +932,46 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     }
 
     /**
+     * Records provider online status, timestamped coordinates & availability window atomically via RPC.
+     */
+    suspend fun updateProviderPresence(
+        isOnline: Boolean,
+        lat: Double? = null,
+        lng: Double? = null,
+        availabilityWindow: String? = null
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("p_is_online", isOnline)
+                put("p_lat", lat ?: JSONObject.NULL)
+                put("p_lng", lng ?: JSONObject.NULL)
+                put("p_availability_window", availabilityWindow ?: JSONObject.NULL)
+            }
+            val url = "$SUPABASE_URL/rest/v1/rpc/update_provider_presence"
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(url)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { response ->
+                val body = response.body?.string().orEmpty().trim()
+                if (response.isSuccessful || response.code in 200..204) {
+                    Result.success(body.equals("true", ignoreCase = true))
+                } else {
+                    Result.failure(IOException("Failed to update provider presence (HTTP ${response.code}): $body"))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Updates provider online availability directly in Supabase `service_providers` table.
      */
     suspend fun updateProviderOnlineStatus(phone: String, isOnline: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
@@ -1099,7 +1139,14 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         clientRequestId: String? = null,
         urgency: String = "standard",
         preferredSchedule: String? = null,
-        assetName: String? = null
+        assetName: String? = null,
+        dispatchMode: String = "compare_offers",
+        requestedDateIso: String? = null,
+        preferredTimeWindow: String? = null,
+        scheduleFlexibility: String? = null,
+        isSafetySensitive: Boolean = false,
+        relatedPriorJobId: String? = null,
+        priorServiceContext: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val url = "$SUPABASE_URL/rest/v1/jobs"
@@ -1120,12 +1167,29 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                     put("budget_rs", budgetRs)
                     put("status", "searching")
                     put("booking_type", bookingType)
+                    put("dispatch_mode", if (dispatchMode.equals("fastest_available", true)) "fastest_available" else "compare_offers")
                     put("urgency", urgency.lowercase())
+                    put("is_safety_sensitive", isSafetySensitive)
                     if (!preferredSchedule.isNullOrBlank()) {
                         put("preferred_schedule", preferredSchedule.trim())
                     }
+                    if (!requestedDateIso.isNullOrBlank()) {
+                        put("requested_date", requestedDateIso.trim())
+                    }
+                    if (!preferredTimeWindow.isNullOrBlank()) {
+                        put("preferred_time_window", preferredTimeWindow.trim().lowercase())
+                    }
+                    if (!scheduleFlexibility.isNullOrBlank()) {
+                        put("schedule_flexibility", scheduleFlexibility.trim().lowercase())
+                    }
                     if (!assetName.isNullOrBlank()) {
                         put("asset_name", assetName.trim().take(80))
+                    }
+                    if (!relatedPriorJobId.isNullOrBlank() && isValidUuid(relatedPriorJobId)) {
+                        put("related_prior_job_id", relatedPriorJobId.trim())
+                    }
+                    if (!priorServiceContext.isNullOrBlank()) {
+                        put("prior_service_context", priorServiceContext.trim().take(240))
                     }
                     if (diagnosticFeeRs > 0) {
                         put("diagnostic_fee_rs", diagnosticFeeRs)
@@ -1172,45 +1236,43 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     }
 
     /**
-     * Providers query unassigned open jobs in 'searching' status.
-     * Optionally filtered by category (matches category_id slug OR category display title).
+     * Providers query authoritative server-filtered eligible open jobs via `get_eligible_jobs_for_provider` RPC.
      */
     suspend fun getOpenJobs(category: String? = null): Result<List<JSONObject>> = withContext(Dispatchers.IO) {
         try {
-            var url = "$SUPABASE_URL/rest/v1/jobs?status=eq.searching&select=*&order=created_at.desc"
-            if (!category.isNullOrBlank() && category != "All") {
-                val encodedCat = java.net.URLEncoder.encode(category, "UTF-8")
-                // Match either category_id or category slug/name
-                url += "&or=(category_id.eq.$encodedCat,category.eq.$encodedCat)"
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/get_eligible_jobs_for_provider"
+            val rpcPayload = JSONObject().apply {
+                put("p_category", if (category.isNullOrBlank() || category == "All") JSONObject.NULL else category)
             }
-            val requestBuilder = Request.Builder().url(url)
-            getValidAuthHeaders().forEach { (k, v) -> requestBuilder.addHeader(k, v) }
-
-            var response = client.newCall(requestBuilder.build()).execute()
-
-            // 401 recovery: if token expired, refresh and retry once
-            if (response.code == 401 && !getSession()?.refreshToken.isNullOrBlank()) {
-                android.util.Log.i("HomEaseSupabaseClient", "getOpenJobs received 401; refreshing token and retrying")
-                val refreshed = refreshSession().getOrNull()
-                if (refreshed != null && refreshed.accessToken.isNotBlank()) {
-                    val retryBuilder = Request.Builder().url(url)
-                    getValidAuthHeaders().forEach { (k, v) -> retryBuilder.addHeader(k, v) }
-                    response = client.newCall(retryBuilder.build()).execute()
-                }
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(rpcPayload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
             }
 
-            val bodyString = response.body?.string().orEmpty()
-            android.util.Log.d("HomEaseSupabaseClient", "getOpenJobs: HTTP ${response.code}, count=${if (response.isSuccessful) JSONArray(bodyString).length() else -1}")
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
 
-            if (response.isSuccessful) {
-                val array = JSONArray(bodyString)
-                val list = mutableListOf<JSONObject>()
-                for (i in 0 until array.length()) {
-                    list.add(array.getJSONObject(i))
+            execResult.getOrThrow().use { response ->
+                val bodyString = response.body?.string().orEmpty()
+                android.util.Log.d(
+                    "HomEaseSupabaseClient",
+                    "getOpenJobs(RPC): HTTP ${response.code}, count=${if (response.isSuccessful) JSONArray(bodyString).length() else -1}"
+                )
+
+                if (response.isSuccessful) {
+                    val array = JSONArray(bodyString)
+                    val list = mutableListOf<JSONObject>()
+                    for (i in 0 until array.length()) {
+                        list.add(array.getJSONObject(i))
+                    }
+                    Result.success(list)
+                } else {
+                    Result.failure(IOException("Failed to query eligible jobs (HTTP ${response.code}): $bodyString"))
                 }
-                Result.success(list)
-            } else {
-                Result.failure(IOException("Failed to query open jobs (HTTP ${response.code}): $bodyString"))
             }
         } catch (e: Exception) {
             android.util.Log.e("HomEaseSupabaseClient", "getOpenJobs exception", e)
@@ -1229,7 +1291,8 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     }
 
     /**
-     * Submits a real offer or counter-offer to `public.job_offers`.
+     * Submits a verified same-price offer or counteroffer via `submit_job_offer_atomic` RPC.
+     * Enforces server-side approval, geographical proximity, no self-booking & deduplication.
      */
     suspend fun submitJobOffer(
         jobId: String,
@@ -1240,34 +1303,22 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         counterPriceRs: Int,
         distanceKm: Double = 1.5,
         providerRating: Double = 4.8,
-        offerNote: String? = null
+        offerNote: String? = null,
+        proposedAvailability: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val session = getSession()
-            val resolvedProviderId = providerId ?: session?.userId
-
+            val targetPrice = if (counterPriceRs > 0) counterPriceRs else offerPriceRs
             val payload = JSONObject().apply {
-                put("job_id", jobId)
-                if (!resolvedProviderId.isNullOrBlank() && isValidUuid(resolvedProviderId)) {
-                    put("provider_id", resolvedProviderId)
-                }
-                put("provider_phone", providerPhone)
-                put("provider_name", providerName)
-                put("offer_price_rs", offerPriceRs)
-                put("counter_price_rs", counterPriceRs)
-                put("distance_km", distanceKm)
-                put("provider_rating", providerRating)
-                put("status", "pending")
-                if (!offerNote.isNullOrBlank()) {
-                    put("offer_note", offerNote)
-                }
+                put("p_job_id", jobId)
+                put("p_offer_price_rs", targetPrice)
+                put("p_offer_note", offerNote?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                put("p_proposed_availability", proposedAvailability?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             }
 
-            val url = "$SUPABASE_URL/rest/v1/job_offers"
+            val url = "$SUPABASE_URL/rest/v1/rpc/submit_job_offer_atomic"
             val execResult = executeAuthenticated { headers ->
                 Request.Builder()
                     .url(url)
-                    .addHeader("Prefer", "return=representation")
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
                     .build()
@@ -1276,11 +1327,10 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
             }
             execResult.getOrThrow().use { response ->
-                val body = response.body?.string().orEmpty()
+                val body = response.body?.string().orEmpty().trim()
                 if (response.isSuccessful || response.code in 200..204) {
-                    val arr = JSONArray(body)
-                    val createdId = if (arr.length() > 0) arr.getJSONObject(0).getString("id") else UUID.randomUUID().toString()
-                    Result.success(createdId)
+                    val cleanId = body.trim('"')
+                    Result.success(if (isValidUuid(cleanId)) cleanId else UUID.randomUUID().toString())
                 } else {
                     Result.failure(IOException("Failed to submit offer to Supabase (HTTP ${response.code}): $body"))
                 }

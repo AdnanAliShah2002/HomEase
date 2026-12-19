@@ -43,13 +43,13 @@ private val Paper = Color(0xfffaf9f5)
 private val Peach = Color(0xffff9368)
 private val Ink = Color(0xff192a24)
 private val Quiet = Color(0xff58635e)
-private val HeDisplay = FontFamily(Font(R.font.he_display_500, FontWeight.Medium))
 private val HeUi = FontFamily(
     Font(R.font.he_ui_500, FontWeight.Medium),
     Font(R.font.he_ui_600, FontWeight.SemiBold),
     Font(R.font.he_ui_700, FontWeight.Bold),
     Font(R.font.he_ui_800, FontWeight.ExtraBold)
 )
+private val HeDisplay = HeUi
 private val HeUrdu = FontFamily(
     Font(R.font.he_urdu_500, FontWeight.Medium),
     Font(R.font.he_urdu_700, FontWeight.Bold)
@@ -151,14 +151,15 @@ internal fun CustomerStart(
                         if (activeLabel == null) {
                             Text(copy("What needs\nfixing?", "کیا ٹھیک کروانا ہے؟"),
                                 fontFamily = if (ur) HeUrdu else HeDisplay, color = Pine,
-                                fontWeight = if (ur) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = if (ur || compact) 36.sp else 48.sp,
-                                letterSpacing = if (ur) 0.sp else (-1.6).sp, lineHeight = if (ur) 56.sp else 48.sp)
+                                fontWeight = if (ur) FontWeight.Bold else FontWeight.ExtraBold,
+                                fontSize = if (ur || compact) 34.sp else 44.sp,
+                                letterSpacing = if (ur) 0.sp else (-1.2).sp, lineHeight = if (ur) 54.sp else 46.sp)
                             Text(copy("I’ll organise the visit.", "باقی ہم سنبھال لیں گے۔"), color = Pine)
                         } else {
                             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
                                 .background(Pine).clickable(onClick = onActive).padding(22.dp)) {
-                                Text(activeLabel, fontSize = 30.sp, lineHeight = 38.sp, color = Color.White,
+                                Text(activeLabel, fontSize = 28.sp, lineHeight = 35.sp, color = Color.White,
+                                    fontWeight = if (ur) FontWeight.Bold else FontWeight.ExtraBold,
                                     fontFamily = if (ur) ui else HeDisplay)
                                 if (!activeDetail.isNullOrBlank()) Text(activeDetail, color = Color.White)
                                 Spacer(Modifier.height(16.dp))

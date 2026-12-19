@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
             val isRefreshingStatus by viewModel.isRefreshingStatus.collectAsStateWithLifecycle()
             val statusCheckMessage by viewModel.statusCheckMessage.collectAsStateWithLifecycle()
             val providerActionError by viewModel.providerActionError.collectAsStateWithLifecycle()
+            val providerActionNotice by viewModel.providerActionNotice.collectAsStateWithLifecycle()
             val providerJobWonConfirmation by viewModel.providerJobWonConfirmation.collectAsStateWithLifecycle()
             val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
             val inAppMessageNotification by viewModel.inAppMessageNotification.collectAsStateWithLifecycle()
@@ -256,6 +257,8 @@ class MainActivity : ComponentActivity() {
                                 statusCheckMessage = statusCheckMessage,
                                 providerActionError = providerActionError,
                                 onClearProviderActionError = { viewModel.clearProviderActionError() },
+                                providerActionNotice = providerActionNotice,
+                                onClearProviderActionNotice = { viewModel.clearProviderActionNotice() },
                                 onToggleRole = { viewModel.toggleRole() },
                                 onToggleLanguage = { viewModel.toggleLanguage() },
                                 onToggleOnline = { online -> viewModel.toggleProviderOnline(online) },
@@ -300,6 +303,7 @@ class MainActivity : ComponentActivity() {
                                 initialProblemDraft = initialProblemDraft,
                                 initialAssetDraft = initialAssetDraft,
                                 initialAiIntakeResult = initialAiIntakeResult,
+                                customerHistory = customerRequests,
                                 onDismissError = { viewModel.clearRequestSubmissionError() },
                                 onBack = { viewModel.navigateBack() },
                                 onSubmitRequest = { req -> viewModel.submitServiceRequest(req) },

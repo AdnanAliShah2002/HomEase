@@ -160,6 +160,8 @@ fun ProviderHomeScreen(
     statusCheckMessage: String? = null,
     providerActionError: String? = null,
     onClearProviderActionError: () -> Unit = {},
+    providerActionNotice: String? = null,
+    onClearProviderActionNotice: () -> Unit = {},
     onToggleRole: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleOnline: (Boolean) -> Unit,
@@ -652,9 +654,9 @@ fun ProviderHomeScreen(
                     Text(
                         text = workHeadline,
                         fontFamily = homEaseFontFor(language, display = true),
-                        fontSize = 32.sp,
+                        fontSize = 31.sp,
                         lineHeight = 36.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (language == AppLanguage.URDU) FontWeight.Bold else FontWeight.ExtraBold,
                         color = ConciergeInk
                     )
                     Box(
@@ -748,7 +750,34 @@ fun ProviderHomeScreen(
                     )
                 }
             } else {
-                // Case B: PROVIDER IS APPROVED -> Show Active Job & Job Requests
+                // Case B: PROVIDER IS APPROVED -> Show Action Notice, Active Job & Job Requests
+                if (!providerActionNotice.isNullOrBlank()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ForestContainer)
+                                .border(1.dp, ConciergePine.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("provider_action_notice_banner"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = providerActionNotice,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PineInk,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onClearProviderActionNotice, modifier = Modifier.size(26.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = ConciergePine, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
 
                 // 1. Current Active Job (if any)
                 if (activeJob != null) {
@@ -1222,17 +1251,22 @@ fun SimplifiedJobPingCard(
     onReject: () -> Unit,
     onCounter: () -> Unit
 ) {
-    val distanceLabel = remember(providerLat, providerLng, job.lat, job.lng) {
-        if (providerLat != null && providerLng != null && job.lat != null && job.lng != null) {
-            val dLat = Math.toRadians(job.lat - providerLat)
-            val dLng = Math.toRadians(job.lng - providerLng)
-            val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    val distanceLabel = remember(providerLat, providerLng, job.lat, job.lng, job.distanceKm, job.proximitySource) {
+        when {
+            job.distanceKm != null && job.distanceKm > 0.0 ->
+                String.format(java.util.Locale.US, "%.1f km", job.distanceKm)
+            job.proximitySource.equals("service_area_fallback", ignoreCase = true) ->
+                if (language == AppLanguage.URDU) "علاقائی مطابقت" else "Area match"
+            providerLat != null && providerLng != null && job.lat != null && job.lng != null -> {
+                val dLat = Math.toRadians(job.lat - providerLat)
+                val dLng = Math.toRadians(job.lng - providerLng)
+                val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
                     Math.cos(Math.toRadians(providerLat)) * Math.cos(Math.toRadians(job.lat)) *
                     Math.sin(dLng / 2) * Math.sin(dLng / 2)
-            val distKm = 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-            String.format(java.util.Locale.US, "~%.1f km", distKm.coerceAtLeast(0.1))
-        } else {
-            "Nearby"
+                val distKm = 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+                String.format(java.util.Locale.US, "%.1f km", distKm.coerceAtLeast(0.1))
+            }
+            else -> if (language == AppLanguage.URDU) "علاقائی مطابقت" else "Service area"
         }
     }
     Box(
@@ -1304,7 +1338,7 @@ fun SimplifiedJobPingCard(
                 }
             }
 
-            // Booking model + urgency/schedule metadata chips
+            // Booking model + dispatch mode + safety + urgency metadata chips
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1313,19 +1347,41 @@ fun SimplifiedJobPingCard(
             ) {
                 BookingModelBadge(bookingType = job.bookingType, language = language)
                 GlassBadge(
-                    text = job.urgencyLevel.lowercase().replaceFirstChar { it.uppercase() },
-                    tone = if (job.urgencyLevel.equals("URGENT", ignoreCase = true)) GlassBadgeTone.GOLD else GlassBadgeTone.GRAY
+                    text = if (job.dispatchMode.equals("fastest_available", true)) {
+                        if (language == AppLanguage.URDU) "فوری قبول" else "Fastest available"
+                    } else {
+                        if (language == AppLanguage.URDU) "پیشکش موڈ" else "Compare offers"
+                    },
+                    tone = if (job.dispatchMode.equals("fastest_available", true)) GlassBadgeTone.BLUE else GlassBadgeTone.VIOLET
                 )
-                if (job.preferredSchedule.isNotBlank()) {
-                    GlassBadge(
-                        text = job.preferredSchedule,
-                        tone = GlassBadgeTone.VIOLET
-                    )
-                }
+                GlassBadge(
+                    text = job.urgencyLevel.lowercase().replaceFirstChar { it.uppercase() },
+                    tone = if (job.urgencyLevel.equals("URGENT", ignoreCase = true) || job.isSafetySensitive) GlassBadgeTone.GOLD else GlassBadgeTone.GRAY
+                )
+            }
+
+            if (job.isSafetySensitive) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (language == AppLanguage.URDU) "⚠ فوری حفاظتی توجہ درکار" else "⚠ Safety-sensitive issue flagged",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppleSystemOrangeDark
+                )
+            }
+
+            if (job.preferredSchedule.isNotBlank() && job.preferredSchedule != "Not specified") {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "${if (language == AppLanguage.URDU) "مطلوبہ وقت:" else "Timing:"} ${job.preferredSchedule}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ConciergeQuiet
+                )
             }
 
             if (job.assetName.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "${Strings.get("intake_asset_label", language)}: ${job.assetName}",
                     fontSize = 12.sp,
@@ -1334,7 +1390,7 @@ fun SimplifiedJobPingCard(
                 )
             }
 
-            if (job.description.isNotBlank()) {
+            if (job.description.isNotBlank() || !job.priorServiceContext.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     modifier = Modifier
@@ -1343,7 +1399,7 @@ fun SimplifiedJobPingCard(
                         .background(SageTintSurface)
                         .border(1.dp, HairlineStone, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = Strings.get("provider_ai_brief", language).uppercase(),
@@ -1352,19 +1408,36 @@ fun SimplifiedJobPingCard(
                         color = SageSecondary,
                         letterSpacing = 0.6.sp
                     )
-                    Text(
-                        text = job.description,
-                        fontSize = 13.5.sp,
-                        color = PineInk,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.Normal
-                    )
+                    if (job.description.isNotBlank()) {
+                        Text(
+                            text = job.description,
+                            fontSize = 13.5.sp,
+                            color = PineInk,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Normal
+                        )
+                    }
+                    if (!job.priorServiceContext.isNullOrBlank()) {
+                        Text(
+                            text = job.priorServiceContext,
+                            fontSize = 12.sp,
+                            color = ConciergePine,
+                            lineHeight = 17.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 1. Primary Evergreen Accept Button
+            // 1. Primary Evergreen Action Button (Compare offers creates a pending offer; Fastest available assigns)
+            val isFastest = job.dispatchMode.equals("fastest_available", ignoreCase = true)
+            val acceptCtaLabel = if (isFastest) {
+                if (language == AppLanguage.URDU) "فوری قبول کریں · Rs ${job.budgetRs}" else "Instant Accept · Rs ${job.budgetRs}"
+            } else {
+                if (language == AppLanguage.URDU) "پیشکش بھیجیں · Rs ${job.budgetRs}" else "Offer at Customer Budget · Rs ${job.budgetRs}"
+            }
             Button(
                 onClick = onAccept,
                 modifier = Modifier
@@ -1384,8 +1457,8 @@ fun SimplifiedJobPingCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "${Strings.get("accept_job", language)} (Rs ${job.budgetRs})",
-                    fontSize = 16.sp,
+                    text = acceptCtaLabel,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
             }

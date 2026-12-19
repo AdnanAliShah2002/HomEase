@@ -9,6 +9,7 @@ const corsHeaders = {
 const ANTHROPIC_MODEL = "claude-haiku-5-5"
 const MAX_DESCRIPTION_CHARS = 600
 const MAX_CLARIFICATION_CHARS = 250
+const KARACHI_TZ = "Asia/Karachi"
 
 const VERTICAL_TO_ID: Record<string, string> = {
   "Plumbing & Water": "plumbing",
@@ -27,6 +28,9 @@ const ID_TO_VERTICAL: Record<string, string> = {
 const ALLOWED_BOOKING_TYPES = new Set(["instant", "diagnostic", "custom_quote"])
 const ALLOWED_LANGUAGES = new Set(["en", "ur", "roman_ur"])
 const ALLOWED_CONFIDENCE = new Set(["high", "medium", "low"])
+const ALLOWED_URGENCY = new Set(["urgent", "standard", "flexible"])
+const ALLOWED_FLEXIBILITY = new Set(["strict", "same_day", "flexible"])
+const ALLOWED_WINDOWS = new Set(["asap", "morning", "afternoon", "evening", "night", "anytime"])
 
 function jsonResp(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -39,6 +43,44 @@ function jsonResp(body: Record<string, unknown>, status = 200): Response {
   })
 }
 
+function getKarachiClock(): { todayIso: string; currentTime: string; weekday: string } {
+  const now = new Date()
+  const dateFmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: KARACHI_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+  const timeFmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: KARACHI_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  })
+  const weekdayFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: KARACHI_TZ,
+    weekday: "long",
+  })
+  return {
+    todayIso: dateFmt.format(now),
+    currentTime: timeFmt.format(now),
+    weekday: weekdayFmt.format(now),
+  }
+}
+
+function validateKarachiDate(rawDate: unknown, todayIso: string): string | null {
+  if (typeof rawDate !== "string") return null
+  const clean = rawDate.trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null
+  const parsedMs = Date.parse(`${clean}T00:00:00Z`)
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`)
+  if (!Number.isFinite(parsedMs) || !Number.isFinite(todayMs)) return null
+  const diffDays = Math.round((parsedMs - todayMs) / 86400000)
+  // Must not be in the past relative to Asia/Karachi today, and within 90 days
+  if (diffDays < 0 || diffDays > 90) return null
+  return clean
+}
+
 function sanitizeText(raw: unknown, maxLen: number): string {
   if (typeof raw !== "string") return ""
   return raw
@@ -47,6 +89,26 @@ function sanitizeText(raw: unknown, maxLen: number): string {
     .replace(/\s{2,}/g, " ")
     .trim()
     .slice(0, maxLen)
+}
+
+function sanitizeCleanNullable(raw: unknown, maxLen: number): string | null {
+  const cleaned = sanitizeText(raw, maxLen)
+  if (!cleaned || cleaned.toLowerCase() === "null") return null
+  return cleaned
+}
+
+function sanitizeMemoryContext(raw: unknown): Array<Record<string, string>> {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, 6).flatMap((item) => {
+    if (!item || typeof item !== "object") return []
+    const rec = item as Record<string, unknown>
+    const assetName = sanitizeText(rec.asset_name, 60)
+    const categoryId = sanitizeText(rec.category_id, 30).toLowerCase()
+    const serviceTitle = sanitizeText(rec.service_title, 80)
+    const lastDate = sanitizeText(rec.last_date, 24)
+    if (!assetName && !serviceTitle) return []
+    return [{ asset_name: assetName, category_id: categoryId, service_title: serviceTitle, last_date: lastDate }]
+  })
 }
 
 function parseStrictJsonObject(rawText: string): Record<string, unknown> | null {
@@ -86,7 +148,6 @@ serve(async (req) => {
   }
 
   try {
-    // 1. Require authenticated user JWT (never expose unrestricted paid AI to anonymous users)
     const authHeader = req.headers.get("Authorization") ?? ""
     const jwt = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : ""
     if (!jwt) {
@@ -117,7 +178,6 @@ serve(async (req) => {
     }
     const callerId = userData.user.id
 
-    // 2. Parse & bound input sizes
     let body: Record<string, unknown>
     try {
       body = await req.json()
@@ -129,6 +189,7 @@ serve(async (req) => {
     const clarificationAnswer = typeof body.clarification_answer === "string"
       ? body.clarification_answer.trim().slice(0, MAX_CLARIFICATION_CHARS)
       : ""
+    const memoryContext = sanitizeMemoryContext(body.home_memory_context)
 
     if (description.length < 3 || description.length > MAX_DESCRIPTION_CHARS) {
       return jsonResp(
@@ -140,7 +201,6 @@ serve(async (req) => {
       )
     }
 
-    // 3. Enforce per-user daily quota
     const dailyLimitRaw = Number.parseInt(Deno.env.get("AI_INTAKE_DAILY_LIMIT") ?? "30", 10)
     const dailyLimit = Number.isFinite(dailyLimitRaw) && dailyLimitRaw > 0 ? dailyLimitRaw : 30
 
@@ -165,8 +225,14 @@ serve(async (req) => {
       )
     }
 
-    // 4. Call Claude Haiku 5.5 with strict structured schema instructions
-    const systemPrompt = `You are HomEase's compact service-intake triage assistant for Pakistani households.
+    const clock = getKarachiClock()
+    const memoryBlock = memoryContext.length > 0
+      ? `\nCustomer's non-private household asset list (use ONLY if the request refers to one of these assets or recurring issues):\n${JSON.stringify(memoryContext)}`
+      : ""
+
+    const systemPrompt = `You are HomEase's structured service-intelligence engine for Pakistani households.
+Current authoritative Asia/Karachi date: ${clock.todayIso} (${clock.weekday}), time: ${clock.currentTime} PKT.
+
 Understand English, Urdu (Arabic script), and Roman Urdu.
 
 Supported verticals (ONLY these 4):
@@ -176,35 +242,22 @@ Supported verticals (ONLY these 4):
 4. "Appliance Repair" (id: "appliance_repair") — fridge, freezer, washing machine, microwave, oven, water dispenser, kitchen appliances.
 
 Booking types:
-- "instant": predictable standard service (e.g., general AC service/wash, basic tap or ceiling fan replacement).
-- "diagnostic": fault requires on-site technician inspection before repair quote (e.g., AC not cooling, fridge not freezing, MCB tripping, washing machine not spinning).
-- "custom_quote": multi-point, installation, rewiring, or variable-scope job needing provider bids.
+- "instant": predictable standard task (routine AC wash, basic tap or ceiling fan replacement).
+- "diagnostic": fault requiring on-site inspection before a repair quote (AC not cooling, fridge warm, breaker tripping, washer spin failure).
+- "custom_quote": multi-point, installation, rewiring, or variable scope needing provider bids.
 
-Hard safety rules:
-- Output ONLY a single valid JSON object (no markdown, no explanation).
-- NEVER invent prices, estimates, fees, or currency amounts.
-- Keep "technician_summary", "clarification_question", and "unsupported_reason" concise (under 140 characters) so the complete JSON always fits cleanly.
-- NEVER guarantee diagnoses or promise outcomes; keep summaries strictly factual for the technician.
-- If the request is outside the 4 verticals (e.g., carpentry, painting, car wash, home cleaning, pest control, shifting, software, medical, etc.), set "supported": false, "category": null, "category_id": null, "booking_type": null, "needs_clarification": false, "clarification_question": null, and explain politely in "unsupported_reason" in the user's language.
-- Ask AT MOST ONE concise clarification question ("needs_clarification": true, "clarification_question": "...") ONLY when essential fault/scope detail is genuinely missing (and NOT if clarification_answer was already provided). Match the user's language ("en", "ur", or "roman_ur").
-
-Exact JSON schema:
-{
-  "supported": boolean,
-  "category": "Plumbing & Water" | "Electrical & Power" | "AC & Climate" | "Appliance Repair" | null,
-  "category_id": "plumbing" | "electrical" | "ac_repair" | "appliance_repair" | null,
-  "booking_type": "instant" | "diagnostic" | "custom_quote" | null,
-  "technician_summary": string,
-  "needs_clarification": boolean,
-  "clarification_question": string | null,
-  "detected_language": "en" | "ur" | "roman_ur",
-  "confidence": "high" | "medium" | "low",
-  "unsupported_reason": string | null
-}`
+Extraction rules (STRICT truthfulness):
+- Only extract fields genuinely supported by the customer's words. Return null when not stated; NEVER invent a date, time window, urgency, or budget.
+- Resolve relative dates ("aaj", "today", "کل", "kal", "tomorrow", "parso", weekday names) into YYYY-MM-DD relative to ${clock.todayIso} (${KARACHI_TZ}).
+- "explicit_budget_rs": integer ONLY if customer explicitly typed a budget number (e.g. "2500", "Rs 3000"); otherwise MUST be null.
+- "safety_sensitive": true ONLY for hazards like live electrical sparking, burning smell, gas leak, main-line flooding, or breaker arcing. Give calm short guidance in "safety_notice".
+- "technician_summary": factual brief for the technician (<= 160 chars). Never invent prices, diagnoses, availability, or promises.
+- Ask AT MOST ONE concise clarification question ONLY when essential fault or scope detail is genuinely missing (and NOT when clarification_answer was already provided). Preserve prior context without repeating known facts.
+- If unsupported outside the 4 verticals, set "supported": false and explain briefly in the user's language.`
 
     const userMessage = clarificationAnswer
-      ? `Customer problem: ${description}\nCustomer clarification answer: ${clarificationAnswer}\nReturn the final JSON intake assessment without further clarification questions.`
-      : `Customer problem: ${description}`
+      ? `Customer initial problem: ${description}\nCustomer clarification answer: ${clarificationAnswer}${memoryBlock}\nProduce the final structured service plan without asking another clarification question.`
+      : `Customer request: ${description}${memoryBlock}`
 
     const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -215,12 +268,12 @@ Exact JSON schema:
       },
       body: JSON.stringify({
         model: ANTHROPIC_MODEL,
-        max_tokens: 450,
+        max_tokens: 650,
         system: systemPrompt,
         tools: [
           {
             name: "submit_intake",
-            description: "Submit structured HomEase service intake classification.",
+            description: "Submit structured HomEase service-intelligence plan.",
             input_schema: {
               type: "object",
               additionalProperties: false,
@@ -228,8 +281,20 @@ Exact JSON schema:
                 "supported",
                 "category",
                 "category_id",
+                "specific_problem",
                 "booking_type",
                 "technician_summary",
+                "asset_name",
+                "requested_date_iso",
+                "preferred_time_window",
+                "preferred_schedule_label",
+                "urgency",
+                "schedule_flexibility",
+                "explicit_budget_rs",
+                "safety_sensitive",
+                "safety_notice",
+                "is_recurring_issue",
+                "missing_essential_info",
                 "needs_clarification",
                 "clarification_question",
                 "detected_language",
@@ -246,11 +311,35 @@ Exact JSON schema:
                   type: ["string", "null"],
                   enum: ["plumbing", "electrical", "ac_repair", "appliance_repair", null],
                 },
+                specific_problem: { type: ["string", "null"] },
                 booking_type: {
                   type: ["string", "null"],
                   enum: ["instant", "diagnostic", "custom_quote", null],
                 },
                 technician_summary: { type: "string" },
+                asset_name: { type: ["string", "null"] },
+                requested_date_iso: { type: ["string", "null"] },
+                preferred_time_window: {
+                  type: ["string", "null"],
+                  enum: ["asap", "morning", "afternoon", "evening", "night", "anytime", null],
+                },
+                preferred_schedule_label: { type: ["string", "null"] },
+                urgency: {
+                  type: ["string", "null"],
+                  enum: ["urgent", "standard", "flexible", null],
+                },
+                schedule_flexibility: {
+                  type: ["string", "null"],
+                  enum: ["strict", "same_day", "flexible", null],
+                },
+                explicit_budget_rs: { type: ["integer", "null"] },
+                safety_sensitive: { type: "boolean" },
+                safety_notice: { type: ["string", "null"] },
+                is_recurring_issue: { type: "boolean" },
+                missing_essential_info: {
+                  type: "array",
+                  items: { type: "string" },
+                },
                 needs_clarification: { type: "boolean" },
                 clarification_question: { type: ["string", "null"] },
                 detected_language: { type: "string", enum: ["en", "ur", "roman_ur"] },
@@ -263,7 +352,7 @@ Exact JSON schema:
         tool_choice: { type: "tool", name: "submit_intake" },
         messages: [{ role: "user", content: userMessage }],
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(12000),
     })
 
     const anthropicJson = await anthropicRes.json().catch(() => ({}))
@@ -295,7 +384,6 @@ Exact JSON schema:
       )
     }
 
-    // 5. Strict schema validation & clamping
     const detectedLanguage = ALLOWED_LANGUAGES.has(String(parsed.detected_language ?? ""))
       ? String(parsed.detected_language)
       : "en"
@@ -317,10 +405,8 @@ Exact JSON schema:
     }
 
     if (!rawSupported || !categoryId || !categoryName) {
-      const unsupportedReason = sanitizeText(
-        parsed.unsupported_reason,
-        240,
-      ) || "HomEase currently supports Plumbing & Water, Electrical & Power, AC & Climate, and Appliance Repair."
+      const unsupportedReason = sanitizeText(parsed.unsupported_reason, 240) ||
+        "HomEase currently supports Plumbing & Water, Electrical & Power, AC & Climate, and Appliance Repair."
       return jsonResp(
         {
           success: false,
@@ -345,10 +431,42 @@ Exact JSON schema:
       ? String(parsed.booking_type)
       : "diagnostic"
 
+    const specificProblem = sanitizeCleanNullable(parsed.specific_problem, 100) || categoryName
     const technicianSummary = sanitizeText(parsed.technician_summary, 240) || `${categoryName} service requested`
+    const assetName = sanitizeCleanNullable(parsed.asset_name, 80)
+
+    const requestedDateIso = validateKarachiDate(parsed.requested_date_iso, clock.todayIso)
+    const rawWindow = sanitizeCleanNullable(parsed.preferred_time_window, 24)?.toLowerCase() ?? null
+    const preferredTimeWindow = rawWindow && ALLOWED_WINDOWS.has(rawWindow) ? rawWindow : null
+    const preferredScheduleLabel = (requestedDateIso || preferredTimeWindow)
+      ? sanitizeCleanNullable(parsed.preferred_schedule_label, 60)
+      : null
+
+    const rawUrgency = sanitizeCleanNullable(parsed.urgency, 20)?.toLowerCase() ?? null
+    const urgency = rawUrgency && ALLOWED_URGENCY.has(rawUrgency) ? rawUrgency : null
+    const rawFlex = sanitizeCleanNullable(parsed.schedule_flexibility, 20)?.toLowerCase() ?? null
+    const scheduleFlexibility = rawFlex && ALLOWED_FLEXIBILITY.has(rawFlex) ? rawFlex : null
+
+    // Prevent hallucinated budgets: accept integer only if > 0 AND user text actually contains digits
+    const combinedInput = `${description} ${clarificationAnswer}`
+    const hasDigitsInInput = /\d/.test(combinedInput)
+    const rawBudget = typeof parsed.explicit_budget_rs === "number" && Number.isFinite(parsed.explicit_budget_rs)
+      ? Math.round(parsed.explicit_budget_rs)
+      : null
+    const explicitBudgetRs = hasDigitsInInput && rawBudget !== null && rawBudget >= 200 && rawBudget <= 500000
+      ? rawBudget
+      : null
+
+    const safetySensitive = parsed.safety_sensitive === true
+    const safetyNotice = safetySensitive ? sanitizeCleanNullable(parsed.safety_notice, 200) : null
+    const isRecurringIssue = parsed.is_recurring_issue === true && Boolean(assetName)
+    const missingInfo = Array.isArray(parsed.missing_essential_info)
+      ? parsed.missing_essential_info.map((v) => sanitizeText(v, 30)).filter(Boolean).slice(0, 5)
+      : []
+
     const askClarification = !clarificationAnswer && parsed.needs_clarification === true
     const clarificationQuestion = askClarification
-      ? sanitizeText(parsed.clarification_question, 220) || null
+      ? sanitizeCleanNullable(parsed.clarification_question, 220)
       : null
 
     return jsonResp(
@@ -356,11 +474,24 @@ Exact JSON schema:
         success: true,
         supported: true,
         model: ANTHROPIC_MODEL,
+        karachi_today_iso: clock.todayIso,
         category: categoryName,
         category_id: categoryId,
+        specific_problem: specificProblem,
         booking_type: bookingType,
         technician_summary: technicianSummary,
         service_note: technicianSummary,
+        asset_name: assetName,
+        requested_date_iso: requestedDateIso,
+        preferred_time_window: preferredTimeWindow,
+        preferred_schedule_label: preferredScheduleLabel,
+        urgency,
+        schedule_flexibility: scheduleFlexibility,
+        explicit_budget_rs: explicitBudgetRs,
+        safety_sensitive: safetySensitive,
+        safety_notice: safetyNotice,
+        is_recurring_issue: isRecurringIssue,
+        missing_essential_info: missingInfo,
         needs_clarification: Boolean(clarificationQuestion),
         clarification_question: clarificationQuestion,
         detected_language: detectedLanguage,

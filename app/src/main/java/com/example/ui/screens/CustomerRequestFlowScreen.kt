@@ -75,6 +75,9 @@ import com.example.data.db.JobOfferEntity
 import com.example.data.db.ServiceRequestEntity
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
+import com.example.data.model.HomeMemoryEngine
+import com.example.data.model.OfferRanker
+import com.example.data.model.RankedOffer
 import com.example.data.model.ServiceCatalog
 import com.example.data.model.UserRole
 import com.example.data.remote.CategoryDetectionRemoteService
@@ -132,6 +135,7 @@ fun CustomerRequestFlowScreen(
     initialProblemDraft: String = "",
     initialAssetDraft: String = "",
     initialAiIntakeResult: CategoryDetectionResult? = null,
+    customerHistory: List<ServiceRequestEntity> = emptyList(),
     onDismissError: () -> Unit = {},
     onBack: () -> Unit,
     onSubmitRequest: (ServiceRequestEntity) -> Unit,
@@ -177,6 +181,7 @@ fun CustomerRequestFlowScreen(
         onDetectCategory ?: { desc, clarif -> defaultDetector.detectCategory(desc, clarif) }
     val coroutineScope = rememberCoroutineScope()
 
+    val hasHomeDraft = initialProblemDraft.isNotBlank()
     var aiProblemInput by remember { mutableStateOf(initialProblemDraft) }
     var aiClarificationInput by remember { mutableStateOf("") }
     var isAiLoading by remember { mutableStateOf(false) }
@@ -201,7 +206,8 @@ fun CustomerRequestFlowScreen(
 
     var selectedServiceDetail by remember {
         mutableStateOf(
-            initialAiIntakeResult?.serviceNote?.takeIf { it.isNotBlank() }
+            initialAiIntakeResult?.specificProblem?.takeIf { it.isNotBlank() }
+                ?: initialAiIntakeResult?.serviceNote?.takeIf { it.isNotBlank() }
                 ?: currentCat.popularServices.firstOrNull()
                 ?: Strings.get(currentCat.nameKey, language)
         )
@@ -214,27 +220,59 @@ fun CustomerRequestFlowScreen(
         )
     }
 
-    var selectedUrgency by remember { mutableStateOf("STANDARD") }
-    var selectedSchedule by remember { mutableStateOf(Strings.get("schedule_tomorrow_morning", language)) }
-    var assetNameInput by remember { mutableStateOf(initialAssetDraft) }
+    var selectedUrgency by remember {
+        mutableStateOf(initialAiIntakeResult?.aiUrgency?.uppercase() ?: "STANDARD")
+    }
+    val urgencyWasInferred = remember { mutableStateOf(!initialAiIntakeResult?.aiUrgency.isNullOrBlank()) }
+
+    var requestedDateIso by remember { mutableStateOf(initialAiIntakeResult?.requestedDateIso) }
+    var preferredTimeWindow by remember { mutableStateOf(initialAiIntakeResult?.preferredTimeWindow) }
+    var scheduleFlexibility by remember { mutableStateOf(initialAiIntakeResult?.scheduleFlexibility) }
+    var selectedSchedule by remember {
+        mutableStateOf(initialAiIntakeResult?.preferredScheduleLabel.orEmpty())
+    }
+    val scheduleWasInferred = remember { mutableStateOf(!initialAiIntakeResult?.preferredScheduleLabel.isNullOrBlank()) }
+
+    var isSafetySensitive by remember { mutableStateOf(initialAiIntakeResult?.isSafetySensitive == true) }
+    var safetyNoticeText by remember { mutableStateOf(initialAiIntakeResult?.safetyNotice) }
+    var assetNameInput by remember {
+        mutableStateOf(initialAssetDraft.ifBlank { initialAiIntakeResult?.assetName.orEmpty() })
+    }
+    var dispatchMode by remember { mutableStateOf("compare_offers") }
 
     var activeCityArea by remember { mutableStateOf(cityArea) }
     var addressInput by remember { mutableStateOf(savedAddress) }
     var requestLat by remember { mutableStateOf(initialLat) }
     var requestLng by remember { mutableStateOf(initialLng) }
 
-    // Collapsible sections for crisp editorial plan rows (expanded automatically when essential inputs missing)
-    var editIssueExpanded by remember { mutableStateOf(initialProblemDraft.isBlank()) }
+    // Collapsible plan sections: keep Visit Plan concise without redundant entry boxes
+    var editIssueExpanded by remember { mutableStateOf(false) }
     var editTimeExpanded by remember { mutableStateOf(false) }
     var editLocationExpanded by remember { mutableStateOf(savedAddress.isBlank()) }
 
     val suggestedMidpoint = (currentCat.priceMin + currentCat.priceMax) / 2
-    var budgetInput by remember { mutableStateOf(suggestedMidpoint.toString()) }
+    var budgetInput by remember {
+        mutableStateOf(
+            (initialAiIntakeResult?.explicitBudgetRs ?: suggestedMidpoint).toString()
+        )
+    }
+
+    val matchedPriorVisit = remember(customerHistory, selectedCatId, assetNameInput, problemDescription) {
+        HomeMemoryEngine.findRelatedPriorService(
+            history = customerHistory,
+            categoryId = selectedCatId,
+            assetName = assetNameInput,
+            description = problemDescription.ifBlank { aiProblemInput }
+        )
+    }
+    var includePriorContext by remember(matchedPriorVisit?.priorJobLocalId) { mutableStateOf(true) }
 
     LaunchedEffect(selectedCatId) {
         val cat = ServiceCatalog.categories.firstOrNull { it.id == selectedCatId }
             ?: ServiceCatalog.categories.first()
-        budgetInput = ((cat.priceMin + cat.priceMax) / 2).toString()
+        if (initialAiIntakeResult?.explicitBudgetRs == null || initialAiIntakeResult.categoryId != selectedCatId) {
+            budgetInput = ((cat.priceMin + cat.priceMax) / 2).toString()
+        }
         if (initialAiIntakeResult?.categoryId != selectedCatId) {
             selectedBookingType = cat.defaultBookingType.wireValue
         }
@@ -343,8 +381,15 @@ fun CustomerRequestFlowScreen(
                                     bookingType = selectedBookingType,
                                     diagnosticFeeRs = if (isDiagnostic) inspectionFee else 0,
                                     urgencyLevel = selectedUrgency,
-                                    preferredSchedule = selectedSchedule,
-                                    assetName = assetNameInput.trim()
+                                    preferredSchedule = selectedSchedule.ifBlank { if (isUrdu) "جب سہولت ہو" else "Flexible timing" },
+                                    assetName = assetNameInput.trim().ifBlank { matchedPriorVisit?.assetName.orEmpty() },
+                                    dispatchMode = dispatchMode,
+                                    requestedDateIso = requestedDateIso,
+                                    preferredTimeWindow = preferredTimeWindow,
+                                    scheduleFlexibility = scheduleFlexibility,
+                                    isSafetySensitive = isSafetySensitive,
+                                    relatedPriorJobId = if (includePriorContext) matchedPriorVisit?.priorJobRemoteId else null,
+                                    priorServiceContext = if (includePriorContext) matchedPriorVisit?.factualSummary else null
                                 )
                                 onSubmitRequest(req)
                             }
@@ -362,18 +407,18 @@ fun CustomerRequestFlowScreen(
                     .padding(horizontal = 22.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                // Concierge Display Title
+                // Concierge Display Title (Manrope ExtraBold)
                 Text(
                     text = if (isUrdu) "یہ رہا وزٹ کا منصوبہ۔" else "Here’s the plan.",
                     fontFamily = displayFont,
-                    fontSize = 36.sp,
-                    lineHeight = 42.sp,
-                    fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 34.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.ExtraBold,
                     color = ConciergeInk
                 )
 
                 // Soft Apricot Speech Bubble showing initial natural-language request from Home
-                if (initialProblemDraft.isNotBlank()) {
+                if (hasHomeDraft) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
@@ -396,6 +441,35 @@ fun CustomerRequestFlowScreen(
                     }
                 }
 
+                // Safety-sensitive escalation notice (only when hazard signals detected)
+                if (isSafetySensitive) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MadderClayContainer)
+                            .border(1.dp, MadderClay.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                            .padding(14.dp)
+                            .testTag("safety_escalation_banner"),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = MadderClay, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = safetyNoticeText ?: if (isUrdu) {
+                                "احتیاط: اگر چنگاری، دھواں یا گیس کی بو ہو تو مین سوئچ یا والو بند کر دیں۔"
+                            } else {
+                                "Safety priority: Switch off the main power breaker or shut-off valve while the technician is on the way."
+                            },
+                            fontFamily = uiFont,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MadderClay
+                        )
+                    }
+                }
+
                 // HomEase Concierge Summary Line
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HomeaseHeaderLogo(markSize = 22.dp)
@@ -406,206 +480,269 @@ fun CustomerRequestFlowScreen(
                         else -> if (isUrdu) "اپلائنس ٹیکنیشن" else "an appliance technician"
                     }
                     val conciergeNote = if (isUrdu) {
-                        "ہم $selectedSchedule کے لیے $disciplinePerson تلاش کریں گے۔ تفصیلات نیچے تبدیل کی جا سکتی ہیں۔"
+                        val timeText = if (selectedSchedule.isNotBlank()) " ($selectedSchedule)" else ""
+                        "ہم $disciplinePerson تلاش کریں گے$timeText۔ نیچے کسی بھی تفصیل کو تبدیل کیا جا سکتا ہے۔"
                     } else {
-                        val assetHintText = if (assetNameInput.isNotBlank()) {
-                            " Linked asset: ${assetNameInput.trim()}."
-                        } else ""
-                        "I’ll look for $disciplinePerson ($selectedSchedule). You can adjust any detail below before confirming.$assetHintText"
+                        val timeText = if (selectedSchedule.isNotBlank()) " for $selectedSchedule" else ""
+                        val assetHintText = if (assetNameInput.isNotBlank()) " · Asset: ${assetNameInput.trim()}." else ""
+                        "I’ll coordinate $disciplinePerson$timeText. Adjust timing, dispatch mode or location below before confirming.$assetHintText"
                     }
                     Text(
                         text = conciergeNote,
                         fontFamily = uiFont,
-                        fontSize = 15.5.sp,
+                        fontSize = 15.sp,
                         lineHeight = 22.sp,
                         color = ConciergeInk
                     )
                 }
 
-                // Always accessible AI / Problem Composer (preserves AiCategoryDetectionTest testTags)
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = ConciergeCard,
-                    border = BorderStroke(1.dp, ConciergeHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                // Show AI problem composer ONLY when entering Visit Plan without a Home prompt
+                // (avoids redundant request-entry boxes when the customer already described their issue on Home).
+                if (!hasHomeDraft) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ConciergeCard,
+                        border = BorderStroke(1.dp, ConciergeHairline),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        OutlinedTextField(
-                            value = aiProblemInput,
-                            onValueChange = {
-                                aiProblemInput = it
-                                problemDescription = it
-                                aiErrorMessage = null
-                            },
-                            placeholder = {
-                                Text(
-                                    text = Strings.get("ai_describe_hint", language),
-                                    color = MutedLichen,
-                                    fontSize = 14.sp
-                                )
-                            },
-                            minLines = 2,
-                            maxLines = 4,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = ConciergePaper,
-                                unfocusedContainerColor = ConciergePaper,
-                                focusedBorderColor = ConciergePine,
-                                unfocusedBorderColor = ConciergeHairline,
-                                focusedTextColor = ConciergeInk,
-                                unfocusedTextColor = ConciergeInk
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ai_problem_input")
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = aiProblemInput,
+                                onValueChange = {
+                                    aiProblemInput = it
+                                    problemDescription = it
+                                    aiErrorMessage = null
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = Strings.get("ai_describe_hint", language),
+                                        color = MutedLichen,
+                                        fontSize = 14.sp
+                                    )
+                                },
+                                minLines = 2,
+                                maxLines = 4,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = ConciergePaper,
+                                    unfocusedContainerColor = ConciergePaper,
+                                    focusedBorderColor = ConciergePine,
+                                    unfocusedBorderColor = ConciergeHairline,
+                                    focusedTextColor = ConciergeInk,
+                                    unfocusedTextColor = ConciergeInk
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_problem_input")
+                            )
 
-                        GlassButton(
-                            text = if (isAiLoading) Strings.get("ai_thinking", language) else Strings.get("ai_suggest_service_button", language),
-                            variant = GlassButtonVariant.SUBTLE,
-                            leadingIcon = Icons.Default.AutoAwesome,
-                            isLoading = isAiLoading,
-                            enabled = aiProblemInput.trim().length >= 3 && !isAiLoading,
-                            height = 44.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ai_suggest_service_btn"),
-                            onClick = {
-                                isAiLoading = true
-                                aiErrorMessage = null
-                                coroutineScope.launch {
-                                    val res = detectCategoryAction(aiProblemInput, null)
-                                    isAiLoading = false
-                                    if (res.success || res.supported) {
-                                        aiDetectionResult = res
+                            GlassButton(
+                                text = if (isAiLoading) Strings.get("ai_thinking", language) else Strings.get("ai_suggest_service_button", language),
+                                variant = GlassButtonVariant.SUBTLE,
+                                leadingIcon = Icons.Default.AutoAwesome,
+                                isLoading = isAiLoading,
+                                enabled = aiProblemInput.trim().length >= 3 && !isAiLoading,
+                                height = 44.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_suggest_service_btn"),
+                                onClick = {
+                                    isAiLoading = true
+                                    aiErrorMessage = null
+                                    coroutineScope.launch {
+                                        val res = detectCategoryAction(aiProblemInput, null)
+                                        isAiLoading = false
+                                        if (res.success || res.supported) {
+                                            aiDetectionResult = res
+                                        } else {
+                                            aiErrorMessage = res.error ?: res.unsupportedReason
+                                            aiDetectionResult = res
+                                        }
+                                    }
+                                }
+                            )
+
+                            if (aiErrorMessage != null) {
+                                Text(
+                                    text = aiErrorMessage!!,
+                                    fontSize = 12.5.sp,
+                                    color = MadderClay
+                                )
+                            }
+
+                            val suggestion = aiDetectionResult
+                            if (suggestion != null && suggestion.supported && suggestion.categoryId != null) {
+                                val isHighConfidence = suggestion.confidence == "high"
+                                val prefixText = if (isHighConfidence) {
+                                    Strings.get("ai_looks_like_prefix", language)
+                                } else {
+                                    Strings.get("ai_might_be_prefix", language)
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(ConciergeTint)
+                                        .border(1.dp, ConciergePine.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                                        .padding(14.dp)
+                                        .testTag("ai_suggestion_card"),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "$prefixText ${suggestion.category ?: suggestion.categoryId}",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ConciergeInk,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        BookingModelBadge(
+                                            bookingType = suggestion.bookingType ?: "diagnostic",
+                                            language = language
+                                        )
+                                    }
+
+                                    if (!suggestion.serviceNote.isNullOrBlank()) {
+                                        Text(text = suggestion.serviceNote, fontSize = 13.sp, color = ConciergeQuiet)
+                                    }
+
+                                    if (suggestion.needsClarification && !suggestion.clarificationQuestion.isNullOrBlank()) {
+                                        Text(
+                                            text = suggestion.clarificationQuestion,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ConciergeInk
+                                        )
+                                        GlassInput(
+                                            value = aiClarificationInput,
+                                            onValueChange = { aiClarificationInput = it },
+                                            placeholder = Strings.get("intake_clarification_hint", language),
+                                            minHeight = 42.dp
+                                        )
+                                        GlassButton(
+                                            text = Strings.get("intake_clarification_submit", language),
+                                            variant = GlassButtonVariant.SURFACE,
+                                            enabled = aiClarificationInput.isNotBlank() && !isAiLoading,
+                                            height = 40.dp,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            onClick = {
+                                                isAiLoading = true
+                                                coroutineScope.launch {
+                                                    val refined = detectCategoryAction(aiProblemInput, aiClarificationInput)
+                                                    aiDetectionResult = refined
+                                                    val merged = "$aiProblemInput — $aiClarificationInput"
+                                                    aiProblemInput = merged
+                                                    problemDescription = merged
+                                                    aiClarificationInput = ""
+                                                    isAiLoading = false
+                                                }
+                                            }
+                                        )
                                     } else {
-                                        aiErrorMessage = res.error ?: res.unsupportedReason
-                                        aiDetectionResult = res
+                                        Text(text = Strings.get("ai_continue_prompt", language), fontSize = 12.5.sp, color = ConciergeQuiet)
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        GlassButton(
+                                            text = Strings.get("ai_confirm_button", language),
+                                            variant = GlassButtonVariant.PROMINENT,
+                                            height = 42.dp,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("ai_confirm_suggestion_btn"),
+                                            onClick = {
+                                                selectedCatId = suggestion.categoryId
+                                                val note = suggestion.specificProblem ?: suggestion.serviceNote
+                                                if (!note.isNullOrBlank()) {
+                                                    selectedServiceDetail = note
+                                                }
+                                                if (!suggestion.bookingType.isNullOrBlank()) {
+                                                    selectedBookingType = suggestion.bookingType
+                                                }
+                                                if (!suggestion.assetName.isNullOrBlank()) {
+                                                    assetNameInput = suggestion.assetName
+                                                }
+                                                if (!suggestion.preferredScheduleLabel.isNullOrBlank()) {
+                                                    selectedSchedule = suggestion.preferredScheduleLabel
+                                                    requestedDateIso = suggestion.requestedDateIso
+                                                    preferredTimeWindow = suggestion.preferredTimeWindow
+                                                    scheduleWasInferred.value = true
+                                                }
+                                                if (!suggestion.aiUrgency.isNullOrBlank()) {
+                                                    selectedUrgency = suggestion.aiUrgency.uppercase()
+                                                    urgencyWasInferred.value = true
+                                                }
+                                                if (suggestion.explicitBudgetRs != null) {
+                                                    budgetInput = suggestion.explicitBudgetRs.toString()
+                                                }
+                                                if (suggestion.isSafetySensitive) {
+                                                    isSafetySensitive = true
+                                                    safetyNoticeText = suggestion.safetyNotice
+                                                }
+                                                problemDescription = aiProblemInput
+                                                aiDetectionResult = null
+                                            }
+                                        )
+                                        GlassButton(
+                                            text = Strings.get("ai_choose_myself", language),
+                                            variant = GlassButtonVariant.GHOST,
+                                            height = 42.dp,
+                                            modifier = Modifier.testTag("ai_dismiss_suggestion_btn"),
+                                            onClick = { aiDetectionResult = null }
+                                        )
                                     }
                                 }
                             }
-                        )
-
-                        if (aiErrorMessage != null) {
-                            Text(
-                                text = aiErrorMessage!!,
-                                fontSize = 12.5.sp,
-                                color = MadderClay
-                            )
                         }
+                    }
+                }
 
-                        val suggestion = aiDetectionResult
-                        if (suggestion != null && suggestion.supported && suggestion.categoryId != null) {
-                            val isHighConfidence = suggestion.confidence == "high"
-                            val prefixText = if (isHighConfidence) {
-                                Strings.get("ai_looks_like_prefix", language)
-                            } else {
-                                Strings.get("ai_might_be_prefix", language)
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(ConciergeTint)
-                                    .border(1.dp, ConciergePine.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
-                                    .padding(14.dp)
-                                    .testTag("ai_suggestion_card"),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "$prefixText ${suggestion.category ?: suggestion.categoryId}",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ConciergeInk,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    BookingModelBadge(
-                                        bookingType = suggestion.bookingType ?: "diagnostic",
-                                        language = language
-                                    )
-                                }
-
-                                if (!suggestion.serviceNote.isNullOrBlank()) {
-                                    Text(text = suggestion.serviceNote, fontSize = 13.sp, color = ConciergeQuiet)
-                                }
-
-                                if (suggestion.needsClarification && !suggestion.clarificationQuestion.isNullOrBlank()) {
-                                    Text(
-                                        text = suggestion.clarificationQuestion,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ConciergeInk
-                                    )
-                                    GlassInput(
-                                        value = aiClarificationInput,
-                                        onValueChange = { aiClarificationInput = it },
-                                        placeholder = Strings.get("intake_clarification_hint", language),
-                                        minHeight = 42.dp
-                                    )
-                                    GlassButton(
-                                        text = Strings.get("intake_clarification_submit", language),
-                                        variant = GlassButtonVariant.SURFACE,
-                                        enabled = aiClarificationInput.isNotBlank() && !isAiLoading,
-                                        height = 40.dp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = {
-                                            isAiLoading = true
-                                            coroutineScope.launch {
-                                                val refined = detectCategoryAction(aiProblemInput, aiClarificationInput)
-                                                aiDetectionResult = refined
-                                                val merged = "$aiProblemInput — $aiClarificationInput"
-                                                aiProblemInput = merged
-                                                problemDescription = merged
-                                                aiClarificationInput = ""
-                                                isAiLoading = false
-                                            }
-                                        }
-                                    )
+                // Operational Home Memory: highlight matching recurring service record for technician context
+                if (matchedPriorVisit != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ConciergePineSoft)
+                            .border(1.dp, ConciergePine.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                            .clickable { includePriorContext = !includePriorContext }
+                            .padding(14.dp)
+                            .testTag("home_memory_prior_match"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isUrdu) "گھر کی تاریخ سے ربط ملا" else "Home memory · Prior service linked",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergePine
+                            )
+                            Text(
+                                text = matchedPriorVisit.factualSummary,
+                                fontSize = 13.sp,
+                                color = ConciergeInk,
+                                lineHeight = 18.sp
+                            )
+                            Text(
+                                text = if (includePriorContext) {
+                                    if (isUrdu) "تکنیکی خلاصے میں شامل ہے (تبدیل کرنے کے لیے ٹیپ کریں)" else "Included in technician brief (tap to exclude)"
                                 } else {
-                                    Text(text = Strings.get("ai_continue_prompt", language), fontSize = 12.5.sp, color = ConciergeQuiet)
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    GlassButton(
-                                        text = Strings.get("ai_confirm_button", language),
-                                        variant = GlassButtonVariant.PROMINENT,
-                                        height = 42.dp,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("ai_confirm_suggestion_btn"),
-                                        onClick = {
-                                            selectedCatId = suggestion.categoryId
-                                            if (!suggestion.serviceNote.isNullOrBlank()) {
-                                                selectedServiceDetail = suggestion.serviceNote
-                                            }
-                                            if (!suggestion.bookingType.isNullOrBlank()) {
-                                                selectedBookingType = suggestion.bookingType
-                                            }
-                                            problemDescription = aiProblemInput
-                                            aiDetectionResult = null
-                                        }
-                                    )
-                                    GlassButton(
-                                        text = Strings.get("ai_choose_myself", language),
-                                        variant = GlassButtonVariant.GHOST,
-                                        height = 42.dp,
-                                        modifier = Modifier.testTag("ai_dismiss_suggestion_btn"),
-                                        onClick = { aiDetectionResult = null }
-                                    )
-                                }
-                            }
+                                    if (isUrdu) "تکنیکی خلاصے میں شامل نہیں (شامل کرنے کے لیے ٹیپ کریں)" else "Not shared with technician (tap to include)"
+                                },
+                                fontSize = 11.5.sp,
+                                color = ConciergeQuiet
+                            )
                         }
                     }
                 }
@@ -664,6 +801,17 @@ fun CustomerRequestFlowScreen(
                                     }
                                 }
                             }
+                            if (hasHomeDraft) {
+                                GlassInput(
+                                    value = problemDescription,
+                                    onValueChange = {
+                                        problemDescription = it
+                                        aiProblemInput = it
+                                    },
+                                    label = if (isUrdu) "مسئلے کی تفصیل" else "Problem description",
+                                    placeholder = Strings.get("ai_describe_hint", language)
+                                )
+                            }
                             GlassInput(
                                 value = selectedServiceDetail,
                                 onValueChange = { selectedServiceDetail = it },
@@ -683,6 +831,11 @@ fun CustomerRequestFlowScreen(
                     HorizontalDivider(color = ConciergeHairline)
 
                     // Row 2: Preferred Time & Priority ("When suits you?")
+                    val urgencySourceNote = if (urgencyWasInferred.value) {
+                        if (isUrdu) "درخواست سے منتخب" else "Detected from message"
+                    } else {
+                        if (isUrdu) "تبدیل کرنے کے لیے ٹیپ کریں" else "Tap to adjust"
+                    }
                     PlanSummaryRow(
                         leading = {
                             Box(
@@ -695,8 +848,10 @@ fun CustomerRequestFlowScreen(
                                 Icon(Icons.Default.Schedule, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(21.dp))
                             }
                         },
-                        title = selectedSchedule,
-                        subtitle = "${selectedUrgency.lowercase().replaceFirstChar { it.uppercase() }} · ${if (isUrdu) "تبدیل کرنے کے لیے ٹیپ کریں" else "Tap to change"}",
+                        title = selectedSchedule.ifBlank {
+                            if (isUrdu) "مناسب وقت منتخب کریں" else "Flexible · choose time window"
+                        },
+                        subtitle = "${selectedUrgency.lowercase().replaceFirstChar { it.uppercase() }} · $urgencySourceNote",
                         onClick = { editTimeExpanded = !editTimeExpanded }
                     )
 
@@ -708,22 +863,27 @@ fun CustomerRequestFlowScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             val scheduleOptions = listOf(
-                                Strings.get("schedule_asap", language),
-                                Strings.get("schedule_today_evening", language),
-                                Strings.get("schedule_tomorrow_morning", language),
-                                Strings.get("schedule_this_week", language)
+                                Triple(Strings.get("schedule_asap", language), "asap", null),
+                                Triple(Strings.get("schedule_today_evening", language), "evening", null),
+                                Triple(Strings.get("schedule_tomorrow_morning", language), "morning", null),
+                                Triple(Strings.get("schedule_this_week", language), "anytime", "flexible")
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                scheduleOptions.forEach { option ->
+                                scheduleOptions.forEach { (option, windowCode, flexCode) ->
                                     val selected = selectedSchedule == option
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (selected) ConciergePine else ConciergeTint)
-                                            .clickable { selectedSchedule = option }
+                                            .clickable {
+                                                selectedSchedule = option
+                                                preferredTimeWindow = windowCode
+                                                scheduleFlexibility = flexCode
+                                                scheduleWasInferred.value = false
+                                            }
                                             .padding(horizontal = 12.dp, vertical = 9.dp)
                                     ) {
                                         Text(
@@ -750,7 +910,10 @@ fun CustomerRequestFlowScreen(
                                             .weight(1f)
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (selected) ConciergePine else ConciergeTint)
-                                            .clickable { selectedUrgency = code }
+                                            .clickable {
+                                                selectedUrgency = code
+                                                urgencyWasInferred.value = false
+                                            }
                                             .padding(vertical = 10.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -887,6 +1050,72 @@ fun CustomerRequestFlowScreen(
                             }
                         }
                     }
+
+                    // Explicit Competitive Dispatch Mode Selector (Compare offers default vs Fastest available)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (isUrdu) "ماہر کے انتخاب کا طریقہ" else "How should we confirm a technician?",
+                        fontFamily = uiFont,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeInk
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val isCompare = dispatchMode == "compare_offers"
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isCompare) ConciergePineSoft else ConciergeCard,
+                            border = BorderStroke(1.dp, if (isCompare) ConciergePine else ConciergeHairline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dispatch_mode_compare_offers")
+                                .clickable { dispatchMode = "compare_offers" }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (isUrdu) "پیشکشوں کا موازنہ" else "Compare offers",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ConciergePine
+                                )
+                                Text(
+                                    text = if (isUrdu) "قیمت، فاصلے اور درجہ بندی دیکھ کر خود منتخب کریں۔" else "Default · Review price, distance & rating first.",
+                                    fontSize = 11.5.sp,
+                                    color = ConciergeQuiet,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+
+                        val isFastest = dispatchMode == "fastest_available"
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isFastest) ConciergePineSoft else ConciergeCard,
+                            border = BorderStroke(1.dp, if (isFastest) ConciergePine else ConciergeHairline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dispatch_mode_fastest_available")
+                                .clickable { dispatchMode = "fastest_available" }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (isUrdu) "فوری دستیاب ماہر" else "Fastest available",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ConciergePine
+                                )
+                                Text(
+                                    text = if (isUrdu) "شرائط قبول کرنے والا پہلا ماہر فوراً مقرر ہوگا۔" else "Auto-assign first eligible pro at your price.",
+                                    fontSize = 11.5.sp,
+                                    color = ConciergeQuiet,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -955,6 +1184,9 @@ fun FindingProvidersView(
     val isUrdu = language == AppLanguage.URDU
     val displayFont = homEaseFontFor(language, display = true)
     val uiFont = homEaseFontFor(language)
+    val rankedOffers = remember(offers, request.budgetRs) {
+        OfferRanker.rankOffers(offers, request.budgetRs)
+    }
 
     if (showCancelDialog) {
         JobCancellationDialog(
@@ -1033,9 +1265,9 @@ fun FindingProvidersView(
                 Text(
                     text = if (isUrdu) "باقی کام ہم\nسنبھال لیں گے۔" else "I’ll take it\nfrom here.",
                     fontFamily = displayFont,
-                    fontSize = 36.sp,
-                    lineHeight = 40.sp,
-                    fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 34.sp,
+                    lineHeight = 39.sp,
+                    fontWeight = if (isUrdu) FontWeight.Bold else FontWeight.ExtraBold,
                     color = ConciergeInk
                 )
             }
@@ -1089,8 +1321,16 @@ fun FindingProvidersView(
                         iconBg = ConciergeTint,
                         iconTint = ConciergeQuiet,
                         icon = Icons.Default.Message,
-                        title = if (isUrdu) "یہیں اطلاع ملے گی" else "I’ll update you here",
-                        subtitle = if (isUrdu) "تصدیق شدہ پیشکش موصول ہوتے ہی یہاں ظاہر ہوگی۔" else "Proposals from approved technicians will appear right below."
+                        title = if (request.dispatchMode.equals("fastest_available", true)) {
+                            if (isUrdu) "فوری تصدیق کا موڈ فعال" else "Instant confirmation enabled"
+                        } else {
+                            if (isUrdu) "پیشکشوں کا موازنہ" else "Compare technician offers"
+                        },
+                        subtitle = if (request.dispatchMode.equals("fastest_available", true)) {
+                            if (isUrdu) "جیسے ہی کوئی ماہر آپ کی شرائط قبول کرے گا وزٹ کنفرم ہو جائے گا۔" else "First eligible pro accepting your terms confirms automatically."
+                        } else {
+                            if (isUrdu) "تصدیق شدہ ماہرین کی پیشکشیں موصول ہوتے ہی نیچے نظر آئیں گی۔" else "You will review price, distance & ratings before confirming."
+                        }
                     )
                 }
             }
@@ -1122,22 +1362,52 @@ fun FindingProvidersView(
                 }
             }
 
-            if (offers.isNotEmpty()) {
+            if (rankedOffers.isNotEmpty()) {
                 item {
                     Text(
-                        text = if (isUrdu) "موصول شدہ پیشکشیں (${offers.size})" else "Technician Proposals (${offers.size})",
+                        text = if (isUrdu) "موصول شدہ پیشکشیں (${rankedOffers.size})" else "Compare Offers (${rankedOffers.size})",
                         fontFamily = uiFont,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = ConciergeInk
                     )
                 }
-                items(offers, key = { it.id }) { offer ->
+                items(rankedOffers, key = { it.offer.id }) { ranked ->
                     ProviderOfferCard(
-                        offer = offer,
+                        ranked = ranked,
                         language = language,
-                        onSelect = { onSelectOffer(offer) }
+                        onSelect = { onSelectOffer(ranked.offer) }
                     )
+                }
+            } else {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(ConciergeTint)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (isUrdu) "ابھی تک کوئی پیشکش موصول نہیں ہوئی" else "Waiting for eligible technicians",
+                            fontFamily = uiFont,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeInk
+                        )
+                        Text(
+                            text = if (isUrdu) {
+                                "آپ کے علاقے کے تصدیق شدہ ماہرین کو اطلاع دی گئی ہے۔ اگر جلد جواب نہ آئے تو آپ درخواست منسوخ کر کے بجٹ یا وقت تبدیل کر سکتے ہیں۔"
+                            } else {
+                                "Only approved technicians within range are notified. If no proposal arrives shortly, you can cancel and adjust your budget or timing."
+                            },
+                            fontFamily = uiFont,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = ConciergeQuiet
+                        )
+                    }
                 }
             }
         }
@@ -1174,20 +1444,59 @@ private fun MatchingMilestoneRow(
 
 @Composable
 fun ProviderOfferCard(
-    offer: JobOfferEntity,
+    ranked: RankedOffer,
     language: AppLanguage,
     onSelect: () -> Unit
 ) {
+    val offer = ranked.offer
+    val isUrgentOrRec = ranked.isRecommended
+    val displayPrice = if (offer.counterPriceRs > 0) offer.counterPriceRs else offer.offerPriceRs
+    val ratingLabel = if (offer.providerRating > 0.0) {
+        String.format(java.util.Locale.US, "%.1f", offer.providerRating)
+    } else {
+        if (language == AppLanguage.URDU) "نیا ماہر" else "New"
+    }
+    val distanceLabel = when {
+        offer.proximitySource.equals("service_area_fallback", ignoreCase = true) ->
+            if (language == AppLanguage.URDU) "علاقائی مطابقت" else "Area match"
+        offer.distanceKm > 0.0 -> "${String.format(java.util.Locale.US, "%.1f", offer.distanceKm)} km"
+        else -> if (language == AppLanguage.URDU) "تصدیق شدہ دائرہ کار" else "In service radius"
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = ConciergeCard,
-        border = BorderStroke(1.dp, ConciergeHairline),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(
+            width = if (isUrgentOrRec) 1.5.dp else 1.dp,
+            color = if (isUrgentOrRec) ConciergePine else ConciergeHairline
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("offer_card_${offer.id}")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (isUrgentOrRec && !ranked.recommendationReason.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(ConciergePineSoft)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = ranked.recommendationReason,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergePine
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1208,7 +1517,7 @@ fun ProviderOfferCard(
                             Icon(Icons.Default.Star, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${offer.providerRating} · ${String.format("%.1f", offer.distanceKm)} km",
+                                text = "$ratingLabel · $distanceLabel",
                                 fontFamily = HomEaseUiFont,
                                 fontSize = 12.5.sp,
                                 color = ConciergeQuiet
@@ -1217,12 +1526,29 @@ fun ProviderOfferCard(
                     }
                 }
                 Text(
-                    text = "Rs ${offer.offerPriceRs}",
+                    text = "Rs $displayPrice",
                     fontFamily = HomEaseDisplayFont,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     color = ConciergePine
                 )
+            }
+
+            if (ranked.tags.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ranked.tags.take(3).forEach { tag ->
+                        Text(
+                            text = tag,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ConciergePine,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ConciergeTint)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             if (!offer.offerNote.isNullOrBlank()) {
@@ -1230,7 +1556,7 @@ fun ProviderOfferCard(
             }
 
             PrimaryCtaButton(
-                text = Strings.get("accept_offer", language),
+                text = if (language == AppLanguage.URDU) "اس ماہر کو منتخب کریں" else "Confirm ${offer.providerName.split(" ").first()} · Rs $displayPrice",
                 onClick = onSelect,
                 testTag = "accept_offer_btn_${offer.id}"
             )
