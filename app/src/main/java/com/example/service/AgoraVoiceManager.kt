@@ -55,6 +55,11 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
     companion object {
         const val AGORA_APP_ID = "3014ea1db0a84f5ca24477ad98c0f495"
 
+        fun expectedChannelName(jobId: String): String {
+            val clean = jobId.trim().lowercase().replace("-", "").take(16)
+            return "job_$clean"
+        }
+
         @Volatile
         private var INSTANCE: AgoraVoiceManager? = null
 
@@ -66,6 +71,7 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
     }
 
     private var rtcEngine: RtcEngine? = null
+    private var configuredAppId: String? = null
     private val scope = CoroutineScope(Dispatchers.Main + Job())
     private var timerJob: Job? = null
     private var connectionTimeoutJob: Job? = null
@@ -76,6 +82,9 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
 
     private var currentCallLogId: String? = null
     private var callStartEpochMs: Long = 0L
+    private var activeSupabaseClient: HomEaseSupabaseClient? = null
+    private var activeJobId: String = ""
+    private var activeChannelName: String = ""
     @Volatile
     private var isIncomingSession: Boolean = false
     @Volatile
@@ -137,13 +146,13 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
             if (state == Constants.CONNECTION_STATE_FAILED) {
                 val errorMsg = when (reason) {
                     Constants.CONNECTION_CHANGED_INVALID_TOKEN, 8 ->
-                        "Agora Error 110: Invalid Token. App Certificate is enabled on Agora project. Please switch to 'Testing Mode: APP ID' in Agora Console."
+                        "Voice call authentication failed. Please retry or use Direct Cellular Call."
                     Constants.CONNECTION_CHANGED_TOKEN_EXPIRED, 9 ->
-                        "Agora Error 109: Token expired."
+                        "Voice call session expired. Please call again."
                     Constants.CONNECTION_CHANGED_REJECTED_BY_SERVER, 10 ->
-                        "Agora Error: Connection rejected by Agora server."
+                        "Voice call was rejected by the server. Please retry."
                     else ->
-                        "Agora connection failed (reason $reason)"
+                        "Voice call connection failed (reason $reason). Please check your network."
                 }
                 scope.launch {
                     handleConnectionFailed(errorMsg)
@@ -151,16 +160,41 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
             }
         }
 
+        override fun onTokenPrivilegeWillExpire(token: String?) {
+            Log.d(TAG, "Agora RTC token expiring soon — renewing server-side")
+            val client = activeSupabaseClient
+            val jobId = activeJobId
+            val channel = activeChannelName
+            if (client == null || jobId.isBlank() || channel.isBlank()) {
+                scope.launch { handleConnectionFailed("Voice call session could not be renewed.") }
+                return
+            }
+            scope.launch {
+                val renewResult = client.fetchAgoraToken(channel, jobId)
+                val fresh = renewResult.getOrNull()
+                if (fresh != null) {
+                    val code = rtcEngine?.renewToken(fresh.token) ?: -1
+                    if (code < 0) {
+                        Log.w(TAG, "Agora renewToken failed with code: $code")
+                        handleConnectionFailed("Voice call session could not be renewed.")
+                    }
+                } else {
+                    Log.w(TAG, "Failed to refresh Agora token before expiry")
+                    handleConnectionFailed("Voice call session expired. Please call again.")
+                }
+            }
+        }
+
         override fun onError(err: Int) {
             Log.e(TAG, "Agora RTC error: $err")
             if (err == 110 || err == 109 || err == Constants.ERR_INVALID_TOKEN || err == Constants.ERR_TOKEN_EXPIRED) {
-                val errorMsg = "Agora Error $err: App Certificate active in Agora Console. Please switch project to 'Testing mode: APP ID'."
+                val errorMsg = "Voice call authentication error ($err). Please retry or use Direct Cellular Call."
                 scope.launch {
                     handleConnectionFailed(errorMsg)
                 }
             } else if (err == 17 || err == Constants.ERR_JOIN_CHANNEL_REJECTED) {
                 scope.launch {
-                    handleConnectionFailed("Agora Error 17: Join channel was rejected by server.")
+                    handleConnectionFailed("Unable to join voice call channel (code 17).")
                 }
             }
         }
@@ -177,6 +211,7 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
         connectionTimeoutJob?.cancel()
         ringingTimeoutJob?.cancel()
         timerJob?.cancel()
+        clearActiveRenewalContext()
         try {
             rtcEngine?.leaveChannel()
         } catch (e: Exception) {
@@ -185,6 +220,12 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
         if (current !is CallState.Ended) {
             _callState.value = CallState.Ended(jobId, 0, reason)
         }
+    }
+
+    private fun clearActiveRenewalContext() {
+        activeSupabaseClient = null
+        activeJobId = ""
+        activeChannelName = ""
     }
 
     private fun startConnectionTimeout() {
@@ -224,12 +265,21 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
         }
     }
 
-    private fun ensureEngineInitialized() {
+    private fun ensureEngineInitialized(appId: String = AGORA_APP_ID): Boolean {
+        val targetAppId = appId.ifBlank { AGORA_APP_ID }
+        if (rtcEngine != null && configuredAppId != null && configuredAppId != targetAppId) {
+            try {
+                RtcEngine.destroy()
+            } catch (_: Exception) {
+            }
+            rtcEngine = null
+            configuredAppId = null
+        }
         if (rtcEngine == null) {
             try {
                 val config = RtcEngineConfig().apply {
                     mContext = appContext
-                    mAppId = AGORA_APP_ID
+                    mAppId = targetAppId
                     mEventHandler = rtcEventHandler
                     mChannelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION
                 }
@@ -237,24 +287,26 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
                     enableAudio()
                     setEnableSpeakerphone(true)
                 }
+                configuredAppId = targetAppId
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to initialize Agora RtcEngine", e)
+                return false
             }
         }
+        return rtcEngine != null
     }
 
     private suspend fun resolveRtcToken(
         supabaseClient: HomEaseSupabaseClient?,
         channelName: String,
-        jobId: String,
-        uid: Int = 0
-    ): Result<String> {
+        jobId: String
+    ): Result<HomEaseSupabaseClient.AgoraTokenResponse> {
         if (supabaseClient == null) {
             return Result.failure(IllegalStateException("Voice calling requires an authenticated server session."))
         }
-        val tokenResult = supabaseClient.fetchAgoraToken(channelName, uid, jobId)
+        val tokenResult = supabaseClient.fetchAgoraToken(channelName, jobId)
         val remoteToken = tokenResult.getOrNull()
-        if (!remoteToken.isNullOrBlank()) {
+        if (remoteToken != null && remoteToken.token.isNotBlank()) {
             Log.d(TAG, "Acquired server-minted Agora RTC token from Supabase")
             return Result.success(remoteToken)
         }
@@ -275,8 +327,10 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
     ) {
         isIncomingSession = false
         remoteUserAccepted = false
-        val cleanJobId = jobId.replace("-", "").take(16)
-        val channelName = "job_$cleanJobId"
+        val channelName = expectedChannelName(jobId)
+        activeSupabaseClient = supabaseClient
+        activeJobId = jobId
+        activeChannelName = channelName
 
         _callState.value = CallState.Connecting(
             jobId = jobId,
@@ -310,15 +364,7 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
 
         scope.launch {
             try {
-                ensureEngineInitialized()
-                val options = ChannelMediaOptions().apply {
-                    channelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION
-                    clientRoleType = Constants.CLIENT_ROLE_BROADCASTER
-                    autoSubscribeAudio = true
-                    publishMicrophoneTrack = true
-                }
-
-                val tokenResult = resolveRtcToken(supabaseClient, channelName, jobId, 0)
+                val tokenResult = resolveRtcToken(supabaseClient, channelName, jobId)
                 if (tokenResult.isFailure) {
                     val err = tokenResult.exceptionOrNull()?.message
                         ?: "Voice calling is unavailable right now. Use Direct Cellular Call."
@@ -326,9 +372,19 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
                     handleConnectionFailed(err)
                     return@launch
                 }
-                val token = tokenResult.getOrThrow()
+                val tokenData = tokenResult.getOrThrow()
+                if (!ensureEngineInitialized(tokenData.appId)) {
+                    handleConnectionFailed("Audio engine unavailable on this device. Please use Direct Cellular Call.")
+                    return@launch
+                }
+                val options = ChannelMediaOptions().apply {
+                    channelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION
+                    clientRoleType = Constants.CLIENT_ROLE_BROADCASTER
+                    autoSubscribeAudio = true
+                    publishMicrophoneTrack = true
+                }
                 Log.d(TAG, "Joining Agora channel $channelName with server-minted token")
-                val joinResult = rtcEngine?.joinChannel(token, channelName, 0, options) ?: -1
+                val joinResult = rtcEngine?.joinChannel(tokenData.token, tokenData.channelName, tokenData.uid, options) ?: -1
                 if (joinResult < 0) {
                     Log.e(TAG, "joinChannel failed with code: $joinResult")
                     handleConnectionFailed("Failed to start voice call (Agora code $joinResult)")
@@ -353,11 +409,20 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
         repository: HomeaseRepository? = null,
         supabaseClient: HomEaseSupabaseClient? = null
     ) {
+        val expectedChannel = expectedChannelName(jobId)
+        if (channelName != expectedChannel) {
+            Log.w(TAG, "Rejected incoming call signal with mismatched channel")
+            _callState.value = CallState.Ended(jobId, 0, "Invalid incoming call channel.")
+            return
+        }
         isIncomingSession = true
         remoteUserAccepted = true
+        activeSupabaseClient = supabaseClient
+        activeJobId = jobId
+        activeChannelName = expectedChannel
         _callState.value = CallState.Connecting(
             jobId = jobId,
-            channelName = channelName,
+            channelName = expectedChannel,
             targetName = targetName,
             targetRole = targetRole,
             targetPhone = targetPhone
@@ -367,15 +432,7 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
 
         scope.launch {
             try {
-                ensureEngineInitialized()
-                val options = ChannelMediaOptions().apply {
-                    channelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION
-                    clientRoleType = Constants.CLIENT_ROLE_BROADCASTER
-                    autoSubscribeAudio = true
-                    publishMicrophoneTrack = true
-                }
-
-                val tokenResult = resolveRtcToken(supabaseClient, channelName, jobId, 0)
+                val tokenResult = resolveRtcToken(supabaseClient, expectedChannel, jobId)
                 if (tokenResult.isFailure) {
                     val err = tokenResult.exceptionOrNull()?.message
                         ?: "Voice calling is unavailable right now. Use Direct Cellular Call."
@@ -383,9 +440,19 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
                     handleConnectionFailed(err)
                     return@launch
                 }
-                val token = tokenResult.getOrThrow()
-                Log.d(TAG, "Joining Agora incoming channel $channelName with server-minted token")
-                val joinResult = rtcEngine?.joinChannel(token, channelName, 0, options) ?: -1
+                val tokenData = tokenResult.getOrThrow()
+                if (!ensureEngineInitialized(tokenData.appId)) {
+                    handleConnectionFailed("Audio engine unavailable on this device. Please use Direct Cellular Call.")
+                    return@launch
+                }
+                val options = ChannelMediaOptions().apply {
+                    channelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION
+                    clientRoleType = Constants.CLIENT_ROLE_BROADCASTER
+                    autoSubscribeAudio = true
+                    publishMicrophoneTrack = true
+                }
+                Log.d(TAG, "Joining Agora incoming channel $expectedChannel with server-minted token")
+                val joinResult = rtcEngine?.joinChannel(tokenData.token, tokenData.channelName, tokenData.uid, options) ?: -1
                 if (joinResult < 0) {
                     Log.e(TAG, "joinChannel for incoming call failed with code: $joinResult")
                     handleConnectionFailed("Failed to answer voice call (Agora code $joinResult)")
@@ -441,6 +508,7 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
         connectionTimeoutJob?.cancel()
         ringingTimeoutJob?.cancel()
         timerJob?.cancel()
+        clearActiveRenewalContext()
         val current = _callState.value
         val duration = if (current is CallState.Connected) current.durationSeconds else 0
         val jobId = when (current) {
@@ -477,6 +545,7 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
         connectionTimeoutJob?.cancel()
         ringingTimeoutJob?.cancel()
         timerJob?.cancel()
+        clearActiveRenewalContext()
         isIncomingSession = false
         remoteUserAccepted = false
         _callState.value = CallState.Idle

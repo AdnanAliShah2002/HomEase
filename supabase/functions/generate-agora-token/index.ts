@@ -7,6 +7,17 @@ const corsHeaders = {
 }
 
 const VERSION = "006"
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const HEX32_RE = /^[0-9a-f]{32}$/i
+const TOKEN_EXPIRE_SECONDS = 1800 // 30 minutes; renewed automatically via onTokenPrivilegeWillExpire
+
+async function deriveParticipantUid(callerId: string, jobId: string): Promise<number> {
+  const enc = new TextEncoder()
+  const digest = await crypto.subtle.digest("SHA-256", enc.encode(`${callerId}:${jobId}`))
+  const view = new DataView(digest)
+  // Positive non-zero 31-bit integer safe for Agora RTC int uid on Android/iOS/Web
+  return (view.getUint32(0, false) & 0x7fffffff) || 1
+}
 
 function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff
@@ -147,13 +158,14 @@ serve(async (req) => {
     const agoraAppId = Deno.env.get("AGORA_APP_ID")?.trim() ?? ""
     const agoraCertificate = Deno.env.get("AGORA_APP_CERTIFICATE")?.trim() ?? ""
 
-    if (agoraAppId.length !== 32 || agoraCertificate.length !== 32) {
+    if (!HEX32_RE.test(agoraAppId) || !HEX32_RE.test(agoraCertificate)) {
+      console.error("Agora secrets missing or invalid format (expected 32 hex chars)")
       return new Response(
         JSON.stringify({
           success: false,
-          error: "Server misconfiguration: AGORA_APP_ID / AGORA_APP_CERTIFICATE secrets are not configured.",
+          error: "Voice calling token service is not configured.",
         }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 503 },
       )
     }
 
@@ -166,28 +178,44 @@ serve(async (req) => {
     if (userErr || !userData?.user?.id) {
       return new Response(
         JSON.stringify({ success: false, error: "Invalid or expired authentication token" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 401 },
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 401 },
       )
     }
     const callerId = userData.user.id
 
-    const body = await req.json()
-    const channelName = typeof body.channelName === "string" ? body.channelName.trim() : ""
-    const jobId = typeof body.jobId === "string" ? body.jobId.trim() : ""
-    const uid = Number.isInteger(body.uid) && body.uid >= 0 ? body.uid : 0
-
-    if (!channelName || !jobId) {
+    let body: Record<string, unknown>
+    try {
+      body = await req.json()
+    } catch {
       return new Response(
-        JSON.stringify({ success: false, error: "Missing channelName or jobId" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 400 },
+        JSON.stringify({ success: false, error: "Invalid JSON request body" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 400 },
       )
     }
+
+    const channelName = typeof body.channelName === "string" ? body.channelName.trim() : ""
+    const rawJobId = typeof body.jobId === "string" ? body.jobId.trim() : ""
+
+    if (!channelName || !rawJobId) {
+      return new Response(
+        JSON.stringify({ success: false, error: "Missing channelName or jobId" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 400 },
+      )
+    }
+
+    if (!UUID_RE.test(rawJobId)) {
+      return new Response(
+        JSON.stringify({ success: false, error: "Invalid jobId format" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 400 },
+      )
+    }
+    const jobId = rawJobId.toLowerCase()
 
     const expectedChannel = `job_${jobId.replace(/-/g, "").slice(0, 16)}`
     if (channelName !== expectedChannel) {
       return new Response(
         JSON.stringify({ success: false, error: "Channel name does not match job" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 403 },
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 403 },
       )
     }
 
@@ -201,7 +229,7 @@ serve(async (req) => {
     if (jobErr || !job) {
       return new Response(
         JSON.stringify({ success: false, error: "Job not found" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 404 },
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 404 },
       )
     }
 
@@ -209,7 +237,7 @@ serve(async (req) => {
     if (!isParticipant) {
       return new Response(
         JSON.stringify({ success: false, error: "Not authorized for voice calls on this job" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 403 },
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 403 },
       )
     }
 
@@ -217,29 +245,30 @@ serve(async (req) => {
     if (!activeStatuses.has(String(job.status ?? "").toLowerCase())) {
       return new Response(
         JSON.stringify({ success: false, error: "Voice calling is only available for active bookings" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 409 },
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 409 },
       )
     }
 
-    // 3. Mint short-lived (1 hour) audio-only RTC token
-    const expireSeconds = 3600
-    const token = await buildAgoraRtcToken(agoraAppId, agoraCertificate, channelName, uid, expireSeconds)
+    // 3. Derive deterministic non-spoofable participant uid & mint short-lived audio-only RTC token
+    const uid = await deriveParticipantUid(callerId, jobId)
+    const token = await buildAgoraRtcToken(agoraAppId, agoraCertificate, expectedChannel, uid, TOKEN_EXPIRE_SECONDS)
 
     return new Response(
       JSON.stringify({
         success: true,
         token,
-        channelName,
+        appId: agoraAppId,
+        channelName: expectedChannel,
         uid,
-        expiresIn: expireSeconds,
+        expiresIn: TOKEN_EXPIRE_SECONDS,
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 200 },
+      { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 200 },
     )
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
+    console.error("generate-agora-token error:", err instanceof Error ? err.message : String(err))
     return new Response(
-      JSON.stringify({ success: false, error: message }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
+      JSON.stringify({ success: false, error: "Internal voice token service error" }),
+      { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }, status: 500 },
     )
   }
 })

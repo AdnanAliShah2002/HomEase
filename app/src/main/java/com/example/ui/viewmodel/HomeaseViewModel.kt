@@ -482,7 +482,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     val sessionId = activeCallSessionId
                     if (!sessionId.isNullOrBlank()) {
                         endedCallSessionIds.add(sessionId)
-                        val channelName = "job_${state.jobId.replace("-", "").take(16)}"
+                        val channelName = AgoraVoiceManager.expectedChannelName(state.jobId)
                         val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
                         val senderType = if (_activeRole.value == UserRole.PROVIDER) "provider" else "customer"
                         val signalPayload = "[[CALL_SIGNAL:END:$channelName:$currentPhone:$sessionId]]"
@@ -1200,8 +1200,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         val targetRole = if (isProvider) "Customer" else "Service Provider"
         val targetPhone = if (isProvider) job.customerPhone else (job.selectedProviderPhone ?: "")
         val canonicalJobId = job.remoteId ?: job.id.toString()
-        val cleanJobId = canonicalJobId.replace("-", "").take(16)
-        val channelName = "job_$cleanJobId"
+        val channelName = AgoraVoiceManager.expectedChannelName(canonicalJobId)
         val callSessionId = "call_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
         activeCallSessionId = callSessionId
         if (_currentDestination.value != AppNavDestination.IN_CALL) {

@@ -2074,17 +2074,24 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         }
     }
 
+    data class AgoraTokenResponse(
+        val token: String,
+        val channelName: String,
+        val uid: Int,
+        val expiresIn: Int,
+        val appId: String = ""
+    )
+
     /**
      * Fetches a short-lived Agora RTC voice token from the secure Supabase Edge Function
      * (/functions/v1/generate-agora-token) to keep the Agora master certificate off the client binary.
      */
-    suspend fun fetchAgoraToken(channelName: String, uid: Int = 0, jobId: String = ""): Result<String?> = withContext(Dispatchers.IO) {
+    suspend fun fetchAgoraToken(channelName: String, jobId: String): Result<AgoraTokenResponse> = withContext(Dispatchers.IO) {
         try {
             val url = "$SUPABASE_URL/functions/v1/generate-agora-token"
             val payload = JSONObject().apply {
                 put("channelName", channelName)
-                put("uid", uid)
-                if (jobId.isNotBlank()) put("jobId", jobId)
+                put("jobId", jobId)
             }.toString()
 
             val execResult = executeAuthenticated { headers ->
@@ -2102,8 +2109,19 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 if (response.isSuccessful) {
                     val json = JSONObject(bodyStr)
                     val token = json.optString("token").ifBlank { null }
-                    if (token != null) Result.success(token)
-                    else Result.failure(IOException(json.optString("error", "Voice token service returned empty token.")))
+                    if (token != null) {
+                        Result.success(
+                            AgoraTokenResponse(
+                                token = token,
+                                channelName = json.optString("channelName", channelName),
+                                uid = json.optInt("uid", 0),
+                                expiresIn = json.optInt("expiresIn", 1800),
+                                appId = json.optString("appId", "")
+                            )
+                        )
+                    } else {
+                        Result.failure(IOException(json.optString("error", "Voice token service returned empty token.")))
+                    }
                 } else {
                     val err = try {
                         JSONObject(bodyStr).optString("error", "Voice token service unavailable (HTTP ${response.code})")
@@ -2114,7 +2132,7 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.w("HomEaseSupabaseClient", "Could not fetch remote Agora token: ${e.message}")
+            android.util.Log.w("HomEaseSupabaseClient", "Could not fetch remote Agora token")
             Result.failure(IOException("Voice calling unavailable: ${e.message}", e))
         }
     }

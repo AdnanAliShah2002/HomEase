@@ -1,28 +1,28 @@
 package com.example
 
-import com.example.service.AgoraTokenBuilder
+import com.example.service.AgoraVoiceManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgoraTokenBuilderTest {
 
     @Test
-    fun testBuildTokenGeneratesValidFormat() {
-        val appId = "0123456789abcdef0123456789abcdef"
-        val certificate = "fedcba9876543210fedcba9876543210"
-        val channelName = "test_channel"
+    fun testExpectedChannelNameIsNormalizedAndScopedToJob() {
+        val jobId = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
+        val channel = AgoraVoiceManager.expectedChannelName(jobId)
+        assertEquals("job_a1b2c3d4e5f67890", channel)
+        assertEquals(20, channel.length)
+        assertEquals(channel, AgoraVoiceManager.expectedChannelName(jobId.lowercase()))
+    }
 
-        val token = AgoraTokenBuilder.buildToken(
-            appId = appId,
-            appCertificate = certificate,
-            channelName = channelName,
-            uid = 0
-        )
-
-        // Version: 006 (3 chars) + AppID (32 chars) + Base64 content
-        assertTrue("Token must start with 006", token.startsWith("006"))
-        assertEquals("App ID in token must match", appId, token.substring(3, 35))
-        assertTrue("Token length must be reasonable", token.length > 50)
+    @Test
+    fun testDifferentJobsProduceDifferentChannels() {
+        val ch1 = AgoraVoiceManager.expectedChannelName("11111111-2222-3333-4444-555555555555")
+        val ch2 = AgoraVoiceManager.expectedChannelName("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        assertNotEquals(ch1, ch2)
+        assertTrue(ch1.startsWith("job_"))
+        assertTrue(ch2.startsWith("job_"))
     }
 }
