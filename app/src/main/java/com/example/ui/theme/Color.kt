@@ -7,53 +7,52 @@ import androidx.compose.ui.graphics.Color
 import com.example.data.model.MobileAppTheme
 
 /**
- * Apple Pro Liquid Glass Palette for HomEase.
+ * HomEase Unified Glassy UI Palette.
  *
- * Eliminates the harsh electric-blue (#007AFF) and carrot-orange (#FF9500) clash.
- * Delivers an authentic luxury aesthetic with:
- * - Apple Iris / Royal Sapphire (#4F46E5) as the primary brand tone
- * - Warm Champagne / Muted Amber (#D97706) as the craftsman warm accent
- * - Apple System Emerald (#10B981) for live active states
- * - Deep Slate (#1E293B) and clean grouped surfaces (#F6F7FB)
+ * Grounded, restrained color architecture with zero rainbow/indigo-purple slop:
+ * - Primary Brand Action: Cobalt Azure (#0067D9) — crisp contrast on translucent glass
+ * - Craftsman Warm Accent: Terracotta Vermilion (#E05324) — warm, localized physical craft accent
+ * - Functional Semantics: Jade Emerald (#14A874), Warm Amber (#D9820B), Rose Crimson (#DC2645)
+ * - Neutrals: Deep Ink Slate (#0F172A), Slate Muted (#475569), Cool Pearl Ground (#F2F5FA)
  */
 
-// Apple Pro Primary - Deep Iris Sapphire
-val AppleIrisPrimary = Color(0xFF4F46E5)
-val AppleIrisPrimaryDark = Color(0xFF3730A3)
-val AppleIrisPrimaryLight = Color(0xFF6366F1)
-val AppleIrisContainer = Color(0xFFEEF2FF)
+// Primary Brand - Cobalt Azure (unified across Glassy UI & Material roles)
+val AppleIrisPrimary = Color(0xFF0067D9)
+val AppleIrisPrimaryDark = Color(0xFF004FA8)
+val AppleIrisPrimaryLight = Color(0xFF2B84EB)
+val AppleIrisContainer = Color(0xFFEAF3FD)
 
-// Apple Pro Accent - Warm Champagne Bronze & Amber
-val AppleWarmChampagne = Color(0xFFD97706)
-val AppleWarmChampagneDark = Color(0xFFB45309)
-val AppleWarmChampagneLight = Color(0xFFF59E0B)
-val AppleWarmChampagneContainer = Color(0xFFFEF3C7)
+// Craftsman Warm Accent - Terracotta Vermilion
+val AppleWarmChampagne = Color(0xFFE05324)
+val AppleWarmChampagneDark = Color(0xFFB83E16)
+val AppleWarmChampagneLight = Color(0xFFF27348)
+val AppleWarmChampagneContainer = Color(0xFFFDF0EB)
 
-// Apple System Functional Colors
-val AppleSystemEmerald = Color(0xFF10B981)
-val AppleSystemEmeraldDark = Color(0xFF059669)
-val AppleSystemEmeraldLight = Color(0xFF34D399)
-val AppleSystemEmeraldContainer = Color(0xFFECFDF5)
+// Functional Semantic Colors
+val AppleSystemEmerald = Color(0xFF14A874)
+val AppleSystemEmeraldDark = Color(0xFF0E8058)
+val AppleSystemEmeraldLight = Color(0xFF33D69F)
+val AppleSystemEmeraldContainer = Color(0xFFE8FAF2)
 
 val AppleSystemGreen = AppleSystemEmerald
 val AppleSystemGreenContainer = AppleSystemEmeraldContainer
 
-val AppleSystemYellow = Color(0xFFF59E0B)
-val AppleSystemYellowContainer = Color(0xFFFEF3C7)
+val AppleSystemYellow = Color(0xFFD9820B)
+val AppleSystemYellowContainer = Color(0xFFFEF6E7)
 
-val AppleSystemRed = Color(0xFFEF4444)
-val AppleSystemRedContainer = Color(0xFFFEE2E2)
+val AppleSystemRed = Color(0xFFDC2645)
+val AppleSystemRedContainer = Color(0xFFFDECEF)
 
-val AppleSystemIndigo = Color(0xFF6366F1)
-val AppleSystemIndigoContainer = Color(0xFFEEF2FF)
+val AppleSystemIndigo = Color(0xFF0067D9)
+val AppleSystemIndigoContainer = Color(0xFFEAF3FD)
 
-val AppleSystemTeal = Color(0xFF0EA5E9)
-val AppleSystemTealContainer = Color(0xFFE0F2FE)
+val AppleSystemTeal = Color(0xFF0F766E)
+val AppleSystemTealContainer = Color(0xFFE6F6F4)
 
-val AppleSystemPurple = Color(0xFF8B5CF6)
-val AppleSystemPink = Color(0xFFEC4899)
+val AppleSystemPurple = Color(0xFF5B4BDB)
+val AppleSystemPink = Color(0xFFDC2645)
 
-// Unified aliases so all existing references cleanly inherit the refined Apple Pro palette
+// Unified aliases so all existing references cleanly inherit the cohesive HomEase palette
 val AppleSystemBlue = AppleIrisPrimary
 val AppleSystemBlueDark = AppleIrisPrimaryDark
 val AppleSystemBlueLight = AppleIrisPrimaryLight
@@ -64,14 +63,14 @@ val AppleSystemOrangeDark = AppleWarmChampagneDark
 val AppleSystemOrangeLight = AppleWarmChampagneLight
 val AppleSystemOrangeContainer = AppleWarmChampagneContainer
 
-// Apple Neutrals & Grouped Surfaces
-val AppleGroupedBackground = Color(0xFFF6F7FB)
+// Neutrals & Grouped Surfaces
+val AppleGroupedBackground = Color(0xFFF2F5FA)
 val AppleSecondaryGroupedBackground = Color(0xFFFFFFFF)
-val AppleTertiaryGroupedBackground = Color(0xFFF9FAFC)
+val AppleTertiaryGroupedBackground = Color(0xFFF8FAFC)
 
-val AppleLabelPrimary = Color(0xFF1E293B)
-val AppleLabelSecondary = Color(0xFF64748B)
-val AppleLabelTertiary = Color(0xFF94A3B8)
+val AppleLabelPrimary = Color(0xFF0F172A)
+val AppleLabelSecondary = Color(0xFF475569)
+val AppleLabelTertiary = Color(0xFF64748B)
 val AppleLabelQuaternary = Color(0xFFCBD5E1)
 
 val AppleSeparator = Color(0x1F1E293B)

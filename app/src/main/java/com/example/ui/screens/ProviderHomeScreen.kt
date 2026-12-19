@@ -81,6 +81,12 @@ import com.example.data.db.UserEntity
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.UserRole
+import com.example.ui.components.GlassBadge
+import com.example.ui.components.GlassBadgeTone
+import com.example.ui.components.GlassButton
+import com.example.ui.components.GlassButtonVariant
+import com.example.ui.components.GlassDock
+import com.example.ui.components.GlassSwitch
 import com.example.ui.components.HomEaseTopBar
 import com.example.ui.components.JobCancellationDialog
 import com.example.ui.components.PrimaryCtaButton
@@ -90,6 +96,7 @@ import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.BorderStroke
 import com.example.ui.theme.DeepIndigo
 import com.example.ui.theme.DeepIndigoContainer
+import com.example.ui.theme.GlassContentBackdropBox
 import com.example.ui.theme.SoftOrange
 import com.example.ui.theme.SoftOrangeContainer
 import com.example.ui.theme.StatusGreen
@@ -155,7 +162,7 @@ fun ProviderHomeScreen(
     onLogout: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var isOnline by remember { mutableStateOf(provider.isOnline) }
+    var isOnline by remember(provider.isOnline) { mutableStateOf(provider.isOnline) }
     var counterTargetJob by remember { mutableStateOf<ServiceRequestEntity?>(null) }
     var counterPriceInput by remember { mutableStateOf("") }
     var counterNoteInput by remember { mutableStateOf("") }
@@ -387,7 +394,20 @@ fun ProviderHomeScreen(
         AlertDialog(
             onDismissRequest = onDismissJobWonConfirmation,
             icon = {
-                Text(text = "🎉", fontSize = 36.sp)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(AppleSystemGreenContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = AppleSystemGreen,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             },
             title = {
                 Text(
@@ -479,7 +499,7 @@ fun ProviderHomeScreen(
                     text = if (language == AppLanguage.URDU)
                         "کسٹمر کو آپ کے سفر کی لائیو ٹریکنگ دکھانے کے لیے، ہوم ایز آپ کی لوکیشن کو پس منظر میں شیئر کرے گا۔ ٹریکنگ کے دوران ایک مستقل نوٹیفکیشن ظاہر رہے گا، اور آپ کے پہنچنے پر ٹریکنگ خود بخود بند ہو جائے گی۔"
                     else
-                        "To provide the customer with InDrive-style live tracking of your arrival, HomEase will share your location while you are on the way. A persistent notification will remain visible, and location sharing stops immediately when you tap 'Arrived'.",
+                        "To share real-time arrival tracking with the customer, HomEase will share your location while you are on the way. A persistent notification will remain visible, and location sharing stops immediately when you tap 'Arrived'.",
                     fontSize = 14.sp,
                     color = TextSlate,
                     lineHeight = 20.sp
@@ -532,73 +552,43 @@ fun ProviderHomeScreen(
                     onOpenGlassLab = onOpenLiquidGlassShowcase
                 )
             },
-            bottomBar = {
-                // Apple-style Frosted Glass Bottom Navigation Bar
-                Surface(
-                    color = Color.White.copy(alpha = 0.82f),
-                    shadowElevation = 0.dp,
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x14000000)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ProfessionalBottomNavItem(
-                        icon = Icons.Default.Work,
-                        label = if (language == AppLanguage.URDU) "کام" else "Jobs",
-                        isActive = currentNavTab == "jobs",
-                        onClick = { currentNavTab = "jobs" }
-                    )
-                    ProfessionalBottomNavItem(
-                        icon = Icons.Default.Assignment,
-                        label = if (language == AppLanguage.URDU) "تاریخچہ" else "History",
-                        isActive = currentNavTab == "bookings",
-                        onClick = { currentNavTab = "bookings" }
-                    )
-                    ProfessionalBottomNavItem(
-                        icon = Icons.Default.Person,
-                        label = if (language == AppLanguage.URDU) "پروفائل" else "Profile",
-                        isActive = currentNavTab == "profile",
-                        onClick = { currentNavTab = "profile" }
-                    )
-                }
-            }
-        },
-        containerColor = Color.Transparent
-    ) { innerPadding ->
+            containerColor = Color.Transparent
+        ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
+            GlassContentBackdropBox(modifier = Modifier.fillMaxSize()) {
             when (currentNavTab) {
                 "bookings" -> {
-                    ProviderBookingsView(
-                        allJobs = pastJobs.ifEmpty { completedJobs },
-                        language = language
-                    )
+                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
+                        ProviderBookingsView(
+                            allJobs = pastJobs.ifEmpty { completedJobs },
+                            language = language
+                        )
+                    }
                 }
                 "profile" -> {
-                    ProviderProfileView(
-                        user = provider,
-                        language = language,
-                        onToggleRole = onToggleRole,
-                        onToggleLanguage = onToggleLanguage,
-                        onCheckVerificationStatus = onCheckVerificationStatus,
-                        onSaveProfile = onUpdateProfile,
-                        onLogout = onLogout
-                    )
+                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
+                        ProviderProfileView(
+                            user = provider,
+                            language = language,
+                            onToggleRole = onToggleRole,
+                            onToggleLanguage = onToggleLanguage,
+                            onCheckVerificationStatus = onCheckVerificationStatus,
+                            onSaveProfile = onUpdateProfile,
+                            onLogout = onLogout
+                        )
+                    }
                 }
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = innerPadding.calculateTopPadding() + 12.dp,
+                            bottom = 125.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
             // Apple Liquid Glass Availability Card & Verification Status
@@ -643,18 +633,12 @@ fun ProviderHomeScreen(
                                 }
                             }
 
-                            Switch(
+                            GlassSwitch(
                                 checked = isOnline,
                                 onCheckedChange = {
                                     isOnline = it
                                     onToggleOnline(it)
                                 },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = AppleSystemGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = Color(0xFFE5E5EA)
-                                ),
                                 modifier = Modifier.testTag("provider_online_switch")
                             )
                         }
@@ -863,6 +847,8 @@ fun ProviderHomeScreen(
                                     SimplifiedJobPingCard(
                                         job = job,
                                         language = language,
+                                        providerLat = provider.lat,
+                                        providerLng = provider.lng,
                                         onAccept = { onAcceptJob(job) },
                                         onReject = { onRejectJob(job) },
                                         onCounter = {
@@ -924,9 +910,40 @@ fun ProviderHomeScreen(
             }
         }
     }
-}
-}
-}
+    }
+    }
+
+            // Glassy UI Floating Bottom Navigation Dock for Provider
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            ) {
+                GlassDock(shape = RoundedCornerShape(28.dp)) {
+                    ProfessionalBottomNavItem(
+                        icon = Icons.Default.Work,
+                        label = if (language == AppLanguage.URDU) "کام" else "Jobs",
+                        isActive = currentNavTab == "jobs",
+                        onClick = { currentNavTab = "jobs" }
+                    )
+                    ProfessionalBottomNavItem(
+                        icon = Icons.Default.Assignment,
+                        label = if (language == AppLanguage.URDU) "تاریخچہ" else "History",
+                        isActive = currentNavTab == "bookings",
+                        onClick = { currentNavTab = "bookings" }
+                    )
+                    ProfessionalBottomNavItem(
+                        icon = Icons.Default.Person,
+                        label = if (language == AppLanguage.URDU) "پروفائل" else "Profile",
+                        isActive = currentNavTab == "profile",
+                        onClick = { currentNavTab = "profile" }
+                    )
+                }
+            }
+        }
+    }
 }
 }
 
@@ -998,21 +1015,27 @@ fun PendingProviderVerificationCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Policy reassurance pill
-            Box(
+            // Verification notice pill
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(SurfaceVariantLight)
-                    .padding(12.dp)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = TextSlateMuted,
+                    modifier = Modifier.size(16.dp)
+                )
                 Text(
-                    text = "🔒 Policy Guard: You will not receive live customer job requests until admin approval.",
+                    text = "You'll start receiving nearby job requests as soon as verification completes.",
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextSlateMuted,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
+                    fontWeight = FontWeight.Medium,
+                    color = TextSlateMuted
                 )
             }
 
@@ -1132,10 +1155,25 @@ fun PendingProviderVerificationCard(
 fun SimplifiedJobPingCard(
     job: ServiceRequestEntity,
     language: AppLanguage,
+    providerLat: Double? = null,
+    providerLng: Double? = null,
     onAccept: () -> Unit,
     onReject: () -> Unit,
     onCounter: () -> Unit
 ) {
+    val distanceLabel = remember(providerLat, providerLng, job.lat, job.lng) {
+        if (providerLat != null && providerLng != null && job.lat != null && job.lng != null) {
+            val dLat = Math.toRadians(job.lat - providerLat)
+            val dLng = Math.toRadians(job.lng - providerLng)
+            val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                    Math.cos(Math.toRadians(providerLat)) * Math.cos(Math.toRadians(job.lat)) *
+                    Math.sin(dLng / 2) * Math.sin(dLng / 2)
+            val distKm = 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+            String.format(java.util.Locale.US, "~%.1f km", distKm.coerceAtLeast(0.1))
+        } else {
+            "Nearby"
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1186,7 +1224,7 @@ fun SimplifiedJobPingCard(
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "${job.cityArea} • ~1.5 km",
+                                text = "${job.cityArea} • $distanceLabel",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = AppleLabelSecondary
@@ -1473,136 +1511,129 @@ fun SimplifiedActiveJobCard(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Direct Communication Buttons (Voice Call & Chat)
+            // Secondary Communication Actions (Glassy Surface buttons so Primary Trip CTA dominates)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
+                GlassButton(
                     onClick = onStartCall,
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("provider_call_customer_btn"),
+                    variant = GlassButtonVariant.SURFACE,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppleSystemGreen)
+                    modifier = Modifier.weight(1f).testTag("provider_call_customer_btn")
                 ) {
-                    Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (language == AppLanguage.URDU) "صوتی کال" else "Voice Call", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(17.dp), tint = AppleSystemGreen)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (language == AppLanguage.URDU) "صوتی کال" else "Voice Call", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppleLabelPrimary)
+                    }
                 }
 
-                Button(
+                GlassButton(
                     onClick = onOpenChat,
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("provider_chat_customer_btn"),
+                    variant = GlassButtonVariant.SURFACE,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppleSystemBlue)
+                    modifier = Modifier.weight(1f).testTag("provider_chat_customer_btn")
                 ) {
-                    Icon(Icons.Default.Message, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (language == AppLanguage.URDU) "چیٹ کریں" else "Job Chat", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Message, contentDescription = null, modifier = Modifier.size(17.dp), tint = AppleSystemBlue)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (language == AppLanguage.URDU) "چیٹ کریں" else "Job Chat", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppleLabelPrimary)
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Secondary WhatsApp & Phone Options
+            // Quiet Tertiary Fallback Options (WhatsApp & Cellular Dial)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                TextButton(
                     onClick = {
                         val phone = job.customerPhone.replace("+", "")
                         val url = "https://api.whatsapp.com/send?phone=$phone"
                         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
                         context.startActivity(intent)
-                    },
-                    modifier = Modifier.weight(1f).height(38.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF25D366).copy(alpha = 0.10f),
-                        contentColor = Color(0xFF1E7E34)
-                    ),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF25D366).copy(alpha = 0.35f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    }
                 ) {
-                    Text("WhatsApp", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("WhatsApp", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF14A874))
                 }
 
-                Button(
+                Box(modifier = Modifier.width(1.dp).height(14.dp).background(Color(0x220F172A)))
+
+                TextButton(
                     onClick = {
                         val phone = job.customerPhone
                         val intent = android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:$phone"))
                         context.startActivity(intent)
-                    },
-                    modifier = Modifier.weight(1f).height(38.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF2F2F7),
-                        contentColor = TextSlate
-                    ),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x14000000)),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    }
                 ) {
-                    Text(if (language == AppLanguage.URDU) "سیلولر ڈائلر" else "Cellular Dial", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (language == AppLanguage.URDU) "سیلولر ڈائلر" else "Cellular Dial", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = TextSlateMuted)
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // ================================================================
-            // Contextual Trip Progression Action Button
+            // Single Primary Action: Contextual Trip Progression CTA
             // ================================================================
             when (job.status.uppercase()) {
                 "ACCEPTED" -> {
-                    Button(
+                    GlassButton(
                         onClick = onStartTrip,
+                        variant = GlassButtonVariant.PROMINENT,
+                        shape = RoundedCornerShape(15.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
-                            .testTag("provider_on_the_way_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppleSystemBlue,
-                            contentColor = Color.White
-                        )
+                            .testTag("provider_on_the_way_btn")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Navigation,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (language == AppLanguage.URDU) "راستے میں ہیں (شروع کریں)" else "On the way",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Navigation,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (language == AppLanguage.URDU) "راستے میں ہیں (شروع کریں)" else "On the way",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
 
                 "ON_THE_WAY" -> {
-                    Button(
+                    GlassButton(
                         onClick = onArrived,
+                        variant = GlassButtonVariant.PROMINENT,
+                        shape = RoundedCornerShape(15.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
-                            .testTag("provider_arrived_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppleSystemIndigo,
-                            contentColor = Color.White
-                        )
+                            .testTag("provider_arrived_btn")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (language == AppLanguage.URDU) "پتہ پر پہنچ گئے ہیں" else "Arrived",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (language == AppLanguage.URDU) "پتہ پر پہنچ گئے ہیں" else "Arrived",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
 

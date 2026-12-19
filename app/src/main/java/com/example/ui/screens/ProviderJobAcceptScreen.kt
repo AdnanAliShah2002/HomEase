@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,12 +80,27 @@ import kotlinx.coroutines.delay
 fun ProviderJobAcceptScreen(
     job: ServiceRequestEntity,
     language: AppLanguage,
+    providerLat: Double? = null,
+    providerLng: Double? = null,
     actionError: String? = null,
     onDismissError: () -> Unit = {},
     onAccept: (ServiceRequestEntity) -> Unit,
     onReject: (ServiceRequestEntity) -> Unit,
     onCounter: (ServiceRequestEntity, Int, String?) -> Unit
 ) {
+    val approxDistanceText = remember(providerLat, providerLng, job.lat, job.lng) {
+        if (providerLat != null && providerLng != null && job.lat != null && job.lng != null) {
+            val dLat = Math.toRadians(job.lat - providerLat)
+            val dLng = Math.toRadians(job.lng - providerLng)
+            val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                    Math.cos(Math.toRadians(providerLat)) * Math.cos(Math.toRadians(job.lat)) *
+                    Math.sin(dLng / 2) * Math.sin(dLng / 2)
+            val distKm = 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+            String.format(java.util.Locale.US, "Approx. %.1f km away", distKm.coerceAtLeast(0.1))
+        } else {
+            "Nearby in ${job.cityArea}"
+        }
+    }
     var timerSeconds by remember { mutableIntStateOf(45) }
     var showCounterSheet by remember { mutableStateOf(false) }
     var counterPriceInput by remember { mutableStateOf((job.budgetRs + 300).toString()) }
@@ -109,6 +126,8 @@ fun ProviderJobAcceptScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
@@ -246,7 +265,7 @@ fun ProviderJobAcceptScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Approx. 1.5 km away",
+                                text = approxDistanceText,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF1C1C1E)

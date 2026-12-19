@@ -101,8 +101,9 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
                         isSpeaker = true,
                         remoteUserConnected = isConnected
                     )
-                    startDurationTimer()
-                    if (!isConnected) {
+                    if (isConnected) {
+                        startDurationTimer()
+                    } else {
                         startRingingTimeout()
                     }
                 }
@@ -115,8 +116,9 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
                 connectionTimeoutJob?.cancel()
                 ringingTimeoutJob?.cancel()
                 val current = _callState.value
-                if (current is CallState.Connected) {
-                    _callState.value = current.copy(remoteUserConnected = true)
+                if (current is CallState.Connected && !current.remoteUserConnected) {
+                    _callState.value = current.copy(remoteUserConnected = true, durationSeconds = 0)
+                    startDurationTimer()
                 }
             }
         }
@@ -216,8 +218,9 @@ class AgoraVoiceManager private constructor(private val appContext: Context) {
             connectionTimeoutJob?.cancel()
             ringingTimeoutJob?.cancel()
             val current = _callState.value
-            if (current is CallState.Connected) {
-                _callState.value = current.copy(remoteUserConnected = true)
+            if (current is CallState.Connected && !current.remoteUserConnected) {
+                _callState.value = current.copy(remoteUserConnected = true, durationSeconds = 0)
+                startDurationTimer()
             }
         }
     }

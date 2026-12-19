@@ -85,9 +85,9 @@ fun OtpVerificationScreen(
         }
     }
 
-    // Auto submit on 4 digits
+    // Auto submit on 6 digits (Firebase Phone Auth uses 6-digit SMS codes)
     LaunchedEffect(otpValue) {
-        if (otpValue.length == 4 && !isLoading) {
+        if (otpValue.length == 6 && !isLoading) {
             delay(200)
             onVerified(otpValue)
         }
@@ -170,12 +170,13 @@ fun OtpVerificationScreen(
 
                             Spacer(modifier = Modifier.height(28.dp))
 
-                            // 4-digit Liquid Glass OTP Tiles with Hidden BasicTextField
+                            // 6-digit Liquid Glass OTP Tiles with Hidden BasicTextField
                             BasicTextField(
                                 value = otpValue,
                                 onValueChange = { input ->
-                                    if (input.length <= 4 && input.all { it.isDigit() }) {
-                                        otpValue = input
+                                    val digits = input.filter { it.isDigit() }
+                                    if (digits.length <= 6) {
+                                        otpValue = digits
                                     }
                                 },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -185,10 +186,10 @@ fun OtpVerificationScreen(
                                 decorationBox = {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.Center,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        for (i in 0 until 4) {
+                                        for (i in 0 until 6) {
                                             val digit = if (i < otpValue.length) otpValue[i].toString() else ""
                                             val isFocused = i == otpValue.length
                                             val tileBg = if (isFocused) {
@@ -204,9 +205,10 @@ fun OtpVerificationScreen(
 
                                             Box(
                                                 modifier = Modifier
-                                                    .size(66.dp)
+                                                    .weight(1f)
+                                                    .height(56.dp)
                                                     .liquidGlassCard(
-                                                        shape = RoundedCornerShape(16.dp),
+                                                        shape = RoundedCornerShape(14.dp),
                                                         backgroundColor = tileBg,
                                                         borderBrush = tileBorder,
                                                         borderWidth = if (isFocused) 2.dp else 0.75.dp,
@@ -216,14 +218,11 @@ fun OtpVerificationScreen(
                                             ) {
                                                 Text(
                                                     text = digit,
-                                                    fontSize = 28.sp,
+                                                    fontSize = 23.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = AppleIrisPrimary,
                                                     textAlign = TextAlign.Center
                                                 )
-                                            }
-                                            if (i < 3) {
-                                                Spacer(modifier = Modifier.width(14.dp))
                                             }
                                         }
                                     }
@@ -283,7 +282,7 @@ fun OtpVerificationScreen(
                                                 onResend()
                                                 coroutineScope.launch {
                                                     snackbarHostState.showSnackbar(
-                                                        if (language == AppLanguage.URDU) "تصدیقی کوڈ واٹس ایپ پر دوبارہ بھیج دیا گیا۔" else "Verification code resent via WhatsApp."
+                                                        if (language == AppLanguage.URDU) "تصدیقی کوڈ ایس ایم ایس پر دوبارہ بھیج دیا گیا۔" else "Verification code resent via SMS."
                                                     )
                                                 }
                                             }
@@ -291,23 +290,6 @@ fun OtpVerificationScreen(
                                     )
                                 }
                             }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            // Fallback link: "Didn't get it? Send via SMS instead"
-                            Text(
-                                text = Strings.get("sms_fallback", language),
-                                color = AppleWarmChampagne,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clickable {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(Strings.get("sms_sent_notice", language))
-                                        }
-                                    }
-                                    .testTag("sms_fallback_link")
-                            )
                         }
                     }
                 }
@@ -317,7 +299,7 @@ fun OtpVerificationScreen(
                     PrimaryCtaButton(
                         text = if (isLoading) Strings.get("verifying_code", language) else Strings.get("confirm", language),
                         onClick = { onVerified(otpValue) },
-                        enabled = otpValue.length == 4 && !isLoading,
+                        enabled = otpValue.length == 6 && !isLoading,
                         backgroundColor = AppleIrisPrimary,
                         testTag = "verify_otp_button"
                     )

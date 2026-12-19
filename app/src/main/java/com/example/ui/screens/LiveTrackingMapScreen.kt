@@ -526,10 +526,10 @@ fun LiveTrackingMapScreen(
                         Text(
                             text = if (isArrived) {
                                 if (language == AppLanguage.URDU) "کاریگر پہنچ گیا ہے • براہ کرم موصول کریں"
-                                else "PROVIDER ARRIVED • PLEASE RECEIVE"
+                                else "Provider Arrived"
                             } else {
-                                if (language == AppLanguage.URDU) "لائیو ٹریکنگ • جیو ایپفائی"
-                                else "LIVE TRACKING • GEOAPIFY"
+                                if (language == AppLanguage.URDU) "لائیو ٹریکنگ"
+                                else "Live Tracking"
                             },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,

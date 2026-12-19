@@ -53,6 +53,9 @@ class RealtimeChannel(
     private val _jsonFlow = MutableSharedFlow<PostgresAction<JSONObject>>(replay = 1, extraBufferCapacity = 64)
     private var lastEmittedLocation: ProviderLocation? = null
     private val emittedMessageIds = mutableSetOf<String>()
+    @Volatile var isJoined: Boolean = false
+    private val pendingBroadcasts = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    var onHistoryRequest: ((String) -> Unit)? = null
 
     @Suppress("UNCHECKED_CAST")
     fun <T> postgresChangeFlow(
@@ -136,6 +139,10 @@ class RealtimeChannel(
                         put("access_token", token)
                     }
                     put("config", JSONObject().apply {
+                        put("broadcast", JSONObject().apply {
+                            put("ack", true)
+                            put("self", false)
+                        })
                         val changes = org.json.JSONArray().apply {
                             put(JSONObject().apply {
                                 put("event", "*")
@@ -168,6 +175,10 @@ class RealtimeChannel(
                             put("access_token", token)
                         }
                         put("config", JSONObject().apply {
+                            put("broadcast", JSONObject().apply {
+                                put("ack", true)
+                                put("self", false)
+                            })
                             val changes = org.json.JSONArray().apply {
                                 put(JSONObject().apply {
                                     put("event", "*")
@@ -187,6 +198,31 @@ class RealtimeChannel(
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error joining Realtime channel", e)
+        }
+    }
+
+    fun sendBroadcast(event: String, payload: JSONObject): Boolean {
+        val channelTopic = if (topic.startsWith("realtime:")) topic else "realtime:$topic"
+        val broadcastPayload = JSONObject().apply {
+            put("topic", channelTopic)
+            put("event", "broadcast")
+            put("payload", JSONObject().apply {
+                put("type", "broadcast")
+                put("event", event)
+                put("payload", payload)
+            })
+            put("ref", refCounter.getAndIncrement().toString())
+        }.toString()
+
+        val ws = webSocket
+        return if (ws != null && isJoined) {
+            ws.send(broadcastPayload)
+        } else {
+            pendingBroadcasts.add(broadcastPayload)
+            if (ws == null) {
+                subscribe()
+            }
+            true
         }
     }
 
@@ -214,6 +250,51 @@ class RealtimeChannel(
         try {
             val msg = JSONObject(text)
             val event = msg.optString("event", "")
+
+            if (event == "phx_reply") {
+                isJoined = true
+                val ws = webSocket
+                if (ws != null) {
+                    while (!pendingBroadcasts.isEmpty()) {
+                        val b = pendingBroadcasts.poll() ?: break
+                        ws.send(b)
+                    }
+                }
+                return
+            }
+
+            if (event == "broadcast") {
+                val payload = msg.optJSONObject("payload") ?: return
+                val bEvent = payload.optString("event", "")
+                val dataObj = payload.optJSONObject("payload") ?: return
+                when (bEvent) {
+                    "chat_message", "call_signal" -> {
+                        val message = JobMessage.fromJson(dataObj)
+                        emitMessage(message, "INSERT")
+                    }
+                    "history_request" -> {
+                        val reqJobId = dataObj.optString("job_id", "")
+                        if (reqJobId.isNotBlank()) {
+                            onHistoryRequest?.invoke(reqJobId)
+                        }
+                    }
+                    "history_response" -> {
+                        val msgsArr = dataObj.optJSONArray("messages")
+                        if (msgsArr != null) {
+                            for (i in 0 until msgsArr.length()) {
+                                val message = JobMessage.fromJson(msgsArr.getJSONObject(i))
+                                emitMessage(message, "INSERT")
+                            }
+                        }
+                    }
+                    "location_update" -> {
+                        val location = ProviderLocation.fromJson(dataObj)
+                        emitLocation(location, "UPDATE")
+                    }
+                }
+                return
+            }
+
             if (event == "postgres_changes") {
                 val payload = msg.optJSONObject("payload") ?: return
                 val data = payload.optJSONObject("data") ?: payload
@@ -336,16 +417,20 @@ class RealtimeClient(
     private val getLatestMessagesFallback: (suspend (String) -> List<JobMessage>)? = null,
     private val accessTokenProvider: (() -> String?)? = null
 ) {
+    private val channels = java.util.concurrent.ConcurrentHashMap<String, RealtimeChannel>()
+
     fun channel(topic: String): RealtimeChannel {
-        return RealtimeChannel(
-            topic = topic,
-            client = client,
-            supabaseUrl = supabaseUrl,
-            anonKey = anonKey,
-            getLatestLocationFallback = getLatestLocationFallback,
-            getLatestMessagesFallback = getLatestMessagesFallback,
-            accessTokenProvider = accessTokenProvider
-        )
+        return channels.computeIfAbsent(topic) {
+            RealtimeChannel(
+                topic = topic,
+                client = client,
+                supabaseUrl = supabaseUrl,
+                anonKey = anonKey,
+                getLatestLocationFallback = getLatestLocationFallback,
+                getLatestMessagesFallback = getLatestMessagesFallback,
+                accessTokenProvider = accessTokenProvider
+            )
+        }
     }
 }
 

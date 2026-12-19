@@ -107,6 +107,12 @@ import com.example.ui.components.AutoLocationFetcher
 import com.example.ui.components.LocationPickerInput
 import com.example.ui.components.HomEaseTopBar
 import com.example.ui.components.HomeaseLogoMark
+import com.example.ui.components.GlassBadge
+import com.example.ui.components.GlassBadgeTone
+import com.example.ui.components.GlassButton
+import com.example.ui.components.GlassButtonVariant
+import com.example.ui.components.GlassDock
+import com.example.ui.components.GlassInput
 import com.example.ui.components.HowDidItGoDialog
 import com.example.ui.components.PaymentStubDialog
 import com.example.ui.components.RatingStubDialog
@@ -116,6 +122,7 @@ import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.BorderStroke
 import com.example.ui.theme.DeepIndigo
 import com.example.ui.theme.DeepIndigoContainer
+import com.example.ui.theme.GlassContentBackdropBox
 import com.example.ui.theme.SoftOrange
 import com.example.ui.theme.SoftOrangeContainer
 import com.example.ui.theme.StatusGreen
@@ -204,7 +211,9 @@ fun CustomerHomeScreen(
     var showRatingDialog by remember { mutableStateOf(false) }
     var currentNavTab by remember { mutableStateOf("home") }
 
-    val pendingRequests = activeRequests.filter { it.status in listOf("SEARCHING", "ACCEPTED", "IN_PROGRESS") }
+    val pendingRequests = activeRequests.filter { 
+        it.status.uppercase() in listOf("SEARCHING", "ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS") 
+    }
     val pastBookings = activeRequests.filter { it.status == "COMPLETED" }
 
     val categoriesToDisplay = remember(searchQuery, showAllCategories, language) {
@@ -320,9 +329,10 @@ fun CustomerHomeScreen(
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
+            GlassContentBackdropBox(modifier = Modifier.fillMaxSize()) {
             when (currentNavTab) {
                 "bookings" -> {
-                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding(), bottom = 90.dp)) {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
                         CustomerBookingsView(
                             allRequests = activeRequests,
                             language = language,
@@ -333,7 +343,7 @@ fun CustomerHomeScreen(
                     }
                 }
                 "help" -> {
-                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding(), bottom = 90.dp)) {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
                         CustomerHelpSupportView(
                             language = language,
                             onReportIssue = { category, description ->
@@ -343,7 +353,7 @@ fun CustomerHomeScreen(
                     }
                 }
                 "profile" -> {
-                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding(), bottom = 90.dp)) {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
                         CustomerProfileView(
                             user = user,
                             language = language,
@@ -433,68 +443,74 @@ fun CustomerHomeScreen(
                             }
                         }
 
-                        // Section 1: Location header (Location • مقام)
+            // Section 1: Location selector bar (clean, single-purpose — no dead duplicate search icon)
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlassCard(
-                            shape = RoundedCornerShape(20.dp),
-                            backgroundColor = Color.White.copy(alpha = 0.50f),
-                            elevation = 4.dp,
+                            shape = RoundedCornerShape(18.dp),
+                            backgroundColor = Color.White.copy(alpha = 0.72f),
+                            elevation = 5.dp,
                             borderBrush = AppleGlassSpecularBorder
                         )
                         .clickable { showLocationDialog = true }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = Strings.get("city_area", language),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF64748B)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isGpsDetected) {
-                                Icon(
-                                    imageVector = Icons.Default.MyLocation,
-                                    contentDescription = "GPS Active",
-                                    tint = StatusGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DeepIndigo.copy(alpha = 0.10f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isGpsDetected) Icons.Default.MyLocation else Icons.Default.LocationOn,
+                                contentDescription = "Location",
+                                tint = if (isGpsDetected) StatusGreen else DeepIndigo,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = Strings.get("city_area", language),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF64748B)
+                            )
                             Text(
                                 text = selectedLocation.ifBlank { if (language == AppLanguage.URDU) "مقام منتخب کریں" else "Select location" },
-                                fontSize = 15.5.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = "Change Location",
-                                tint = DeepIndigo,
-                                modifier = Modifier.size(20.dp)
+                                color = Color(0xFF0F172A),
+                                maxLines = 1
                             )
                         }
                     }
 
-                    // Frosted Search Pill
-                    Box(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.60f))
-                            .border(0.5.dp, AppleGlassSpecularBorder, CircleShape),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DeepIndigo.copy(alpha = 0.08f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
+                        Text(
+                            text = if (language == AppLanguage.URDU) "تبدیل کریں" else "Change",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DeepIndigo
+                        )
                         Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = "Change Location",
                             tint = DeepIndigo,
                             modifier = Modifier.size(18.dp)
                         )
@@ -502,55 +518,143 @@ fun CustomerHomeScreen(
                 }
             }
 
-            // Apple-style Liquid Glass Search Bar
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .liquidGlassPill(
-                            shape = RoundedCornerShape(18.dp),
-                            backgroundColor = Color.White.copy(alpha = 0.55f),
-                            borderBrush = AppleGlassSpecularBorder
-                        )
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+            // Active Live Booking Banner — promoted above the fold whenever a request is active
+            if (pendingRequests.isNotEmpty()) {
+                val req = pendingRequests.first()
+                val isTrackable = req.status.uppercase() in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassCard(
+                                shape = RoundedCornerShape(20.dp),
+                                backgroundColor = Color.White.copy(alpha = 0.78f),
+                                elevation = 7.dp,
+                                borderBrush = Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.95f),
+                                        SoftOrange.copy(alpha = 0.35f)
+                                    )
+                                )
+                            )
+                            .clickable {
+                                if (isTrackable) onOpenLiveTracking(req) else onOpenRequestDetails(req.id)
+                            }
+                            .testTag("active_request_banner")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = DeepIndigo,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                fontSize = 15.sp,
-                                color = Color(0xFF0F172A),
-                                fontWeight = FontWeight.Medium
-                            ),
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("customer_search_bar"),
-                            decorationBox = { innerTextField ->
-                                if (searchQuery.isBlank()) {
-                                    Text(
-                                        text = Strings.get("search_hint", language),
-                                        color = Color(0xFF64748B),
-                                        fontSize = 15.sp
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(SoftOrange.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(SoftOrange.copy(alpha = pulseAlpha))
                                     )
                                 }
-                                innerTextField()
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column {
+                                    Text(
+                                        text = Strings.get("active_requests_header", language),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F172A)
+                                    )
+                                    Text(
+                                        text = when (req.status.uppercase()) {
+                                            "SEARCHING" -> if (language == AppLanguage.URDU) "قریبی ماہرین تلاش کیے جا رہے ہیں..." else "Finding providers near you..."
+                                            "ACCEPTED" -> if (language == AppLanguage.URDU) "${req.selectedProviderName ?: "کاریگر"} نے قبول کر لیا" else "Accepted by ${req.selectedProviderName ?: "Pro"}"
+                                            "ON_THE_WAY" -> if (language == AppLanguage.URDU) "${req.selectedProviderName ?: "کاریگر"} راستے میں ہے" else "${req.selectedProviderName ?: "Provider"} is on the way"
+                                            "ARRIVED" -> if (language == AppLanguage.URDU) "${req.selectedProviderName ?: "کاریگر"} پہنچ چکا ہے" else "${req.selectedProviderName ?: "Provider"} has arrived"
+                                            "IN_PROGRESS" -> if (language == AppLanguage.URDU) "کام جاری ہے" else "Work in progress"
+                                            else -> req.serviceTitle
+                                        },
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF475569),
+                                        maxLines = 1
+                                    )
+                                }
                             }
-                        )
-                        if (searchQuery.isNotBlank()) {
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isTrackable) SoftOrange else DeepIndigo.copy(alpha = 0.10f)
+                                    )
+                                    .border(
+                                        0.75.dp,
+                                        if (isTrackable) SolidColor(Color.White.copy(alpha = 0.35f)) else AppleGlassSpecularBorder,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .appleSpringPress(
+                                        onClick = {
+                                            if (isTrackable) onOpenLiveTracking(req) else onOpenRequestDetails(req.id)
+                                        }
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                                    .testTag("track_active_request_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isTrackable) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (language == AppLanguage.URDU) "لائیو ٹریکنگ" else "Track Live",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    } else {
+                                        Text(
+                                            text = Strings.get("view_progress", language),
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DeepIndigo
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Glassy UI Optical Search Bar (fills on focus without harsh borders)
+            item {
+                GlassInput(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = Strings.get("search_hint", language),
+                    modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = Icons.Default.Search,
+                    textFieldTestTag = "customer_search_bar",
+                    trailingIcon = if (searchQuery.isNotBlank()) {
+                        {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Clear search",
@@ -560,94 +664,52 @@ fun CustomerHomeScreen(
                                     .clickable { searchQuery = "" }
                             )
                         }
-                    }
-                }
+                    } else null
+                )
             }
 
-            // Section 2: Apple Liquid Glass Hero Card ("Need help today?")
+            // Section 2: Focused Action Card (no marketing eyebrow badge — heading carries its own weight)
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlassCard(
-                            shape = RoundedCornerShape(26.dp),
-                            backgroundColor = Color.White.copy(alpha = 0.50f),
+                            shape = RoundedCornerShape(24.dp),
+                            backgroundColor = Color.White.copy(alpha = 0.74f),
                             elevation = 8.dp,
                             borderBrush = AppleGlassSpecularBorder
                         )
                         .clickable { onStartNewRequest(null) }
-                        .padding(22.dp)
+                        .padding(20.dp)
                         .testTag("request_service_hero_card")
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF0EA5E9).copy(alpha = 0.16f))
-                                    .border(0.5.dp, Color(0xFF0EA5E9).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF0EA5E9))
-                                    )
-                                    Text(
-                                        text = if (language == AppLanguage.URDU) "250+ تصدیق شدہ ماہر کاریگر" else "250+ Vetted Professionals",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0284C7),
-                                        letterSpacing = 0.3.sp
-                                    )
-                                }
-                            }
-                        }
-
                         Text(
-                            text = if (language == AppLanguage.URDU) "کیا آج گھریلو مدد درکار ہے؟" else "Need help today?",
-                            fontSize = 24.sp,
+                            text = if (language == AppLanguage.URDU) "کیا آج گھریلو مدد درکار ہے؟" else "Need help at home?",
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF0F172A),
-                            letterSpacing = (-0.6).sp
+                            letterSpacing = (-0.5).sp
                         )
                         Text(
-                            text = if (language == AppLanguage.URDU) "پلمبنگ، الیکٹریشن، صفائی اور دیگر خدمات فوری حاصل کریں" else "Book trusted plumbers, electricians, cleaners & more in minutes.",
-                            fontSize = 13.5.sp,
-                            color = Color(0xFF334155),
+                            text = if (language == AppLanguage.URDU) "اپنا بجٹ بتائیں، قریبی کاریگروں کی پیشکشیں دیکھیں اور بہترین منتخب کریں" else "Post a job, set your budget, and pick a verified local pro.",
+                            fontSize = 14.sp,
+                            color = Color(0xFF475569),
                             fontWeight = FontWeight.Normal,
-                            lineHeight = 19.sp
+                            lineHeight = 20.sp
                         )
 
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        // Apple-style vibrant CTA pill button with spring press & glass border
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(0xFF4F46E5),
-                                            Color(0xFF4338CA)
-                                        )
-                                    )
-                                )
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                                .appleSpringPress(onClick = { onStartNewRequest(null) })
-                                .padding(horizontal = 20.dp, vertical = 12.dp)
-                                .testTag("hero_request_service_btn")
+                        // Glassy UI Prominent Blue Slab Button
+                        GlassButton(
+                            onClick = { onStartNewRequest(null) },
+                            variant = GlassButtonVariant.PROMINENT,
+                            shape = RoundedCornerShape(15.dp),
+                            modifier = Modifier.testTag("hero_request_service_btn")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -655,12 +717,12 @@ fun CustomerHomeScreen(
                             ) {
                                 Text(
                                     text = Strings.get("request_service_cta", language),
-                                    fontSize = 13.5.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     letterSpacing = (-0.1).sp
                                 )
-                                Text(text = "→", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                Text(text = "→", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -685,24 +747,22 @@ fun CustomerHomeScreen(
 
                         Text(
                             text = if (showAllCategories) Strings.get("show_less", language) else Strings.get("view_all", language),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = DeepIndigo,
-                            letterSpacing = 0.8.sp,
                             modifier = Modifier
                                 .clickable { showAllCategories = !showAllCategories }
-                                .padding(vertical = 4.dp, horizontal = 6.dp)
+                                .padding(vertical = 6.dp, horizontal = 8.dp)
                         )
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // 3-Column Grid matching Design HTML exactly
                     val chunked = categoriesToDisplay.chunked(3)
                     chunked.forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowItems.forEach { item ->
                                 ProfessionalCategoryCard(
@@ -712,136 +772,11 @@ fun CustomerHomeScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            // Filler if row has fewer than 3 items
                             for (i in 0 until (3 - rowItems.size)) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                }
-            }
-
-            // Section 4: Active Request Banner
-            if (pendingRequests.isNotEmpty()) {
-                val req = pendingRequests.first()
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassCard(
-                                shape = RoundedCornerShape(20.dp),
-                                backgroundColor = Color.White.copy(alpha = 0.52f),
-                                elevation = 6.dp,
-                                borderBrush = AppleGlassSpecularBorder
-                            )
-                            .clickable { onOpenRequestDetails(req.id) }
-                            .testTag("active_request_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                // Orange left vertical accent bar
-                                Box(
-                                    modifier = Modifier
-                                        .width(4.dp)
-                                        .height(38.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(SoftOrange)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                // Pulsing dot
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(SoftOrange.copy(alpha = pulseAlpha))
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                Column {
-                                    Text(
-                                        text = Strings.get("active_requests_header", language),
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F172A)
-                                    )
-                                    Text(
-                                        text = when (req.status) {
-                                            "SEARCHING" -> if (language == AppLanguage.URDU) "قریبی ماہرین تلاش کیے جا رہے ہیں..." else "Finding providers near you..."
-                                            "ACCEPTED" -> if (language == AppLanguage.URDU) "${req.selectedProviderName ?: "کاریگر"} نے قبول کر لیا" else "Accepted by ${req.selectedProviderName ?: "Pro"}"
-                                            else -> req.serviceTitle
-                                        },
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFF475569),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-
-                            val isTrackable = req.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isTrackable)
-                                            Brush.linearGradient(listOf(Color(0xFFEA580C), Color(0xFFC2410C)))
-                                        else
-                                            Brush.linearGradient(listOf(Color.White.copy(alpha = 0.70f), Color.White.copy(alpha = 0.40f)))
-                                    )
-                                    .border(
-                                        0.75.dp,
-                                        if (isTrackable) SolidColor(Color.White.copy(alpha = 0.35f)) else AppleGlassSpecularBorder,
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .appleSpringPress(
-                                        onClick = {
-                                            if (isTrackable) {
-                                                onOpenLiveTracking(req)
-                                            } else {
-                                                onOpenRequestDetails(req.id)
-                                            }
-                                        }
-                                    )
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    .testTag("track_active_request_btn"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (isTrackable) {
-                                        Icon(
-                                            imageVector = Icons.Default.LocationOn,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (language == AppLanguage.URDU) "لائیو ٹریکنگ" else "Track Live",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                    } else {
-                                        Text(
-                                            text = Strings.get("view_progress", language),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0F172A)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
@@ -905,9 +840,10 @@ fun CustomerHomeScreen(
             }
         }
     }
-}
+    }
+    }
 
-            // Apple-Style Floating Liquid Glass Dock
+            // Glassy UI Floating Bottom Navigation Dock with Live Backdrop Blur & Refraction
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -915,60 +851,31 @@ fun CustomerHomeScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(
-                            elevation = 12.dp,
-                            shape = RoundedCornerShape(28.dp),
-                            spotColor = Color(0x280F172A),
-                            ambientColor = Color(0x140F172A)
-                        )
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Color.White.copy(alpha = 0.44f))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.45f),
-                                    Color.White.copy(alpha = 0.08f)
-                                ),
-                                start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                                end = androidx.compose.ui.geometry.Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                            )
-                        )
-                        .border(0.85.dp, AppleGlassSpecularBorder, RoundedCornerShape(28.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProfessionalBottomNavItem(
-                            icon = Icons.Default.Home,
-                            label = if (language == AppLanguage.URDU) "ہوم" else "Home",
-                            isActive = currentNavTab == "home",
-                            onClick = { currentNavTab = "home" }
-                        )
-                        ProfessionalBottomNavItem(
-                            icon = Icons.Default.Assignment,
-                            label = if (language == AppLanguage.URDU) "بکنگز" else "Bookings",
-                            isActive = currentNavTab == "bookings",
-                            onClick = { currentNavTab = "bookings" }
-                        )
-                        ProfessionalBottomNavItem(
-                            icon = Icons.AutoMirrored.Filled.HelpOutline,
-                            label = if (language == AppLanguage.URDU) "مدد" else "Help",
-                            isActive = currentNavTab == "help",
-                            onClick = { currentNavTab = "help" }
-                        )
-                        ProfessionalBottomNavItem(
-                            icon = Icons.Default.Person,
-                            label = if (language == AppLanguage.URDU) "پروفائل" else "Profile",
-                            isActive = currentNavTab == "profile",
-                            onClick = { currentNavTab = "profile" }
-                        )
-                    }
+                GlassDock(shape = RoundedCornerShape(28.dp)) {
+                    ProfessionalBottomNavItem(
+                        icon = Icons.Default.Home,
+                        label = if (language == AppLanguage.URDU) "ہوم" else "Home",
+                        isActive = currentNavTab == "home",
+                        onClick = { currentNavTab = "home" }
+                    )
+                    ProfessionalBottomNavItem(
+                        icon = Icons.Default.Assignment,
+                        label = if (language == AppLanguage.URDU) "بکنگز" else "Bookings",
+                        isActive = currentNavTab == "bookings",
+                        onClick = { currentNavTab = "bookings" }
+                    )
+                    ProfessionalBottomNavItem(
+                        icon = Icons.AutoMirrored.Filled.HelpOutline,
+                        label = if (language == AppLanguage.URDU) "مدد" else "Help",
+                        isActive = currentNavTab == "help",
+                        onClick = { currentNavTab = "help" }
+                    )
+                    ProfessionalBottomNavItem(
+                        icon = Icons.Default.Person,
+                        label = if (language == AppLanguage.URDU) "پروفائل" else "Profile",
+                        isActive = currentNavTab == "profile",
+                        onClick = { currentNavTab = "profile" }
+                    )
                 }
             }
         }
@@ -978,10 +885,10 @@ fun CustomerHomeScreen(
 
 fun getCategoryVectorIcon(id: String): ImageVector {
     return when (id.lowercase()) {
-        "laundry" -> Icons.Default.Iron
+        "dry_cleaning", "laundry" -> Icons.Default.Iron
         "cleaning" -> Icons.Default.CleaningServices
-        "ac" -> Icons.Default.Thermostat
-        "car" -> Icons.Default.DirectionsCar
+        "ac_repair", "ac" -> Icons.Default.Thermostat
+        "car_care", "car" -> Icons.Default.DirectionsCar
         "plumbing" -> Icons.Default.Plumbing
         "electrical" -> Icons.Default.ElectricBolt
         "painting" -> Icons.Default.FormatPaint
@@ -990,15 +897,11 @@ fun getCategoryVectorIcon(id: String): ImageVector {
 }
 
 fun getCategoryTint(id: String): Color {
+    // Cohesive 3-tone architectural palette: Cobalt Azure, Craftsman Terracotta, Deep Slate Teal
     return when (id.lowercase()) {
-        "laundry" -> Color(0xFF4F46E5)   // Apple Iris Sapphire
-        "cleaning" -> Color(0xFF10B981)  // Apple System Emerald
-        "ac" -> Color(0xFF0EA5E9)        // Apple Cerulean Sky
-        "car" -> Color(0xFF6366F1)       // Apple Royal Indigo
-        "plumbing" -> Color(0xFF2563EB)  // Apple Deep Cobalt
-        "electrical" -> Color(0xFFD97706)// Apple Warm Champagne Amber
-        "painting" -> Color(0xFF8B5CF6)  // Apple Radiant Violet
-        else -> Color(0xFF4F46E5)        // Apple Iris Sapphire
+        "dry_cleaning", "laundry", "electrical", "carpentry" -> Color(0xFFE05324)  // Craftsman Terracotta
+        "cleaning", "painting" -> Color(0xFF0F766E)                                // Deep Slate Teal
+        else -> Color(0xFF0067D9)                                                  // Cobalt Azure
     }
 }
 
@@ -1012,9 +915,9 @@ fun ProfessionalCategoryCard(
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isPressed) 0.94f else 1f,
+        targetValue = if (isPressed) 0.965f else 1f,
         animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
             stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
         ),
         label = "category_card_press"
@@ -1026,25 +929,12 @@ fun ProfessionalCategoryCard(
     Box(
         modifier = modifier
             .scale(scale)
-            .shadow(
+            .liquidGlassCard(
+                shape = RoundedCornerShape(20.dp),
+                backgroundColor = Color.White.copy(alpha = 0.72f),
                 elevation = if (isPressed) 2.dp else 5.dp,
-                shape = RoundedCornerShape(22.dp),
-                spotColor = Color(0x1A1E293B),
-                ambientColor = Color(0x0E1E293B)
+                borderBrush = AppleGlassSpecularBorder
             )
-            .clip(RoundedCornerShape(22.dp))
-            .background(Color.White.copy(alpha = 0.46f))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.40f),
-                        Color.White.copy(alpha = 0.05f)
-                    ),
-                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                    end = androidx.compose.ui.geometry.Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                )
-            )
-            .border(0.85.dp, AppleGlassSpecularBorder, RoundedCornerShape(22.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -1115,49 +1005,40 @@ fun ProfessionalBottomNavItem(
     isActive: Boolean,
     onClick: () -> Unit
 ) {
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isActive) 1.08f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessLow
-        ),
-        label = "tab_bounce"
-    )
-
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .height(48.dp)
+            .clip(RoundedCornerShape(18.dp))
             .then(
                 if (isActive) {
                     Modifier
                         .background(com.example.ui.theme.AppleIrisPrimary.copy(alpha = 0.12f))
-                        .border(0.75.dp, com.example.ui.theme.AppleIrisPrimary.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                        .border(0.75.dp, com.example.ui.theme.AppleIrisPrimary.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
                 } else Modifier
             )
             .clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null
             ) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (isActive) com.example.ui.theme.AppleIrisPrimary else Color(0xFF64748B),
-                modifier = Modifier
-                    .size(22.dp)
-                    .scale(scale)
+                tint = if (isActive) com.example.ui.theme.AppleIrisPrimary else Color(0xFF475569),
+                modifier = Modifier.size(21.dp)
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
                 fontSize = 11.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                color = if (isActive) com.example.ui.theme.AppleIrisPrimary else Color(0xFF64748B),
+                color = if (isActive) com.example.ui.theme.AppleIrisPrimary else Color(0xFF475569),
                 letterSpacing = (-0.1).sp
             )
         }
@@ -1228,22 +1109,20 @@ fun CustomerHelpSupportView(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(BackgroundLight)
-            .padding(16.dp)
             .testTag("customer_help_screen")
             .testTag("customer_help_view"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Header Banner Card
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassCard(shape = RoundedCornerShape(22.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(

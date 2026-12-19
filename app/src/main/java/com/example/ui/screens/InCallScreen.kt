@@ -228,7 +228,7 @@ fun InCallScreen(
                             .background(Color(0xFF34C759)) // Apple System Green
                     )
                     Text(
-                        text = "FaceTime Audio",
+                        text = "HomEase HD Audio",
                         color = Color.White.copy(alpha = 0.9f),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold

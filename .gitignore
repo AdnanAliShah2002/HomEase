@@ -21,3 +21,4 @@ brag-output/
 brag-output-reel/
 node_modules/
 *.db*
+app/google-services.json

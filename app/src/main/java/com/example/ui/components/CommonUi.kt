@@ -56,8 +56,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.UserRole
+import com.example.ui.theme.AppleGlassSpecularBorder
 import com.example.ui.theme.BorderStroke
 import com.example.ui.theme.DeepIndigo
+import com.example.ui.theme.glassLiveBackdropBlur
 import com.example.ui.theme.DeepIndigoContainer
 import com.example.ui.theme.SoftOrange
 import com.example.ui.theme.SoftOrangeContainer
@@ -159,89 +161,77 @@ fun HomEaseTopBar(
     onOpenProfile: (() -> Unit)? = null,
     onOpenGlassLab: (() -> Unit)? = null
 ) {
-    Surface(
-        color = Color.White.copy(alpha = 0.55f),
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .border(
-                0.75.dp,
-                com.example.ui.theme.AppleGlassSpecularBorder,
-                RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
-            ),
-        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-        shadowElevation = 3.dp
+            .glassLiveBackdropBlur(
+                shape = androidx.compose.ui.graphics.RectangleShape,
+                blurRadius = 38f,
+                refractionHeight = 0f,
+                refractionAmount = 0f,
+                chromaticAberration = 0f,
+                cornerRadiusDp = 0.dp,
+                backgroundColor = Color.White.copy(alpha = 0.62f),
+                borderBrush = Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)),
+                borderWidth = 0.dp,
+                elevation = 0.dp
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            HomeaseHeaderLogo(markSize = 34.dp)
+            HomeaseHeaderLogo(markSize = 32.dp)
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Apple-style Language Toggle Frosted Pill
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Clean Language Toggle Glass Pill (accessible touch target)
                 Box(
                     modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.62f))
-                        .border(0.75.dp, com.example.ui.theme.AppleGlassSpecularBorder, RoundedCornerShape(16.dp))
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(Color.White.copy(alpha = 0.78f))
+                        .border(0.85.dp, AppleGlassSpecularBorder, RoundedCornerShape(19.dp))
                         .clickable { onToggleLanguage() }
-                        .padding(horizontal = 11.dp)
+                        .padding(horizontal = 14.dp)
                         .testTag("language_toggle"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (language == AppLanguage.ENGLISH) "EN" else "اردو",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF0F172A),
-                        letterSpacing = (-0.2).sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // Apple-style Frosted Profile Avatar
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.62f))
-                        .border(0.75.dp, com.example.ui.theme.AppleGlassSpecularBorder, CircleShape)
-                        .clickable(enabled = onOpenProfile != null) { onOpenProfile?.invoke() }
-                        .testTag("top_bar_profile_icon"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = userAvatar ?: "👤",
-                        fontSize = 15.sp
+                        letterSpacing = (-0.1).sp
                     )
                 }
 
                 if (showRoleSwitcher) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    // Apple-style Role Switcher Frosted Pill
+                    // Clean Role Switcher Glass Pill (User / Pro)
                     Box(
                         modifier = Modifier
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(19.dp))
                             .background(
-                                if (currentRole == UserRole.PROVIDER) Color(0xFF0F172A).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.62f)
+                                if (currentRole == UserRole.PROVIDER) Color(0xFF0F172A).copy(alpha = 0.90f)
+                                else Color.White.copy(alpha = 0.78f)
                             )
                             .border(
-                                width = 0.75.dp,
+                                width = 0.85.dp,
                                 brush = if (currentRole == UserRole.PROVIDER)
-                                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.05f)))
+                                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.08f)))
                                 else
-                                    com.example.ui.theme.AppleGlassSpecularBorder,
-                                shape = RoundedCornerShape(16.dp)
+                                    AppleGlassSpecularBorder,
+                                shape = RoundedCornerShape(19.dp)
                             )
                             .clickable { onToggleRole() }
-                            .padding(horizontal = 10.dp)
+                            .padding(horizontal = 13.dp)
                             .testTag("role_switcher"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -249,42 +239,32 @@ fun HomEaseTopBar(
                             Icon(
                                 imageVector = if (currentRole == UserRole.PROVIDER) Icons.Default.Handyman else Icons.Default.Home,
                                 contentDescription = if (currentRole == UserRole.PROVIDER) "Switch to Customer" else "Switch to Provider",
-                                tint = if (currentRole == UserRole.PROVIDER) Color.White else Color(0xFF1C1C1E),
-                                modifier = Modifier.size(14.dp)
+                                tint = if (currentRole == UserRole.PROVIDER) Color.White else Color(0xFF0F172A),
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (currentRole == UserRole.PROVIDER) "Pro" else "User",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (currentRole == UserRole.PROVIDER) Color.White else Color(0xFF1C1C1E)
+                                text = if (currentRole == UserRole.PROVIDER) {
+                                    if (language == AppLanguage.URDU) "کاریگر" else "Pro"
+                                } else {
+                                    if (language == AppLanguage.URDU) "صارف" else "Customer"
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (currentRole == UserRole.PROVIDER) Color.White else Color(0xFF0F172A)
                             )
                         }
                     }
                 }
-
-                onLogout?.let { logoutAction ->
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFFEBEA))
-                            .border(0.5.dp, Color(0x20FF3B30), CircleShape)
-                            .clickable { logoutAction() }
-                            .testTag("logout_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "Logout",
-                            tint = Color(0xFFFF3B30),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
             }
         }
+        // Subtle hairline bottom border separating the floating glass bar from scrolled content
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.75.dp)
+                .background(Color(0x140F172A))
+        )
     }
 }
 

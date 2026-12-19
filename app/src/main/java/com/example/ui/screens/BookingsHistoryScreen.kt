@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.db.ServiceRequestEntity
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
+import com.example.ui.components.GlassSegmentedControl
 import com.example.ui.components.JobDetailDialog
 import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.BorderStroke
@@ -64,6 +65,7 @@ import com.example.ui.theme.StatusGreenContainer
 import com.example.ui.theme.StatusYellowContainer
 import com.example.ui.theme.TextSlate
 import com.example.ui.theme.TextSlateMuted
+import com.example.ui.theme.liquidGlassCard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -94,47 +96,20 @@ fun CustomerBookingsView(
     val activeRequests = allRequests.filter { it.status != "COMPLETED" && it.status != "CANCELLED" }
     val pastRequests = allRequests.filter { it.status == "COMPLETED" }
 
-    Column(modifier = Modifier.fillMaxSize().background(BackgroundLight)) {
-        // Tab Row: Active / Past
-        TabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = Color.White,
-            contentColor = DeepIndigo,
-            indicator = { tabPositions ->
-                TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                    color = DeepIndigo,
-                    height = 3.dp
-                )
-            }
-        ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = {
-                    Text(
-                        text = "${Strings.get("tab_active", language)} (${activeRequests.size})",
-                        fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp
-                    )
-                },
-                modifier = Modifier.testTag("customer_tab_active")
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = {
-                    Text(
-                        text = "${Strings.get("tab_past", language)} (${pastRequests.size})",
-                        fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp
-                    )
-                },
-                modifier = Modifier.testTag("customer_tab_past")
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Glassy UI Segmented Control: Active / Past
+        GlassSegmentedControl(
+            items = listOf(
+                "${Strings.get("tab_active", language)} (${activeRequests.size})",
+                "${Strings.get("tab_past", language)} (${pastRequests.size})"
+            ),
+            selectedIndex = selectedTab,
+            onItemSelected = { selectedTab = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            itemTestTags = listOf("customer_tab_active", "customer_tab_past")
+        )
 
         if (selectedTab == 0) {
             // ACTIVE TAB
@@ -147,7 +122,8 @@ fun CustomerBookingsView(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(activeRequests, key = { it.id }) { req ->
@@ -171,7 +147,8 @@ fun CustomerBookingsView(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(pastRequests, key = { it.id }) { req ->
@@ -212,47 +189,20 @@ fun ProviderBookingsView(
     val pastJobs = allJobs.filter { it.status == "COMPLETED" }
     val totalEarnings = pastJobs.sumOf { if (it.agreedPriceRs > 0) it.agreedPriceRs else it.budgetRs }
 
-    Column(modifier = Modifier.fillMaxSize().background(BackgroundLight)) {
-        // Tab Row: Active / Past
-        TabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = Color.White,
-            contentColor = DeepIndigo,
-            indicator = { tabPositions ->
-                TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                    color = DeepIndigo,
-                    height = 3.dp
-                )
-            }
-        ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = {
-                    Text(
-                        text = "${Strings.get("tab_active", language)} (${activeJobs.size})",
-                        fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp
-                    )
-                },
-                modifier = Modifier.testTag("provider_tab_active")
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = {
-                    Text(
-                        text = "${Strings.get("tab_completed", language)} (${pastJobs.size})",
-                        fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp
-                    )
-                },
-                modifier = Modifier.testTag("provider_tab_past")
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Glassy UI Segmented Control: Active / Past
+        GlassSegmentedControl(
+            items = listOf(
+                "${Strings.get("tab_active", language)} (${activeJobs.size})",
+                "${Strings.get("tab_completed", language)} (${pastJobs.size})"
+            ),
+            selectedIndex = selectedTab,
+            onItemSelected = { selectedTab = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            itemTestTags = listOf("provider_tab_active", "provider_tab_past")
+        )
 
         if (selectedTab == 0) {
             // ACTIVE TAB FOR PROVIDER
@@ -265,7 +215,8 @@ fun ProviderBookingsView(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(activeJobs, key = { it.id }) { job ->
@@ -280,17 +231,17 @@ fun ProviderBookingsView(
         } else {
             // PAST TAB FOR PROVIDER
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // "X jobs completed" counter badge + total earnings motivator
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth().testTag("provider_completed_counter_badge"),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.5.dp, BorderStroke)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassCard(shape = RoundedCornerShape(20.dp))
+                            .testTag("provider_completed_counter_badge")
                     ) {
                         Row(
                             modifier = Modifier
@@ -377,16 +328,14 @@ fun CustomerActiveJobCard(
 ) {
     val isAwaitingRating = job.status == "AWAITING_CUSTOMER_CONFIRMATION"
 
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("customer_active_job_${job.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isAwaitingRating) Color(0xFFEFF6FF) else Color.White
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            width = if (isAwaitingRating) 2.dp else 1.dp,
-            color = if (isAwaitingRating) DeepIndigo else BorderStroke
-        )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassCard(
+                shape = RoundedCornerShape(20.dp),
+                backgroundColor = if (isAwaitingRating) Color(0xFFEFF6FF).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.52f)
+            )
+            .testTag("customer_active_job_${job.id}")
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             // Status Tag & Category
@@ -508,14 +457,12 @@ fun CustomerPastJobCard(
     val dateString = dateFormat.format(Date(job.completedAt ?: job.createdAt))
     val price = if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs
 
-    Card(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlassCard(shape = RoundedCornerShape(20.dp))
             .clickable { onClick() }
-            .testTag("customer_past_job_${job.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+            .testTag("customer_past_job_${job.id}")
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -598,19 +545,15 @@ fun ProviderActiveJobItemCard(
 ) {
     val isAwaitingRating = job.status == "AWAITING_CUSTOMER_CONFIRMATION"
 
-    Card(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlassCard(
+                shape = RoundedCornerShape(20.dp),
+                backgroundColor = if (isAwaitingRating) Color(0xFFFFFBEB).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.52f)
+            )
             .clickable { onClick() }
-            .testTag("provider_active_job_item_${job.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isAwaitingRating) Color(0xFFFFFBEB) else Color.White
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.5.dp,
-            color = if (isAwaitingRating) Color(0xFFF59E0B) else BorderStroke
-        )
+            .testTag("provider_active_job_item_${job.id}")
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -663,7 +606,7 @@ fun ProviderActiveJobItemCard(
                 color = DeepIndigo
             )
             Text(
-                text = "📍 ${job.fullAddress.ifBlank { job.cityArea }}",
+                text = job.fullAddress.ifBlank { job.cityArea },
                 fontSize = 12.sp,
                 color = TextSlateMuted
             )
@@ -684,14 +627,12 @@ fun ProviderPastJobCard(
     val dateString = dateFormat.format(Date(job.completedAt ?: job.createdAt))
     val price = if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs
 
-    Card(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlassCard(shape = RoundedCornerShape(20.dp))
             .clickable { onClick() }
-            .testTag("provider_past_job_${job.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+            .testTag("provider_past_job_${job.id}")
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(

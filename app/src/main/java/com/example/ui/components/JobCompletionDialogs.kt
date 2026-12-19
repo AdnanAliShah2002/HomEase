@@ -712,7 +712,7 @@ fun JobDetailDialog(
                         color = TextSlate
                     )
                     Text(
-                        text = "📍 ${job.fullAddress.ifBlank { job.cityArea }}",
+                        text = job.fullAddress.ifBlank { job.cityArea },
                         fontSize = 13.sp,
                         color = TextSlateMuted
                     )
@@ -731,7 +731,7 @@ fun JobDetailDialog(
                         color = TextSlate
                     )
                     Text(
-                        text = "📍 ${if (language == AppLanguage.URDU) "سروس کا مقام:" else "Service Location:"} ${job.fullAddress.ifBlank { job.cityArea }}",
+                        text = "${if (language == AppLanguage.URDU) "سروس کا مقام:" else "Service Location:"} ${job.fullAddress.ifBlank { job.cityArea }}",
                         fontSize = 13.sp,
                         color = TextSlateMuted
                     )

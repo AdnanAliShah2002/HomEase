@@ -154,9 +154,8 @@ fun CustomerProfileView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BackgroundLight)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp)
             .testTag("customer_profile_view")
     ) {
         // Top Header Card with Avatar & Name - centered, polished Apple Liquid Glass layout
@@ -587,9 +586,8 @@ fun ProviderProfileView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BackgroundLight)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp)
             .testTag("provider_profile_view")
     ) {
         // Provider Top Header with Avatar, Name, and Prominent Apple Rating / Completed Jobs

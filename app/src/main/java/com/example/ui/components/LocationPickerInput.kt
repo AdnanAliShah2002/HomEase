@@ -584,7 +584,7 @@ fun GeoapifySearchDialog(
                     if (results.isNotEmpty()) {
                         item {
                             Text(
-                                text = if (language == AppLanguage.URDU) "نتائج (Geoapify API)" else "Search Results (Geoapify)",
+                                text = if (language == AppLanguage.URDU) "تلاش کے نتائج" else "Search Results",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TextSlateMuted,

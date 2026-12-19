@@ -74,47 +74,61 @@ object LocationHelper {
         return reverseGeocode(context, rawLocation.latitude, rawLocation.longitude)
     }
 
-    private suspend fun fetchRawAndroidLocation(context: Context): Location? {
-        // Try Google Play Fused Location Provider first
-        val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-        val cancellationTokenSource = CancellationTokenSource()
+    suspend fun getRawLocation(context: Context): Location? {
+        if (!hasLocationPermission(context)) return null
+        if (!isLocationEnabled(context)) return null
+        return fetchRawAndroidLocation(context)
+    }
 
-        val fusedLocation = suspendCancellableCoroutine<Location?> { cont ->
-            try {
-                fusedClient.getCurrentLocation(
-                    Priority.PRIORITY_HIGH_ACCURACY,
-                    cancellationTokenSource.token
-                ).addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        if (cont.isActive) cont.resume(loc)
-                    } else {
-                        // Fallback to last location
+    private suspend fun fetchRawAndroidLocation(context: Context): Location? {
+        // 1. Check standard LocationManager first so mock/injected GPS and non-Play-Services devices are always fresh
+        val lmLocation = try {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            listOfNotNull(
+                locationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER),
+                locationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER),
+                locationManager?.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+            ).maxByOrNull { it.time }
+        } catch (_: Exception) {
+            null
+        }
+
+        // 2. Try Google Play Fused Location Provider (preferred on Play Services devices)
+        val fusedLocation = try {
+            val fusedClient = LocationServices.getFusedLocationProviderClient(context)
+            val cancellationTokenSource = CancellationTokenSource()
+
+            suspendCancellableCoroutine<Location?> { cont ->
+                try {
+                    fusedClient.getCurrentLocation(
+                        Priority.PRIORITY_HIGH_ACCURACY,
+                        cancellationTokenSource.token
+                    ).addOnSuccessListener { loc ->
+                        if (loc != null) {
+                            if (cont.isActive) cont.resume(loc)
+                        } else {
+                            fusedClient.lastLocation
+                                .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
+                                .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                        }
+                    }.addOnFailureListener {
                         fusedClient.lastLocation
                             .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
                             .addOnFailureListener { if (cont.isActive) cont.resume(null) }
                     }
-                }.addOnFailureListener {
-                    // Try last location
-                    fusedClient.lastLocation
-                        .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
-                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(null)
                 }
-            } catch (e: SecurityException) {
-                if (cont.isActive) cont.resume(null)
             }
+        } catch (_: Exception) {
+            null
         }
 
-        if (fusedLocation != null) return fusedLocation
-
-        // Fallback to standard LocationManager
-        return try {
-            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            val gps = locationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            val net = locationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val passive = locationManager?.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
-            gps ?: net ?: passive
-        } catch (e: SecurityException) {
-            null
+        return when {
+            fusedLocation != null && lmLocation != null ->
+                if (lmLocation.time >= fusedLocation.time) lmLocation else fusedLocation
+            fusedLocation != null -> fusedLocation
+            else -> lmLocation
         }
     }
 

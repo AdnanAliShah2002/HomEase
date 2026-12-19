@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
             val providerJobWonConfirmation by viewModel.providerJobWonConfirmation.collectAsStateWithLifecycle()
             val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
             val inAppMessageNotification by viewModel.inAppMessageNotification.collectAsStateWithLifecycle()
+            val sessionExpiredMessage by viewModel.sessionExpiredMessage.collectAsStateWithLifecycle()
 
             // Handle notification clicks once ViewModel is ready
             LaunchedEffectOnce(notifJobId) {
@@ -146,10 +147,10 @@ class MainActivity : ComponentActivity() {
                                 role = activeRole,
                                 isSignIn = isSignInMode,
                                 language = language,
-                                isLoading = isSendingOtp,
+                                isLoading = isSendingOtp || isVerifyingOtp,
                                 errorMessage = otpSendError,
                                 onBack = { viewModel.navigateBack() },
-                                onSendCode = { phone -> viewModel.onSendCode(phone) }
+                                onSendCode = { phone -> viewModel.onSendCode(phone, this@MainActivity) }
                             )
                         }
 
@@ -160,7 +161,7 @@ class MainActivity : ComponentActivity() {
                                 isLoading = isVerifyingOtp,
                                 errorMessage = otpVerifyError,
                                 onBack = { viewModel.navigateBack() },
-                                onResend = { viewModel.resendOtpCode() },
+                                onResend = { viewModel.resendOtpCode(this@MainActivity) },
                                 onVerified = { code -> viewModel.onOtpVerified(code) }
                             )
                         }
@@ -202,7 +203,14 @@ class MainActivity : ComponentActivity() {
                                 onToggleRole = { viewModel.toggleRole() },
                                 onToggleLanguage = { viewModel.toggleLanguage() },
                                 onStartNewRequest = { catId -> viewModel.startNewRequestFlow(catId) },
-                                onOpenRequestDetails = { reqId -> viewModel.openRequestDetails(reqId) },
+                                onOpenRequestDetails = { reqId ->
+                                    val target = customerRequests.firstOrNull { it.id == reqId }
+                                    if (target != null && target.status.uppercase() in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS")) {
+                                        viewModel.openLiveTracking(target)
+                                    } else {
+                                        viewModel.openRequestDetails(reqId)
+                                    }
+                                },
                                 onOpenLiveTracking = { job -> viewModel.openLiveTracking(job) },
                                 onSubmitRating = { jobId, rating, comment -> viewModel.submitCustomerRating(jobId, rating, comment) },
                                 onReportIssue = { jobId, category, description -> viewModel.reportCustomerIssue(jobId, category, description) },
@@ -288,6 +296,8 @@ class MainActivity : ComponentActivity() {
                                 ProviderJobAcceptScreen(
                                     job = pingJob,
                                     language = language,
+                                    providerLat = currentUser?.lat,
+                                    providerLng = currentUser?.lng,
                                     actionError = providerActionError,
                                     onDismissError = { viewModel.clearProviderActionError() },
                                     onAccept = { job -> viewModel.acceptJobAsProvider(job) },
@@ -379,6 +389,54 @@ class MainActivity : ComponentActivity() {
                             },
                             onDismiss = {
                                 viewModel.dismissInAppMessageNotification()
+                            }
+                        )
+                    }
+
+                    sessionExpiredMessage?.let { expiredMsg ->
+                        val isUrdu = language == AppLanguage.URDU
+                        AlertDialog(
+                            onDismissRequest = { /* Require explicit re-login */ },
+                            properties = DialogProperties(
+                                dismissOnBackPress = false,
+                                dismissOnClickOutside = false
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            containerColor = Color.White,
+                            title = {
+                                Text(
+                                    text = if (isUrdu) "سیشن ختم ہو گیا" else "Session Expired",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = Color(0xFF111827)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = if (isUrdu) {
+                                        "آپ کا سیشن ختم ہو گیا ہے۔ جاری رکھنے کے لیے براہ کرم دوبارہ سائن ان کریں۔"
+                                    } else {
+                                        expiredMsg
+                                    },
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    color = Color(0xFF4B5563)
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { viewModel.confirmSessionExpiredSignIn() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFEA580C),
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (isUrdu) "دوبارہ سائن ان کریں" else "Sign In Again",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         )
                     }

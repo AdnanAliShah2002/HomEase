@@ -94,26 +94,24 @@ fun HomeaseLogoMark(
 @Composable
 fun HomeaseHeaderLogo(
     modifier: Modifier = Modifier,
-    markSize: Dp = 36.dp
+    markSize: Dp = 32.dp
 ) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Apple-style squircle logo badge with specular border
         Box(
             modifier = Modifier
                 .size(markSize)
-                .shadow(elevation = 3.dp, shape = RoundedCornerShape(10.dp), spotColor = Color(0x1A007AFF))
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     androidx.compose.ui.graphics.Brush.linearGradient(
-                        colors = listOf(Color(0xFF007AFF), Color(0xFF0056B3))
+                        colors = listOf(Color(0xFF0067D9), Color(0xFF004FA8))
                     )
                 )
                 .border(
-                    0.5.dp,
-                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.4f),
+                    0.75.dp,
+                    Color.White.copy(alpha = 0.45f),
                     RoundedCornerShape(10.dp)
                 ),
             contentAlignment = Alignment.Center
@@ -121,36 +119,27 @@ fun HomeaseHeaderLogo(
             HomeaseLogoMark(
                 size = markSize * 0.72f,
                 primaryColor = Color.White,
-                accentColor = Color(0xFFFF9500),
-                doorColor = Color(0xFF0056B3)
+                accentColor = Color(0xFFE05324),
+                doorColor = Color(0xFF004FA8)
             )
         }
         Spacer(modifier = Modifier.width(8.dp))
-        Column(verticalArrangement = Arrangement.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Hom",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = com.example.ui.theme.AppleLabelPrimary,
-                    letterSpacing = (-0.5).sp,
-                    fontFamily = FontFamily.SansSerif
-                )
-                Text(
-                    text = "Ease",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
-                    color = com.example.ui.theme.AppleIrisPrimary,
-                    letterSpacing = (-0.5).sp,
-                    fontFamily = FontFamily.SansSerif
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "HOME SERVICES",
-                fontSize = 8.5.sp,
+                text = "Hom",
                 fontWeight = FontWeight.Bold,
-                color = com.example.ui.theme.AppleLabelSecondary,
-                letterSpacing = 0.8.sp
+                fontSize = 19.sp,
+                color = com.example.ui.theme.AppleLabelPrimary,
+                letterSpacing = (-0.5).sp,
+                fontFamily = FontFamily.SansSerif
+            )
+            Text(
+                text = "Ease",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 19.sp,
+                color = com.example.ui.theme.AppleIrisPrimary,
+                letterSpacing = (-0.5).sp,
+                fontFamily = FontFamily.SansSerif
             )
         }
     }

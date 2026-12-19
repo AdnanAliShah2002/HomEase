@@ -161,13 +161,13 @@ fun JobChatScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFE5E5EA)),
+                                    .background(Color(0xFF0067D9).copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = targetName.take(1).uppercase(Locale.getDefault()),
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF007AFF),
+                                    color = Color(0xFF0067D9),
                                     fontSize = 16.sp
                                 )
                             }
@@ -182,13 +182,13 @@ fun JobChatScreen(
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF34C759))
+                                            .background(Color(0xFF14A874))
                                     )
                                     Text(
                                         text = "$targetRole • Online",
@@ -207,7 +207,7 @@ fun JobChatScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
-                                tint = Color(0xFF007AFF)
+                                tint = Color(0xFF0067D9)
                             )
                         }
                     },
@@ -215,12 +215,12 @@ fun JobChatScreen(
                         FilledIconButton(
                             onClick = onStartCall,
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = Color(0xFF34C759),
+                                containerColor = Color(0xFF14A874),
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .padding(end = 8.dp)
-                                .size(38.dp)
+                                .size(42.dp)
                                 .testTag("chat_call_button")
                         ) {
                             Icon(
@@ -231,7 +231,7 @@ fun JobChatScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.White.copy(alpha = 0.88f)
+                        containerColor = Color.White.copy(alpha = 0.78f)
                     )
                 )
             }
@@ -241,14 +241,24 @@ fun JobChatScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                // Context Job Card (Apple Liquid Glass style)
+                val formattedStatus = when (job.status.uppercase()) {
+                    "ON_THE_WAY" -> if (language == AppLanguage.URDU) "راستے میں" else "On the way"
+                    "ARRIVED" -> if (language == AppLanguage.URDU) "پہنچ چکا ہے" else "Arrived"
+                    "IN_PROGRESS" -> if (language == AppLanguage.URDU) "کام جاری ہے" else "In progress"
+                    "ACCEPTED" -> if (language == AppLanguage.URDU) "قبول شدہ" else "Accepted"
+                    "AWAITING_CUSTOMER_CONFIRMATION" -> if (language == AppLanguage.URDU) "تصدیق کا انتظار" else "Pending confirmation"
+                    "COMPLETED" -> if (language == AppLanguage.URDU) "مکمل" else "Completed"
+                    else -> job.status.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
+                }
+
+                // Context Job Card (Glassy UI)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                         .liquidGlassCard(
                             shape = RoundedCornerShape(18.dp),
-                            backgroundColor = Color.White.copy(alpha = 0.85f),
+                            backgroundColor = Color.White.copy(alpha = 0.78f),
                             borderBrush = AppleGlassSpecularBorder
                         )
                 ) {
@@ -261,12 +271,13 @@ fun JobChatScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Handyman,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = Color(0xFF0067D9),
                             modifier = Modifier.size(18.dp)
                         )
                         Column {
@@ -278,23 +289,25 @@ fun JobChatScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Rs ${if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs} • ${job.status}",
+                                text = "Rs ${if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs} • $formattedStatus",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = Color(0xFF0067D9)
                             )
                         }
                     }
 
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(16.dp)
+                        color = Color(0xFF0067D9).copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = "Active Job #${job.id}",
+                            text = if (!job.remoteId.isNullOrBlank()) "#${job.remoteId.take(6).uppercase()}" else "#${job.id}",
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.Medium
+                            color = Color(0xFF0067D9),
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -324,26 +337,27 @@ fun JobChatScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    color = Color.White.copy(alpha = 0.78f),
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Filled.Person,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = Color(0xFF0067D9)
                                         )
                                     }
                                 }
                                 Text(
-                                    text = if (language == AppLanguage.URDU) "پیغامات یہاں ظاہر ہوں گے" else "Direct job chat with $targetName",
+                                    text = if (language == AppLanguage.URDU) "پیغامات یہاں ظاہر ہوں گے" else "Chat with $targetName",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF0F172A)
                                 )
                                 Text(
-                                    text = if (language == AppLanguage.URDU) "تیز رابطہ کے لیے نیچے دیے گئے فوری جوابات پر کلک کریں" else "Messages are synced in realtime via Supabase",
+                                    text = if (language == AppLanguage.URDU) "تیز رابطہ کے لیے نیچے دیے گئے فوری جوابات پر کلک کریں" else "Coordinate arrival time or job details here.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.outline
+                                    color = Color(0xFF475569)
                                 )
                             }
                         }
@@ -371,7 +385,7 @@ fun JobChatScreen(
                         modifier = Modifier
                             .liquidGlassPill(
                                 shape = RoundedCornerShape(18.dp),
-                                backgroundColor = Color.White.copy(alpha = 0.88f),
+                                backgroundColor = Color.White.copy(alpha = 0.80f),
                                 borderBrush = AppleGlassSpecularBorder
                             )
                             .appleSpringPress {
@@ -384,21 +398,21 @@ fun JobChatScreen(
                     ) {
                         Text(
                             text = reply,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF1C1C1E),
+                            color = Color(0xFF0F172A),
                             fontWeight = FontWeight.Medium
                         )
                     }
                 }
             }
 
-            // Bottom Input Bar (iOS iMessage liquid glass surface)
+            // Bottom Input Bar (Glassy UI surface)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.White.copy(alpha = 0.88f))
-                    .border(androidx.compose.foundation.BorderStroke(0.5.dp, AppleGlassSpecularBorder))
+                    .background(Color.White.copy(alpha = 0.82f))
+                    .border(androidx.compose.foundation.BorderStroke(0.75.dp, AppleGlassSpecularBorder))
             ) {
                 Row(
                     modifier = Modifier
@@ -412,9 +426,9 @@ fun JobChatScreen(
                         onValueChange = { textInput = it },
                         placeholder = {
                             Text(
-                                text = if (language == AppLanguage.URDU) "پیغام لکھیں..." else "iMessage",
+                                text = if (language == AppLanguage.URDU) "پیغام لکھیں..." else "Write a message...",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFF8E8E93)
+                                color = Color(0xFF64748B)
                             )
                         },
                         modifier = Modifier
@@ -422,12 +436,12 @@ fun JobChatScreen(
                             .testTag("chat_message_input"),
                         shape = RoundedCornerShape(22.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF007AFF),
-                            unfocusedBorderColor = Color(0x24000000),
-                            focusedContainerColor = Color(0xFFF2F2F7),
-                            unfocusedContainerColor = Color(0xFFF2F2F7),
-                            focusedTextColor = Color(0xFF1C1C1E),
-                            unfocusedTextColor = Color(0xFF1C1C1E)
+                            focusedBorderColor = Color(0xFF0067D9),
+                            unfocusedBorderColor = Color(0x1F0F172A),
+                            focusedContainerColor = Color.White.copy(alpha = 0.95f),
+                            unfocusedContainerColor = Color(0xFFF2F5FA),
+                            focusedTextColor = Color(0xFF0F172A),
+                            unfocusedTextColor = Color(0xFF0F172A)
                         ),
                         maxLines = 4
                     )
@@ -446,13 +460,13 @@ fun JobChatScreen(
                         },
                         enabled = textInput.isNotBlank(),
                         colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = if (textInput.isNotBlank()) Color(0xFF007AFF) else Color(0xFFE5E5EA),
-                            contentColor = if (textInput.isNotBlank()) Color.White else Color(0xFF8E8E93),
-                            disabledContainerColor = Color(0xFFE5E5EA),
-                            disabledContentColor = Color(0xFF8E8E93)
+                            containerColor = if (textInput.isNotBlank()) Color(0xFF0067D9) else Color(0xFFE2E8F0),
+                            contentColor = if (textInput.isNotBlank()) Color.White else Color(0xFF64748B),
+                            disabledContainerColor = Color(0xFFE2E8F0),
+                            disabledContentColor = Color(0xFF64748B)
                         ),
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(44.dp)
                             .appleSpringPress()
                             .testTag("chat_send_button")
                     ) {
@@ -481,15 +495,15 @@ fun MessageBubble(
     }
 
     val bubbleColor = if (isMine) {
-        Color(0xFF007AFF) // Apple System Blue
+        Color(0xFF0067D9) // HomEase Cobalt Azure
     } else {
-        Color(0xFFE9E9EB) // Apple iMessage gray
+        Color.White.copy(alpha = 0.88f) // Frosted glass incoming bubble
     }
 
     val textColor = if (isMine) {
         Color.White
     } else {
-        Color(0xFF1C1C1E)
+        Color(0xFF0F172A)
     }
 
     val timeColor = if (isMine) {

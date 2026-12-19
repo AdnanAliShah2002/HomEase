@@ -9,6 +9,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -46,6 +49,8 @@ class ProviderLocationService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private var locationCallback: LocationCallback? = null
+    private var androidLocationManager: LocationManager? = null
+    private var androidLocationListener: LocationListener? = null
 
     private var activeJobId: String = ""
     private var activeProviderId: String = ""
@@ -102,9 +107,28 @@ class ProviderLocationService : Service() {
     override fun onCreate() {
         super.onCreate()
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        androidLocationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         createNotificationChannel()
     }
 
+    private fun applyRealGpsLocation(loc: Location) {
+        if (!hasRealGps) {
+            hasRealGps = true
+            simulationJob?.cancel()
+            simulationJob = null
+            Log.d(TAG, "Real GPS acquired (${loc.latitude}, ${loc.longitude}) — simulation disabled")
+        }
+        currentLat = loc.latitude
+        currentLng = loc.longitude
+        currentBearing = if (loc.hasBearing()) {
+            loc.bearing.toDouble()
+        } else {
+            calculateBearing(currentLat, currentLng, destinationLat, destinationLng)
+        }
+        uploadLocation(currentLat, currentLng, currentBearing)
+    }
+
+    @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == ACTION_STOP) {
@@ -120,26 +144,30 @@ class ProviderLocationService : Service() {
             destinationLng = intent.getDoubleExtra(EXTRA_DEST_LNG, 74.3587)
             hasRealGps = false
 
-            // Try to use actual last-known GPS position instead of hardcoded offset
-            try {
-                fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        currentLat = loc.latitude
-                        currentLng = loc.longitude
-                        if (loc.hasBearing()) {
-                            currentBearing = loc.bearing.toDouble()
-                        } else {
-                            currentBearing = calculateBearing(currentLat, currentLng, destinationLat, destinationLng)
-                        }
-                        uploadLocation(currentLat, currentLng, currentBearing)
-                    }
-                }
-            } catch (_: SecurityException) {}
-
-            // Fallback initial position ~1.2km from destination (used until real GPS fires)
+            // Fallback initial position ~1.2km from destination (overridden immediately if real GPS is available)
             currentLat = destinationLat - 0.0110
             currentLng = destinationLng - 0.0090
             currentBearing = calculateBearing(currentLat, currentLng, destinationLat, destinationLng)
+
+            // 1. Check standard LocationManager last known GPS first (works on both Play Services & non-Play devices/emulators)
+            try {
+                val lmLoc = listOfNotNull(
+                    androidLocationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER),
+                    androidLocationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                ).maxByOrNull { it.time }
+                if (lmLoc != null) {
+                    applyRealGpsLocation(lmLoc)
+                }
+            } catch (_: Exception) {}
+
+            // 2. Also query FusedLocationProviderClient last location
+            try {
+                fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        applyRealGpsLocation(loc)
+                    }
+                }
+            } catch (_: Exception) {}
 
             startForegroundNotification()
             startLocationUpdates()
@@ -205,19 +233,7 @@ class ProviderLocationService : Service() {
         locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                // Cancel simulation on first real GPS update
-                if (!hasRealGps) {
-                    hasRealGps = true
-                    simulationJob?.cancel()
-                    simulationJob = null
-                    Log.d(TAG, "Real GPS acquired — simulation disabled")
-                }
-                currentLat = loc.latitude
-                currentLng = loc.longitude
-                if (loc.hasBearing()) {
-                    currentBearing = loc.bearing.toDouble()
-                }
-                uploadLocation(currentLat, currentLng, currentBearing)
+                applyRealGpsLocation(loc)
             }
         }
 
@@ -227,12 +243,33 @@ class ProviderLocationService : Service() {
                 locationCallback as LocationCallback,
                 Looper.getMainLooper()
             )
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Location permission missing or restricted: ${e.message}")
+        } catch (e: Exception) {
+            Log.w(TAG, "Fused location updates unavailable: ${e.message}")
         }
 
-        // Start fallback simulation in case emulator GPS is static or not moving
-        startSimulationProgress()
+        // Also register native LocationManager GPS listener so devices without Google Play Services stream real GPS
+        try {
+            val listener = LocationListener { loc ->
+                applyRealGpsLocation(loc)
+            }
+            androidLocationListener = listener
+            if (androidLocationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
+                androidLocationManager?.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    3000L,
+                    0f,
+                    listener,
+                    Looper.getMainLooper()
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "LocationManager GPS listener unavailable: ${e.message}")
+        }
+
+        // Only start fallback simulation if no real GPS was found yet
+        if (!hasRealGps) {
+            startSimulationProgress()
+        }
     }
 
     private fun startSimulationProgress() {
@@ -300,6 +337,10 @@ class ProviderLocationService : Service() {
             fusedLocationClient.removeLocationUpdates(it)
         }
         locationCallback = null
+        androidLocationListener?.let {
+            try { androidLocationManager?.removeUpdates(it) } catch (_: Exception) {}
+        }
+        androidLocationListener = null
         _isServiceRunning.value = false
         stopForeground(STOP_FOREGROUND_REMOVE)
     }

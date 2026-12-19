@@ -43,15 +43,15 @@ object Strings {
 
         // Phone Entry
         "phone_entry_title" to "Enter your phone number",
-        "phone_entry_sub" to "We will send a 4-digit verification code via WhatsApp",
+        "phone_entry_sub" to "We will send a 6-digit verification code via SMS",
         "phone_placeholder" to "3XX XXXXXXX",
-        "send_code" to "Send code via WhatsApp",
-        "sending_code" to "Sending code via WhatsApp...",
-        "whatsapp_notice" to "We will text a 4-digit verification code to this number via WhatsApp.",
+        "send_code" to "Send code via SMS",
+        "sending_code" to "Sending SMS code...",
+        "whatsapp_notice" to "We will send a 6-digit SMS verification code to this number.",
 
         // OTP
         "verify_number_title" to "Verify your number",
-        "verify_number_sub" to "Enter the 4-digit code sent to",
+        "verify_number_sub" to "Enter the 6-digit SMS code sent to",
         "verifying_code" to "Verifying code...",
         "resend_code" to "Resend code",
         "resend_code_cooldown" to "Resend in",
@@ -385,15 +385,15 @@ object Strings {
 
         // Phone Entry
         "phone_entry_title" to "اپنا فون نمبر درج کریں",
-        "phone_entry_sub" to "ہم واٹس ایپ کے ذریعے 4 ہندسوں کا تصدیقی کوڈ بھیجیں گے",
+        "phone_entry_sub" to "ہم ایس ایم ایس کے ذریعے 6 ہندسوں کا تصدیقی کوڈ بھیجیں گے",
         "phone_placeholder" to "3XX XXXXXXX",
-        "send_code" to "واٹس ایپ کے ذریعے کوڈ بھیجیں",
-        "sending_code" to "واٹس ایپ پر کوڈ بھیجا جا رہا ہے...",
-        "whatsapp_notice" to "ہم واٹس ایپ کے ذریعے 4 ہندسوں کا تصدیقی کوڈ بھیجیں گے۔",
+        "send_code" to "ایس ایم ایس کے ذریعے کوڈ بھیجیں",
+        "sending_code" to "ایس ایم ایس کوڈ بھیجا جا رہا ہے...",
+        "whatsapp_notice" to "ہم اس نمبر پر 6 ہندسوں کا ایس ایم ایس تصدیقی کوڈ بھیجیں گے۔",
 
         // OTP
         "verify_number_title" to "اپنا نمبر تصدیق کریں",
-        "verify_number_sub" to "بھیجا گیا 4 ہندسوں کا کوڈ درج کریں:",
+        "verify_number_sub" to "بھیجا گیا 6 ہندسوں کا ایس ایم ایس کوڈ درج کریں:",
         "verifying_code" to "کوڈ کی تصدیق ہو رہی ہے...",
         "resend_code" to "دوبارہ کوڈ بھیجیں",
         "resend_code_cooldown" to "دوبارہ بھیجیں",
