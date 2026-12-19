@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.NotificationManager
+import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,6 +16,8 @@ import com.example.data.model.HomeMemoryEngine
 import com.example.data.model.OfferRanker
 import com.example.data.remote.CategoryDetectionRemoteService
 import com.example.data.remote.CategoryDetectionResult
+import com.example.data.remote.HomEaseSupabaseClient
+import com.example.service.HomEaseFirebaseMessagingService
 import com.example.ui.screens.CustomerRequestFlowScreen
 import com.example.ui.screens.FindingProvidersView
 import com.example.ui.screens.SimplifiedJobPingCard
@@ -30,7 +34,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -533,5 +540,48 @@ class Phase5MarketplaceTests {
         assertTrue(gasNotice.contains("not an emergency service", ignoreCase = true))
         assertTrue(electricalNotice!!.contains("1122"))
         assertTrue(waterNotice!!.contains("not an emergency service", ignoreCase = true))
+    }
+
+    @Test
+    fun `final hardening rejects synthetic dev_token_ values and accepts genuine firebase tokens`() {
+        assertFalse(HomEaseSupabaseClient.isGenuineFcmToken(null))
+        assertFalse(HomEaseSupabaseClient.isGenuineFcmToken(""))
+        assertFalse(HomEaseSupabaseClient.isGenuineFcmToken("dev_token_1234567890abcdef"))
+        assertFalse(HomEaseSupabaseClient.isGenuineFcmToken("DEV_TOKEN_abcdef1234567890"))
+        assertFalse(HomEaseSupabaseClient.isGenuineFcmToken("short_token"))
+        assertFalse(HomEaseSupabaseClient.isGenuineFcmToken("fcm token with spaces 1234567890"))
+
+        val validFcmToken = "fK8nZ_R9Q2eP:APA91bH7yQ2nF8sKx0vJ4mW9zL3cV6bN1rT5uX8yP2qR7tW4sM9nK1vJ6xZ3cB8mN5pQ2rT7vW4yX"
+        assertTrue(HomEaseSupabaseClient.isGenuineFcmToken(validFcmToken))
+    }
+
+    @Test
+    fun `final hardening notification service registers channels and deduplicates foreground job alerts`() {
+        val context = RuntimeEnvironment.getApplication()
+        HomEaseFirebaseMessagingService.createNotificationChannels(context)
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNm = Shadows.shadowOf(nm)
+
+        assertNotNull(nm.getNotificationChannel(HomEaseFirebaseMessagingService.CHANNEL_JOB_PINGS))
+        assertNotNull(nm.getNotificationChannel(HomEaseFirebaseMessagingService.CHANNEL_OFFERS))
+        assertNotNull(nm.getNotificationChannel(HomEaseFirebaseMessagingService.CHANNEL_STATUS))
+        assertNotNull(nm.getNotificationChannel(HomEaseFirebaseMessagingService.CHANNEL_CHAT))
+
+        val service = Robolectric.setupService(HomEaseFirebaseMessagingService::class.java)
+        val msg = com.google.firebase.messaging.RemoteMessage.Builder("12345@fcm.googleapis.com")
+            .setMessageId("msg-p52-1")
+            .addData("type", "job_ping")
+            .addData("job_id", "aaaaaaaa-1111-4444-8888-222222222222")
+            .addData("event_id", "job_ping:aaaaaaaa-1111-4444-8888-222222222222")
+            .addData("service_title", "Kitchen Pipe Leak")
+            .build()
+
+        service.onMessageReceived(msg)
+        assertEquals(1, shadowNm.size())
+
+        // Duplicate event_id delivery must be ignored cleanly
+        service.onMessageReceived(msg)
+        assertEquals(1, shadowNm.size())
     }
 }

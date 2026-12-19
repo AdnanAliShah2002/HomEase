@@ -222,40 +222,63 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     val fcmToken: StateFlow<String> = _fcmToken.asStateFlow()
 
     /**
-     * Fetches real token from FirebaseMessaging.getInstance().token, caches it, and registers device.
+     * Fetches a genuine Firebase-issued FCM token and registers it for the active account.
+     * Never creates synthetic fallback tokens; Realtime and polling operate independently when GMS is absent.
      */
     fun fetchFcmTokenAndRegister() {
         try {
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                if (task.isSuccessful && !task.result.isNullOrBlank()) {
-                    val token = task.result
+                val token = if (task.isSuccessful) task.result?.trim().orEmpty() else ""
+                if (HomEaseSupabaseClient.isGenuineFcmToken(token)) {
                     val prefs = getApplication<Application>().getSharedPreferences("homease_prefs", android.content.Context.MODE_PRIVATE)
                     prefs.edit().putString("fcm_token", token).apply()
                     updateFcmToken(token)
+                } else {
+                    android.util.Log.d("HomeaseViewModel", "Genuine FCM token unavailable on this device/runtime; skipping push registration")
                 }
             }
         } catch (_: Exception) {
-            // Best effort if Google Play Services / Firebase is not initialized
+            // Google Play Services / Firebase Messaging unavailable; Realtime + RPC polling remain active
         }
     }
 
     fun updateFcmToken(token: String) {
-        _fcmToken.value = token
+        val cleanToken = token.trim()
+        if (!HomEaseSupabaseClient.isGenuineFcmToken(cleanToken)) return
+        _fcmToken.value = cleanToken
         viewModelScope.launch {
+            if (!supabaseClient.isAuthenticated()) return@launch
             val phone = _currentPhoneNumber.value
             val role = if (_activeRole.value == UserRole.PROVIDER) "provider" else "customer"
             if (phone.isNotBlank()) {
                 val user = _currentUser.value ?: repository.getUser(phone)
                 val categories = user?.categoriesCsv?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList()
-                val isOnline = user?.isOnline ?: true
+                val isOnline = if (role == "provider") (user?.isOnline ?: true) else true
                 supabaseClient.registerDeviceToken(
                     phone = phone,
                     role = role,
-                    fcmToken = token,
+                    fcmToken = cleanToken,
                     categories = categories,
                     isOnline = isOnline
                 )
             }
+        }
+    }
+
+    private fun unregisterActiveDeviceTokenAsync(
+        tokenSnapshot: String?,
+        accessTokenSnapshot: String?
+    ) {
+        val cleanToken = tokenSnapshot?.trim()?.takeIf { HomEaseSupabaseClient.isGenuineFcmToken(it) }
+        val cleanJwt = accessTokenSnapshot?.trim()?.takeIf { it.isNotBlank() && it != HomEaseSupabaseClient.SUPABASE_ANON_KEY }
+            ?: return
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                supabaseClient.unregisterDeviceToken(
+                    fcmToken = cleanToken,
+                    accessTokenSnapshot = cleanJwt
+                )
+            } catch (_: Exception) {}
         }
     }
 
@@ -267,9 +290,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             if (localJob == null && jobId.isNotBlank()) {
                 try {
                     val result = supabaseClient.getJobById(jobId)
-                    if (result.isSuccess) {
+                    if (result.isSuccess && result.getOrNull() != null) {
                         result.getOrNull()?.let { remoteObj ->
                             val entity = jsonToServiceRequestEntity(remoteObj)
+                            val localId = repository.syncRemoteJob(entity)
+                            localJob = entity.copy(id = localId)
+                        }
+                    } else if (notificationType == "job_ping") {
+                        // Unassigned providers fetch redacted job details via authorized eligibility RPC
+                        val openJobs = supabaseClient.getOpenJobs(null).getOrNull().orEmpty()
+                        val matched = openJobs.firstOrNull { it.optString("id") == jobId }
+                        if (matched != null) {
+                            val entity = jsonToServiceRequestEntity(matched)
                             val localId = repository.syncRemoteJob(entity)
                             localJob = entity.copy(id = localId)
                         }
@@ -510,15 +542,25 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
-        // Initialize token from SharedPreferences or generate stable local device token if FCM is unavailable
+        // Use only genuine cached Firebase tokens; purge any legacy synthetic dev_token_* entries
         val prefs = getApplication<Application>().getSharedPreferences("homease_prefs", android.content.Context.MODE_PRIVATE)
-        val existingToken = prefs.getString("fcm_token", null) ?: run {
-            val fallback = "dev_token_" + UUID.randomUUID().toString().replace("-", "").take(16)
-            prefs.edit().putString("fcm_token", fallback).apply()
-            fallback
+        val cached = prefs.getString("fcm_token", null)?.trim()
+        if (cached != null && !HomEaseSupabaseClient.isGenuineFcmToken(cached)) {
+            prefs.edit().remove("fcm_token").apply()
+            _fcmToken.value = ""
+        } else {
+            _fcmToken.value = cached.orEmpty()
         }
-        _fcmToken.value = existingToken
         fetchFcmTokenAndRegister()
+
+        // Observe onNewToken rotations while the app is alive
+        viewModelScope.launch {
+            com.example.service.HomEaseFirebaseMessagingService.latestTokenFlow.collect { rotatedToken ->
+                if (HomEaseSupabaseClient.isGenuineFcmToken(rotatedToken) && _fcmToken.value != rotatedToken) {
+                    updateFcmToken(rotatedToken)
+                }
+            }
+        }
 
         viewModelScope.launch {
             refreshActiveTheme()
@@ -672,6 +714,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 val user = repository.getUser(phone)
                 if (user != null) {
                     _currentUser.value = user
+                }
+                val token = _fcmToken.value
+                if (HomEaseSupabaseClient.isGenuineFcmToken(token)) {
+                    updateFcmToken(token)
+                } else {
+                    fetchFcmTokenAndRegister()
                 }
             }
             if (newRole == UserRole.PROVIDER) {
@@ -890,7 +938,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun completeVerifiedLogin(phone: String, verifyData: OtpVerifyResult) {
+                val previousSession = supabaseClient.getSession()
                 val sessionUserId = verifyData.userId ?: UUID.randomUUID().toString()
+                // If switching accounts on this device without explicit logout, unregister the prior account's binding cleanly
+                if (previousSession != null && previousSession.userId.isNotBlank() && previousSession.userId != sessionUserId) {
+                    unregisterActiveDeviceTokenAsync(_fcmToken.value, previousSession.accessToken)
+                }
                 val sessionToken = verifyData.accessToken
                 val sessionRefreshToken = verifyData.refreshToken
                 val finalToken = sessionToken?.takeIf { it.isNotBlank() && it != HomEaseSupabaseClient.SUPABASE_ANON_KEY }.orEmpty()
@@ -1141,8 +1194,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun confirmSessionExpiredSignIn() {
+        val tokenSnapshot = _fcmToken.value
+        val jwtSnapshot = supabaseClient.getSession()?.accessToken
         authAttemptSeq.incrementAndGet()
         ProviderLocationService.stop(getApplication())
+        unregisterActiveDeviceTokenAsync(tokenSnapshot, jwtSnapshot)
         supabaseClient.acknowledgeSessionExpired()
         firebasePhoneAuthService.signOut()
         firebaseVerificationId = null
@@ -1167,9 +1223,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun logout() {
+        val tokenSnapshot = _fcmToken.value
+        val jwtSnapshot = supabaseClient.getSession()?.accessToken
         authAttemptSeq.incrementAndGet()
         lastOtpSentEpochMs = 0L
         ProviderLocationService.stop(getApplication())
+        unregisterActiveDeviceTokenAsync(tokenSnapshot, jwtSnapshot)
         supabaseClient.acknowledgeSessionExpired()
         firebasePhoneAuthService.signOut()
         firebaseVerificationId = null
@@ -3045,11 +3104,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             )
             supabaseClient.updateProviderOnlineStatus(phone, isOnline)
 
-            // Sync online status and FCM token to device_tokens
+            // Sync genuine FCM token (if available) and online status; Realtime + polling stay active regardless
             val token = _fcmToken.value
             val user = _currentUser.value ?: repository.getUser(phone)
             val categories = user?.categoriesCsv?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList()
-            if (phone.isNotBlank()) {
+            if (phone.isNotBlank() && HomEaseSupabaseClient.isGenuineFcmToken(token)) {
                 supabaseClient.registerDeviceToken(
                     phone = phone,
                     role = "provider",

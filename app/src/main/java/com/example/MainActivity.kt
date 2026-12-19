@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -10,7 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
@@ -42,6 +46,16 @@ import com.example.ui.viewmodel.HomeaseViewModel
 import com.example.ui.viewmodel.IncomingCallInfo
 
 class MainActivity : ComponentActivity() {
+    private var pendingNotifClick by mutableStateOf<Pair<String, String?>?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val jobId = intent.getStringExtra("job_id")?.takeIf { it.isNotBlank() } ?: return
+        val notifType = intent.getStringExtra("notification_type")
+        pendingNotifClick = jobId to notifType
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -49,8 +63,11 @@ class MainActivity : ComponentActivity() {
         // Create notification channels for local notifications
         com.example.service.HomEaseFirebaseMessagingService.createNotificationChannels(this)
 
-        val notifJobId = intent?.getStringExtra("job_id")
-        val notifType = intent?.getStringExtra("notification_type")
+        val initialNotifJobId = intent?.getStringExtra("job_id")?.takeIf { it.isNotBlank() }
+        val initialNotifType = intent?.getStringExtra("notification_type")
+        if (initialNotifJobId != null) {
+            pendingNotifClick = initialNotifJobId to initialNotifType
+        }
 
         setContent {
             val viewModel: HomeaseViewModel = viewModel()
@@ -96,10 +113,12 @@ class MainActivity : ComponentActivity() {
             val inAppMessageNotification by viewModel.inAppMessageNotification.collectAsStateWithLifecycle()
             val sessionExpiredMessage by viewModel.sessionExpiredMessage.collectAsStateWithLifecycle()
 
-            // Handle notification clicks once ViewModel is ready
-            LaunchedEffectOnce(notifJobId) {
-                if (notifJobId != null) {
-                    viewModel.handleNotificationClick(notifJobId, notifType)
+            // Handle cold-start and singleTop onNewIntent notification clicks once ViewModel is ready
+            LaunchedEffect(pendingNotifClick) {
+                val click = pendingNotifClick
+                if (click != null) {
+                    viewModel.handleNotificationClick(click.first, click.second)
+                    pendingNotifClick = null
                 }
             }
 

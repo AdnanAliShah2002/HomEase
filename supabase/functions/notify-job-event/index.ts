@@ -14,6 +14,19 @@ interface WebhookPayload {
   job_id?: string
 }
 
+interface FcmSendResult {
+  success: boolean
+  permanentInvalid: boolean
+  transientFailure: boolean
+  errorCode?: string
+  error?: string
+}
+
+interface TokenTarget {
+  fcm_token: string
+  user_id?: string | null
+}
+
 function normalizeCategoryId(raw: string | null | undefined): string {
   const clean = (raw ?? "").trim().toLowerCase()
   if (clean.includes("plumb") || clean.includes("water") || clean.includes("pipe") || clean.includes("geyser")) return "plumbing"
@@ -21,6 +34,11 @@ function normalizeCategoryId(raw: string | null | undefined): string {
   if (clean.includes("ac") || clean.includes("climate") || clean.includes("air condition")) return "ac_repair"
   if (clean.includes("appliance") || clean.includes("fridge") || clean.includes("refrigerator") || clean.includes("microwave")) return "appliance_repair"
   return clean
+}
+
+function isLikelyGenuineFcmToken(token: string): boolean {
+  const clean = token.trim()
+  return clean.length >= 20 && !clean.toLowerCase().startsWith("dev_token_") && !/\s/.test(clean)
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -86,12 +104,62 @@ async function getFirebaseAccessToken(serviceAccountJson: Record<string, string>
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+    signal: AbortSignal.timeout(4000),
   })
   if (!res.ok) {
     throw new Error(`Failed to obtain Google OAuth2 access token (HTTP ${res.status})`)
   }
   const tokenData = await res.json()
   return tokenData.access_token
+}
+
+function classifyFcmHttpError(status: number, bodyText: string): {
+  permanentInvalid: boolean
+  errorCode: string
+  message: string
+} {
+  let parsedStatus = ""
+  let fcmErrorCode = ""
+  let message = `FCM HTTP v1 error ${status}`
+
+  try {
+    const parsed = JSON.parse(bodyText) as {
+      error?: {
+        status?: string
+        message?: string
+        details?: Array<{ errorCode?: string }>
+      }
+    }
+    const errObj = parsed?.error
+    if (errObj) {
+      parsedStatus = String(errObj.status ?? "").toUpperCase()
+      if (errObj.message) message = String(errObj.message)
+      if (Array.isArray(errObj.details)) {
+        for (const d of errObj.details) {
+          if (d?.errorCode) {
+            fcmErrorCode = String(d.errorCode).toUpperCase()
+            break
+          }
+        }
+      }
+    }
+  } catch {
+    // non-JSON response
+  }
+
+  const code = fcmErrorCode || parsedStatus || `HTTP_${status}`
+  const isUnregistered = code === "UNREGISTERED" || (status === 404 && parsedStatus === "NOT_FOUND")
+  const isMismatch = code === "SENDER_ID_MISMATCH"
+  const isInvalidTokenArg =
+    status === 400 &&
+    (parsedStatus === "INVALID_ARGUMENT" || code === "INVALID_ARGUMENT") &&
+    /registration token|not a valid fcm|invalid registration/i.test(message)
+
+  return {
+    permanentInvalid: isUnregistered || isMismatch || isInvalidTokenArg,
+    errorCode: code,
+    message,
+  }
 }
 
 async function sendFcmV1Message(
@@ -102,9 +170,24 @@ async function sendFcmV1Message(
   channelId: string,
   serviceAccount: Record<string, string> | null,
   accessToken: string | null,
-): Promise<{ success: boolean; error?: string }> {
+): Promise<FcmSendResult> {
+  if (!isLikelyGenuineFcmToken(token)) {
+    return {
+      success: false,
+      permanentInvalid: true,
+      transientFailure: false,
+      errorCode: "INVALID_SYNTHETIC_TOKEN",
+      error: "Rejected synthetic or malformed FCM token",
+    }
+  }
   if (!serviceAccount?.project_id || !accessToken) {
-    return { success: false, error: "FIREBASE_SERVICE_ACCOUNT is not configured" }
+    return {
+      success: false,
+      permanentInvalid: false,
+      transientFailure: true,
+      errorCode: "FCM_CREDENTIALS_UNAVAILABLE",
+      error: "FIREBASE_SERVICE_ACCOUNT is not configured or OAuth token unavailable",
+    }
   }
   try {
     const res = await fetch(
@@ -122,18 +205,37 @@ async function sendFcmV1Message(
             data: dataPayload,
             android: {
               priority: "high",
-              notification: { channel_id: channelId, sound: "default" },
+              notification: {
+                channel_id: channelId,
+                sound: "default",
+                tag: dataPayload.event_id || undefined,
+              },
             },
           },
         }),
+        signal: AbortSignal.timeout(5000),
       },
     )
     if (!res.ok) {
-      return { success: false, error: `FCM HTTP v1 error ${res.status}` }
+      const errText = await res.text().catch(() => "")
+      const classified = classifyFcmHttpError(res.status, errText)
+      return {
+        success: false,
+        permanentInvalid: classified.permanentInvalid,
+        transientFailure: !classified.permanentInvalid,
+        errorCode: classified.errorCode,
+        error: `${classified.errorCode}: ${classified.message}`,
+      }
     }
-    return { success: true }
+    return { success: true, permanentInvalid: false, transientFailure: false }
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : String(err) }
+    return {
+      success: false,
+      permanentInvalid: false,
+      transientFailure: true,
+      errorCode: "NETWORK_OR_TIMEOUT",
+      error: err instanceof Error ? err.message : String(err),
+    }
   }
 }
 
@@ -170,6 +272,18 @@ async function finalizeNotificationEvent(
       updated_at: new Date().toISOString(),
     })
     .eq("dedupe_key", dedupeKey)
+}
+
+async function pruneInvalidTokens(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  invalidTokens: string[],
+): Promise<void> {
+  const unique = Array.from(new Set(invalidTokens.filter(Boolean)))
+  if (unique.length === 0) return
+
+  await supabaseAdmin.from("device_tokens").delete().in("fcm_token", unique)
+  await supabaseAdmin.from("service_providers").update({ fcm_token: null }).in("fcm_token", unique)
+  await supabaseAdmin.from("users").update({ fcm_token: null }).in("fcm_token", unique)
 }
 
 serve(async (req) => {
@@ -232,7 +346,7 @@ serve(async (req) => {
       )
     }
 
-    // Load strictly safe non-PII job metadata (no customer_phone, full_address, or household history)
+    // Load strictly safe non-PII job metadata
     const { data: authoritativeJob, error: jobErr } = await supabaseAdmin
       .from("jobs")
       .select("id, customer_id, provider_id, provider_name, category_id, category, service_title, budget_rs, agreed_price_rs, city_area, status, dispatch_mode, is_safety_sensitive")
@@ -273,33 +387,163 @@ serve(async (req) => {
     }
 
     let dispatchedCount = 0
-    let failedCount = 0
+    let priorSentCount = 0
+    let transientFailedCount = 0
+    let invalidRemovedCount = 0
     let skippedDuplicate = false
     let eligibleProvidersCount = 0
     let deliveryError: string | null = null
     const totalTargets = { count: 0 }
+    const tokensToPrune: string[] = []
 
-    const dispatchToTokens = async (
-      tokens: string[],
+    const dispatchToTargets = async (
+      eventDedupeKey: string,
+      targets: TokenTarget[],
       title: string,
       body: string,
       dataPayload: Record<string, string>,
       channelId: string,
+      attemptNumber: number,
     ) => {
-      const uniqueTokens = Array.from(new Set(tokens.filter((t) => typeof t === "string" && t.length > 0)))
-      totalTargets.count += uniqueTokens.length
-      for (const token of uniqueTokens) {
-        const res = await sendFcmV1Message(token, title, body, dataPayload, channelId, serviceAccount, fcmAccessToken)
-        if (res.success) dispatchedCount++
-        else {
-          failedCount++
-          if (!deliveryError && res.error) deliveryError = res.error
+      const dedupedByToken = new Map<string, string | null>()
+      for (const row of targets) {
+        const tok = String(row.fcm_token ?? "").trim()
+        if (tok && !dedupedByToken.has(tok)) {
+          dedupedByToken.set(tok, row.user_id ?? null)
         }
+      }
+      if (dedupedByToken.size === 0) return
+
+      // Skip tokens that already succeeded for this dedupeKey on an earlier attempt (partial retry idempotency)
+      const { data: priorReceipts } = await supabaseAdmin
+        .from("notification_delivery_receipts")
+        .select("fcm_token, status")
+        .eq("dedupe_key", eventDedupeKey)
+        .in("fcm_token", Array.from(dedupedByToken.keys()))
+
+      const alreadySentTokens = new Set<string>()
+      for (const rec of priorReceipts ?? []) {
+        if (rec.status === "sent") {
+          alreadySentTokens.add(String(rec.fcm_token))
+        }
+      }
+      priorSentCount += alreadySentTokens.size
+
+      const pendingTokens = Array.from(dedupedByToken.entries()).filter(([tok]) => !alreadySentTokens.has(tok))
+      totalTargets.count += pendingTokens.length
+
+      for (const [token, userId] of pendingTokens) {
+        const res = await sendFcmV1Message(token, title, body, dataPayload, channelId, serviceAccount, fcmAccessToken)
+        const nowIso = new Date().toISOString()
+        if (res.success) {
+          dispatchedCount++
+          await supabaseAdmin
+            .from("notification_delivery_receipts")
+            .upsert(
+              {
+                dedupe_key: eventDedupeKey,
+                fcm_token: token,
+                user_id: userId,
+                status: "sent",
+                attempts: attemptNumber,
+                last_error: null,
+                updated_at: nowIso,
+              },
+              { onConflict: "dedupe_key,fcm_token" },
+            )
+        } else if (res.permanentInvalid) {
+          invalidRemovedCount++
+          tokensToPrune.push(token)
+          if (!deliveryError && res.error) deliveryError = res.error
+          await supabaseAdmin
+            .from("notification_delivery_receipts")
+            .upsert(
+              {
+                dedupe_key: eventDedupeKey,
+                fcm_token: token,
+                user_id: userId,
+                status: "invalid_token",
+                attempts: attemptNumber,
+                last_error: res.error ?? "invalid_token",
+                updated_at: nowIso,
+              },
+              { onConflict: "dedupe_key,fcm_token" },
+            )
+        } else {
+          transientFailedCount++
+          if (!deliveryError && res.error) deliveryError = res.error
+          await supabaseAdmin
+            .from("notification_delivery_receipts")
+            .upsert(
+              {
+                dedupe_key: eventDedupeKey,
+                fcm_token: token,
+                user_id: userId,
+                status: "failed_transient",
+                attempts: attemptNumber,
+                last_error: res.error ?? "transient_failure",
+                updated_at: nowIso,
+              },
+              { onConflict: "dedupe_key,fcm_token" },
+            )
+        }
+      }
+
+      if (tokensToPrune.length > 0) {
+        await pruneInvalidTokens(supabaseAdmin, tokensToPrune)
       }
     }
 
+    const computeEventOutcome = (): {
+      eventStatus: "sent" | "failed" | "partial_failed"
+      retryable: boolean
+      httpStatus: number
+      summaryError: string | null
+    } => {
+      const totalSent = dispatchedCount + priorSentCount
+      const hasTransient = transientFailedCount > 0
+      const hasInvalid = invalidRemovedCount > 0
+      const anyFailed = hasTransient || hasInvalid
+
+      if (!anyFailed) {
+        return { eventStatus: "sent", retryable: false, httpStatus: 200, summaryError: null }
+      }
+      if (totalSent > 0 && hasTransient) {
+        return {
+          eventStatus: "partial_failed",
+          retryable: true,
+          httpStatus: 207,
+          summaryError: `${transientFailedCount} transient failure(s), ${invalidRemovedCount} invalid pruned (${deliveryError ?? "partial"})`,
+        }
+      }
+      if (totalSent > 0 && !hasTransient && hasInvalid) {
+        // Remaining valid devices received it; dead tokens were cleaned up cleanly
+        return {
+          eventStatus: "sent",
+          retryable: false,
+          httpStatus: 200,
+          summaryError: `${invalidRemovedCount} invalid token(s) removed`,
+        }
+      }
+      // Zero deliveries across attempts
+      return {
+        eventStatus: "failed",
+        retryable: hasTransient,
+        httpStatus: 502,
+        summaryError: hasTransient
+          ? `${transientFailedCount} transient failure(s) (${deliveryError ?? "unknown"})`
+          : `${invalidRemovedCount} invalid token(s) pruned (${deliveryError ?? "invalid_tokens"})`,
+      }
+    }
+
+    let finalOutcome = {
+      eventStatus: "sent" as "sent" | "failed" | "partial_failed",
+      retryable: false,
+      httpStatus: 200,
+      summaryError: null as string | null,
+    }
+
     // 1. New searching job -> notify ONLY server-verified geographically eligible online providers
-    //    Payload contains approximate city_area, category, service_title & budget only (no address/phone PII).
     if (table === "jobs" && type === "INSERT" && String(authoritativeJob.status).toLowerCase() === "searching") {
       const dedupeKey = `job_ping:${authoritativeJob.id}`
       const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "job_ping", authoritativeJob.id)
@@ -335,7 +579,7 @@ serve(async (req) => {
         if (matchingProviderIds.length > 0) {
           const { data: tokens, error: tokErr } = await supabaseAdmin
             .from("device_tokens")
-            .select("fcm_token")
+            .select("fcm_token, user_id")
             .eq("role", "provider")
             .eq("is_online", true)
             .in("user_id", matchingProviderIds)
@@ -352,8 +596,9 @@ serve(async (req) => {
             ? "Fastest available"
             : "Compare offers"
           const safetyPrefix = authoritativeJob.is_safety_sensitive ? "[Priority Check] " : ""
-          await dispatchToTokens(
-            (tokens ?? []).map((t) => t.fcm_token),
+          await dispatchToTargets(
+            dedupeKey,
+            (tokens ?? []) as TokenTarget[],
             `${safetyPrefix}New ${authoritativeJob.service_title || "Service"} Request`,
             `Rs. ${authoritativeJob.budget_rs ?? 0} · ${authoritativeJob.city_area ?? "Nearby area"} · ${modeTag}.`,
             {
@@ -364,40 +609,12 @@ serve(async (req) => {
               dispatch_mode: String(authoritativeJob.dispatch_mode ?? "compare_offers"),
             },
             "homease_job_pings",
+            claim.attempts,
           )
         }
 
-        const eventStatus: "sent" | "failed" | "partial_failed" =
-          totalTargets.count > 0 && dispatchedCount === 0
-            ? "failed"
-            : failedCount > 0 && dispatchedCount > 0
-              ? "partial_failed"
-              : "sent"
-        await finalizeNotificationEvent(
-          supabaseAdmin,
-          dedupeKey,
-          eventStatus,
-          failedCount > 0 ? `${failedCount}/${totalTargets.count} failed (${deliveryError ?? "unknown"})` : null,
-        )
-
-        if (eventStatus === "failed" || eventStatus === "partial_failed") {
-          return new Response(
-            JSON.stringify({
-              success: false,
-              partial_failure: eventStatus === "partial_failed",
-              eligible_providers: eligibleProvidersCount,
-              dispatched_count: dispatchedCount,
-              failed_count: failedCount,
-              total_targets: totalTargets.count,
-              error: deliveryError ?? "Notification delivery incomplete",
-              retryable: true,
-            }),
-            {
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-              status: eventStatus === "failed" ? 502 : 207,
-            },
-          )
-        }
+        finalOutcome = computeEventOutcome()
+        await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
       }
     }
 
@@ -415,19 +632,34 @@ serve(async (req) => {
         const ver = offerRow.version ?? 1
         const dedupeKey = `offer_received:${offerId}:v${ver}`
         const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "offer_received", authoritativeJob.id)
+        if (claim.error) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+          )
+        }
         if (!claim.claimed) {
           skippedDuplicate = true
         } else {
-          const { data: tokens } = await supabaseAdmin
+          const { data: tokens, error: tokErr } = await supabaseAdmin
             .from("device_tokens")
-            .select("fcm_token")
+            .select("fcm_token, user_id")
             .eq("user_id", authoritativeJob.customer_id)
+
+          if (tokErr) {
+            await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "failed", `token_query_failed: ${tokErr.message}`)
+            return new Response(
+              JSON.stringify({ success: false, error: "Device token lookup failed", retryable: true }),
+              { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
+            )
+          }
 
           const actionDesc = offerRow.is_same_price
             ? `Accepted your budget of Rs. ${price}`
             : `Quoted Rs. ${price}`
-          await dispatchToTokens(
-            (tokens ?? []).map((t) => t.fcm_token),
+          await dispatchToTargets(
+            dedupeKey,
+            (tokens ?? []) as TokenTarget[],
             `New Offer: ${offerRow.provider_name || "A technician"}`,
             `${actionDesc} for ${authoritativeJob.service_title || "your request"}.`,
             {
@@ -438,20 +670,11 @@ serve(async (req) => {
               price_rs: String(price),
             },
             "homease_offers",
+            claim.attempts,
           )
 
-          const eventStatus: "sent" | "failed" | "partial_failed" =
-            totalTargets.count > 0 && dispatchedCount === 0
-              ? "failed"
-              : failedCount > 0 && dispatchedCount > 0
-                ? "partial_failed"
-                : "sent"
-          await finalizeNotificationEvent(
-            supabaseAdmin,
-            dedupeKey,
-            eventStatus,
-            failedCount > 0 ? `${failedCount}/${totalTargets.count} failed` : null,
-          )
+          finalOutcome = computeEventOutcome()
+          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
         }
       }
     }
@@ -465,16 +688,23 @@ serve(async (req) => {
     ) {
       const dedupeKey = `offer_accepted:${authoritativeJob.id}:${authoritativeJob.provider_id ?? ""}`
       const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "offer_accepted", authoritativeJob.id)
+      if (claim.error) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+        )
+      }
       if (!claim.claimed) {
         skippedDuplicate = true
       } else if (authoritativeJob.provider_id) {
         const { data: winTokens } = await supabaseAdmin
           .from("device_tokens")
-          .select("fcm_token")
+          .select("fcm_token, user_id")
           .eq("user_id", authoritativeJob.provider_id)
 
-        await dispatchToTokens(
-          (winTokens ?? []).map((t) => t.fcm_token),
+        await dispatchToTargets(
+          dedupeKey,
+          (winTokens ?? []) as TokenTarget[],
           "Offer Accepted!",
           `Your quote of Rs. ${authoritativeJob.agreed_price_rs ?? authoritativeJob.budget_rs ?? 0} was accepted.`,
           {
@@ -483,6 +713,7 @@ serve(async (req) => {
             job_id: String(authoritativeJob.id),
           },
           "homease_status",
+          claim.attempts,
         )
 
         const { data: competing } = await supabaseAdmin
@@ -495,11 +726,12 @@ serve(async (req) => {
         if (competingIds.length > 0) {
           const { data: compTokens } = await supabaseAdmin
             .from("device_tokens")
-            .select("fcm_token")
+            .select("fcm_token, user_id")
             .in("user_id", competingIds)
 
-          await dispatchToTokens(
-            (compTokens ?? []).map((t) => t.fcm_token),
+          await dispatchToTargets(
+            `offer_rejected:${authoritativeJob.id}`,
+            (compTokens ?? []) as TokenTarget[],
             "Job Filled",
             `Another technician was selected for ${authoritativeJob.service_title || "this job"}.`,
             {
@@ -508,20 +740,12 @@ serve(async (req) => {
               job_id: String(authoritativeJob.id),
             },
             "homease_status",
+            claim.attempts,
           )
         }
-        const eventStatus: "sent" | "failed" | "partial_failed" =
-          totalTargets.count > 0 && dispatchedCount === 0
-            ? "failed"
-            : failedCount > 0 && dispatchedCount > 0
-              ? "partial_failed"
-              : "sent"
-        await finalizeNotificationEvent(
-          supabaseAdmin,
-          dedupeKey,
-          eventStatus,
-          failedCount > 0 ? `${failedCount}/${totalTargets.count} failed` : null,
-        )
+
+        finalOutcome = computeEventOutcome()
+        await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
       }
     }
 
@@ -533,6 +757,12 @@ serve(async (req) => {
       if (newStatus !== oldStatus && allowedStatuses.includes(newStatus)) {
         const dedupeKey = `status_update:${authoritativeJob.id}:${newStatus}`
         const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "status_update", authoritativeJob.id)
+        if (claim.error) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+          )
+        }
         if (!claim.claimed) {
           skippedDuplicate = true
         } else {
@@ -552,11 +782,12 @@ serve(async (req) => {
           if (copy && recipientIds.length > 0) {
             const { data: tokens } = await supabaseAdmin
               .from("device_tokens")
-              .select("fcm_token")
+              .select("fcm_token, user_id")
               .in("user_id", Array.from(new Set(recipientIds)))
 
-            await dispatchToTokens(
-              (tokens ?? []).map((t) => t.fcm_token),
+            await dispatchToTargets(
+              dedupeKey,
+              (tokens ?? []) as TokenTarget[],
               copy.title,
               copy.body,
               {
@@ -566,41 +797,36 @@ serve(async (req) => {
                 status: newStatus,
               },
               "homease_status",
+              claim.attempts,
             )
           }
-          const eventStatus: "sent" | "failed" | "partial_failed" =
-            totalTargets.count > 0 && dispatchedCount === 0
-              ? "failed"
-              : failedCount > 0 && dispatchedCount > 0
-                ? "partial_failed"
-                : "sent"
-          await finalizeNotificationEvent(
-            supabaseAdmin,
-            dedupeKey,
-            eventStatus,
-            failedCount > 0 ? `${failedCount}/${totalTargets.count} failed` : null,
-          )
+          finalOutcome = computeEventOutcome()
+          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
         }
       }
     }
 
-    const anyFailed = totalTargets.count > 0 && dispatchedCount === 0
     return new Response(
       JSON.stringify({
-        success: !anyFailed && failedCount === 0,
-        partial_failure: failedCount > 0 && dispatchedCount > 0,
+        success: finalOutcome.eventStatus === "sent",
+        partial_failure: finalOutcome.eventStatus === "partial_failed",
         deduplicated: skippedDuplicate,
         eligible_providers: eligibleProvidersCount,
         dispatched_count: dispatchedCount,
-        failed_count: failedCount,
+        prior_sent_count: priorSentCount,
+        failed_count: transientFailedCount + invalidRemovedCount,
+        transient_failed_count: transientFailedCount,
+        invalid_tokens_removed: invalidRemovedCount,
         total_targets: totalTargets.count,
+        retryable: finalOutcome.retryable,
+        error: finalOutcome.eventStatus === "sent" ? null : (deliveryError ?? finalOutcome.summaryError),
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: anyFailed ? 502 : 200 },
+      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: finalOutcome.httpStatus },
     )
   } catch (err) {
     console.error("Unhandled error in notify-job-event:", err instanceof Error ? err.message : String(err))
     return new Response(
-      JSON.stringify({ success: false, error: "Internal notification dispatch error" }),
+      JSON.stringify({ success: false, error: "Internal notification dispatch error", retryable: true }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
     )
   }

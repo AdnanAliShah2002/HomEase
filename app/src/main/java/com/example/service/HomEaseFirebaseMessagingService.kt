@@ -25,6 +25,10 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
         private const val PREFS_NAME = "homease_prefs"
         private const val KEY_LAST_EVENT_IDS = "recent_fcm_event_ids"
         private val seenEventIds = java.util.Collections.synchronizedSet(linkedSetOf<String>())
+        val latestTokenFlow = kotlinx.coroutines.flow.MutableSharedFlow<String>(
+            replay = 1,
+            extraBufferCapacity = 4
+        )
 
         private fun markEventSeen(context: Context, eventId: String): Boolean {
             if (eventId.isBlank()) return true
@@ -96,7 +100,7 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
         ) {
             createNotificationChannels(context)
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra("job_id", jobId)
                 putExtra("notification_type", "new_message")
             }
@@ -125,29 +129,54 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d(TAG, "New FCM token received")
+        val cleanToken = token.trim()
+        if (!com.example.data.remote.HomEaseSupabaseClient.isGenuineFcmToken(cleanToken)) {
+            Log.w(TAG, "Ignoring invalid/synthetic token in onNewToken")
+            return
+        }
+        Log.d(TAG, "Genuine FCM token refreshed")
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString("fcm_token", token).apply()
+        prefs.edit().putString("fcm_token", cleanToken).apply()
+        latestTokenFlow.tryEmit(cleanToken)
 
-        // Best-effort sync to Supabase if an authenticated session is already active
+        // Sync refreshed token to Supabase whenever an authenticated user session exists
         try {
             val supabase = com.example.data.remote.HomEaseSupabaseClient.getInstance(applicationContext)
             val session = supabase.getSession()
-            if (session != null && session.phone.isNotBlank() && supabase.isAuthenticated()) {
-                val role = session.role.ifBlank { "customer" }
+            val localSession = com.example.util.SessionManager(applicationContext).getSession()
+            val activePhone = session?.phone?.ifBlank { localSession?.phone.orEmpty() } ?: localSession?.phone.orEmpty()
+            val activeRole = (session?.role?.ifBlank { localSession?.role.orEmpty() } ?: localSession?.role.orEmpty())
+                .lowercase()
+                .let { if (it == "provider") "provider" else "customer" }
+
+            if (session != null && supabase.isAuthenticated() && activePhone.isNotBlank()) {
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     try {
+                        val isOnline = if (activeRole == "provider") {
+                            com.example.data.db.AppDatabase.getDatabase(applicationContext)
+                                .userDao().getUserByPhone(activePhone)?.isOnline ?: true
+                        } else true
+                        val categories = if (activeRole == "provider") {
+                            com.example.data.db.AppDatabase.getDatabase(applicationContext)
+                                .userDao().getUserByPhone(activePhone)?.categoriesCsv
+                                ?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList()
+                        } else emptyList()
+
                         supabase.registerDeviceToken(
-                            phone = session.phone,
-                            role = role,
-                            fcmToken = token
+                            phone = activePhone,
+                            role = activeRole,
+                            fcmToken = cleanToken,
+                            categories = categories,
+                            isOnline = isOnline
                         )
                     } catch (e: Exception) {
-                        Log.w(TAG, "Deferred FCM token sync: ${e.message}")
+                        Log.w(TAG, "Deferred FCM token sync failed: ${e.message}")
                     }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "onNewToken sync error: ${e.message}")
+        }
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -193,7 +222,7 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("job_id", jobId)
             putExtra("notification_type", type)
         }

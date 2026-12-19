@@ -91,6 +91,13 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 instance ?: HomEaseSupabaseClient(context.applicationContext).also { instance = it }
             }
         }
+
+        fun isGenuineFcmToken(token: String?): Boolean {
+            val clean = token?.trim().orEmpty()
+            return clean.length >= 20 &&
+                !clean.startsWith("dev_token_", ignoreCase = true) &&
+                !clean.any { it.isWhitespace() }
+        }
     }
 
     @Volatile
@@ -765,9 +772,12 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
             val currentUserId = getSession()?.userId?.takeIf { isValidUuid(it) }
                 ?: return@withContext Result.failure(SessionExpiredException("Please sign in before submitting provider registration."))
 
-            // Fetch stored FCM token if available
+            // Fetch stored genuine FCM token if available (never accept synthetic dev_token_ fallbacks)
             val fcmTokenVal = context?.getSharedPreferences("homease_prefs", Context.MODE_PRIVATE)
-                ?.getString("fcm_token", "") ?: ""
+                ?.getString("fcm_token", "")
+                ?.trim()
+                ?.takeIf { isGenuineFcmToken(it) }
+                ?: ""
 
             val payload = JSONObject().apply {
                 put("id", currentUserId)
@@ -1688,8 +1698,8 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     // ========================================================================
 
     /**
-     * Captures and syncs device FCM token into public.device_tokens table
-     * as well as fcm_token column on users / service_providers.
+     * Registers a genuine Firebase-issued FCM token via `register_device_token_atomic`.
+     * Rejects synthetic/placeholder tokens cleanly and handles shared-device account transfer.
      */
     suspend fun registerDeviceToken(
         phone: String,
@@ -1699,52 +1709,79 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         isOnline: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val formattedPhone = if (phone.startsWith("+")) phone else "+$phone"
-            val url = "$SUPABASE_URL/rest/v1/device_tokens"
+            val cleanToken = fcmToken.trim()
+            if (!isGenuineFcmToken(cleanToken)) {
+                return@withContext Result.failure(IllegalArgumentException("Synthetic or invalid FCM token rejected"))
+            }
+
+            val normalizedRole = if (role.trim().equals("provider", ignoreCase = true)) "provider" else "customer"
             val categoriesJson = JSONArray().apply {
-                categories.forEach { put(it) }
+                categories.map { it.trim() }.filter { it.isNotBlank() }.forEach { put(it) }
             }
             val payload = JSONObject().apply {
-                put("phone", formattedPhone)
-                put("role", role)
-                put("fcm_token", fcmToken)
-                put("categories", categoriesJson)
-                put("is_online", isOnline)
-                getSession()?.userId?.takeIf { isValidUuid(it) }?.let { put("user_id", it) }
-                put("updated_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                }.format(java.util.Date()))
+                put("p_fcm_token", cleanToken)
+                put("p_role", normalizedRole)
+                put("p_categories", categoriesJson)
+                put("p_is_online", isOnline)
             }
 
-            val headersResult = requireValidAuthHeaders()
-            if (headersResult.isFailure) {
-                return@withContext Result.failure(headersResult.exceptionOrNull() ?: SessionExpiredException())
+            val url = "$SUPABASE_URL/rest/v1/rpc/register_device_token_atomic"
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(url)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
             }
-            val authHeaders = headersResult.getOrThrow()
-            val requestBuilder = Request.Builder()
-                .url(url)
-                .addHeader("Prefer", "resolution=merge-duplicates")
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { response ->
+                if (response.isSuccessful) {
+                    Result.success(Unit)
+                } else {
+                    val err = response.body?.string().orEmpty()
+                    Result.failure(IOException("Failed to register device token (HTTP ${response.code}): $err"))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Unregisters a device's FCM token from `device_tokens` and clears role table references
+     * on explicit logout, session expiry, or account switch. Accepts an optional access-token
+     * snapshot captured prior to clearing local session state.
+     */
+    suspend fun unregisterDeviceToken(
+        fcmToken: String? = null,
+        accessTokenSnapshot: String? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val cleanToken = fcmToken?.trim()?.takeIf { isGenuineFcmToken(it) }
+            val bearer = accessTokenSnapshot
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != SUPABASE_ANON_KEY }
+                ?: requireValidAuthHeaders().getOrNull()?.get("Authorization")?.removePrefix("Bearer ")?.trim()
+                ?: return@withContext Result.success(Unit)
+
+            val payload = JSONObject().apply {
+                if (cleanToken != null) put("p_fcm_token", cleanToken)
+                else put("p_fcm_token", JSONObject.NULL)
+            }
+            val request = Request.Builder()
+                .url("$SUPABASE_URL/rest/v1/rpc/unregister_device_token")
+                .addHeader("apikey", SUPABASE_ANON_KEY)
+                .addHeader("Authorization", "Bearer $bearer")
+                .addHeader("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
 
-            authHeaders.forEach { (k, v) -> requestBuilder.addHeader(k, v) }
-
-            try {
-                client.newCall(requestBuilder.build()).execute().close()
-            } catch (_: Exception) {}
-
-            // Also update direct column in users or service_providers
-            try {
-                val table = if (role == "provider") "service_providers" else "users"
-                val patchUrl = "$SUPABASE_URL/rest/v1/$table?phone=eq.${encodeQueryValue(formattedPhone)}"
-                val patchBody = JSONObject().apply { put("fcm_token", fcmToken) }
-                val patchReq = Request.Builder()
-                    .url(patchUrl)
-                    .patch(patchBody.toString().toRequestBody(JSON_MEDIA_TYPE))
-                authHeaders.forEach { (k, v) -> patchReq.addHeader(k, v) }
-                client.newCall(patchReq.build()).execute().close()
-            } catch (_: Exception) {}
-
-            Result.success(Unit)
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) Result.success(Unit)
+                else Result.failure(IOException("Failed to unregister device token (HTTP ${response.code})"))
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }
