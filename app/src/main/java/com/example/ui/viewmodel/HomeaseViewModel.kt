@@ -1768,18 +1768,24 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun JSONObject.optCleanString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        val value = optString(key, "").trim()
+        return if (value.isBlank() || value.equals("null", ignoreCase = true)) null else value
+    }
+
     private fun jsonToServiceRequestEntity(obj: JSONObject): ServiceRequestEntity {
-        val remoteId = obj.optString("id")
-        val customerPhone = obj.optString("customer_phone", "")
-        val customerName = obj.optString("customer_name", "Customer")
-        val category = obj.optString("category", "General")
-        val categoryId = obj.optString("category_id", "general")
-        val serviceTitle = obj.optString("service_title", "Service Request")
-        val description = obj.optString("description", "")
-        val cityArea = obj.optString("city_area", "")
-        val fullAddress = obj.optString("full_address", "")
+        val remoteId = obj.optCleanString("id") ?: obj.optString("id", "")
+        val customerPhone = obj.optCleanString("customer_phone") ?: ""
+        val customerName = obj.optCleanString("customer_name") ?: "Customer"
+        val category = obj.optCleanString("category") ?: "General"
+        val categoryId = obj.optCleanString("category_id") ?: "general"
+        val serviceTitle = obj.optCleanString("service_title") ?: "Service Request"
+        val description = obj.optCleanString("description") ?: ""
+        val cityArea = obj.optCleanString("city_area") ?: ""
+        val fullAddress = obj.optCleanString("full_address") ?: ""
         val budgetRs = obj.optInt("budget_rs", 1500)
-        val statusRaw = obj.optString("status", "searching").uppercase()
+        val statusRaw = (obj.optCleanString("status") ?: "searching").uppercase()
         val status = when (statusRaw) {
             "SEARCHING" -> "SEARCHING"
             "ACCEPTED" -> "ACCEPTED"
@@ -1791,26 +1797,25 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             "CANCELLED" -> "CANCELLED"
             else -> statusRaw
         }
-        val providerPhone = obj.optString("provider_phone").ifBlank { null }
-        val providerName = obj.optString("provider_name").ifBlank { null }
+        val providerPhone = obj.optCleanString("provider_phone")
+        val providerName = obj.optCleanString("provider_name")
         val agreedPriceRs = obj.optInt("agreed_price_rs", budgetRs)
         val lat = if (obj.has("lat") && !obj.isNull("lat")) obj.optDouble("lat").takeIf { !it.isNaN() } else null
         val lng = if (obj.has("lng") && !obj.isNull("lng")) obj.optDouble("lng").takeIf { !it.isNaN() } else null
-        val cancelledBy = obj.optString("cancelled_by").ifBlank { null }
-        val cancellationReason = obj.optString("cancellation_reason").ifBlank { null }
-        val cancelledAt = if (obj.has("cancelled_at") && !obj.isNull("cancelled_at")) {
+        val cancelledBy = obj.optCleanString("cancelled_by")
+        val cancellationReason = obj.optCleanString("cancellation_reason")
+        val cancelledAt = obj.optCleanString("cancelled_at")?.let { iso ->
             try {
-                val iso = obj.optString("cancelled_at")
                 java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).parse(iso.take(19))?.time
             } catch (_: Exception) { null }
-        } else null
-        val bookingType = obj.optString("booking_type", "custom_quote").ifBlank { "custom_quote" }
+        }
+        val bookingType = obj.optCleanString("booking_type") ?: "custom_quote"
         val diagnosticFeeRs = obj.optInt("diagnostic_fee_rs", 0)
         val quotedRepairPriceRs = if (obj.has("quoted_repair_price_rs") && !obj.isNull("quoted_repair_price_rs")) obj.optInt("quoted_repair_price_rs") else null
-        val quoteApprovedAt = if (obj.has("quote_approved_at") && !obj.isNull("quote_approved_at")) parseIsoOrNow(obj.optString("quote_approved_at")) else null
-        val urgencyLevel = obj.optString("urgency", "standard").ifBlank { "standard" }.uppercase()
-        val preferredSchedule = obj.optString("preferred_schedule", "Today, ASAP").ifBlank { "Today, ASAP" }
-        val assetName = if (obj.has("asset_name") && !obj.isNull("asset_name")) obj.optString("asset_name", "") else ""
+        val quoteApprovedAt = obj.optCleanString("quote_approved_at")?.let { parseIsoOrNow(it) }
+        val urgencyLevel = (obj.optCleanString("urgency") ?: "standard").uppercase()
+        val preferredSchedule = obj.optCleanString("preferred_schedule") ?: "Today, ASAP"
+        val assetName = obj.optCleanString("asset_name") ?: ""
 
         return ServiceRequestEntity(
             id = 0,
@@ -1845,16 +1850,16 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun jsonToJobOfferEntity(obj: JSONObject, localRequestId: Long): JobOfferEntity {
-        val remoteOfferId = obj.optString("id")
-        val providerPhone = obj.optString("provider_phone", "")
-        val providerName = obj.optString("provider_name", "Provider")
+        val remoteOfferId = obj.optCleanString("id") ?: obj.optString("id", "")
+        val providerPhone = obj.optCleanString("provider_phone") ?: ""
+        val providerName = obj.optCleanString("provider_name") ?: "Provider"
         val offerPrice = obj.optInt("offer_price_rs", 0)
         val counterPrice = obj.optInt("counter_price_rs", offerPrice)
         val distanceKm = obj.optDouble("distance_km", 1.5)
         val rating = obj.optDouble("provider_rating", 4.8)
-        val status = obj.optString("status", "pending")
-        val offerNote = obj.optString("offer_note").ifBlank { null }
-        val providerId = obj.optString("provider_id").ifBlank { null }
+        val status = obj.optCleanString("status") ?: "pending"
+        val offerNote = obj.optCleanString("offer_note")
+        val providerId = obj.optCleanString("provider_id")
 
         return JobOfferEntity(
             id = 0,
@@ -2641,9 +2646,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         localJobId: Long,
         record: JSONObject
     ) {
-        val statusRaw = record.optString("status", "accepted").uppercase()
-        val providerPhone = record.optString("provider_phone").ifBlank { null }
-        val providerName = record.optString("provider_name").ifBlank { "Service Provider" }
+        val statusRaw = (record.optCleanString("status") ?: "accepted").uppercase()
+        val providerPhone = record.optCleanString("provider_phone")
+        val providerName = record.optCleanString("provider_name") ?: "Service Provider"
         val budgetRs = _activeLiveRequest.value?.budgetRs ?: record.optInt("budget_rs", 1500)
         val agreedPrice = record.optInt("agreed_price_rs", budgetRs)
 

@@ -284,7 +284,8 @@ fun RepairQuoteReviewScreen(
         job.diagnosticFeeRs
     } else 0
     val authoritativeTotal = quotedAmount + inspectionFee
-    val providerName = job.selectedProviderName ?: (if (isUrdu) "تصدیق شدہ ٹیکنیشن" else "Verified Technician")
+    val providerName = job.selectedProviderName.cleanOrNull()
+        ?: (if (isUrdu) "تصدیق شدہ ٹیکنیشن" else "Verified Technician")
 
     CompositionLocalProvider(LocalLayoutDirection provides if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         Scaffold(
@@ -729,7 +730,7 @@ fun CustomerMyHomeView(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${Strings.get("my_home_technician_label", language)}: ${job.selectedProviderName ?: "Verified Specialist"}",
+                                    text = "${Strings.get("my_home_technician_label", language)}: ${job.selectedProviderName.cleanOrNull() ?: "Verified Specialist"}",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = ConciergeInk
@@ -1057,7 +1058,11 @@ fun CustomerActiveJobCard(
 
             ConciergeHorizontalProgress(currentStep = stepIndex, totalSteps = 5)
 
-            if (!job.selectedProviderName.isNullOrBlank()) {
+            val validProviderName = job.selectedProviderName.cleanOrNull()
+            val validSchedule = job.preferredSchedule.cleanOrNull()
+                ?: (if (language == AppLanguage.URDU) "آج، جلد از جلد" else "Today, ASAP")
+
+            if (validProviderName != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1068,17 +1073,17 @@ fun CustomerActiveJobCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        InitialsAvatar(name = job.selectedProviderName, isProvider = true, size = 36.dp)
+                        InitialsAvatar(name = validProviderName, isProvider = true, size = 36.dp)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = job.selectedProviderName,
+                                text = validProviderName,
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ConciergeInk
                             )
                             Text(
-                                text = job.preferredSchedule,
+                                text = validSchedule,
                                 fontSize = 12.sp,
                                 color = ConciergeQuiet
                             )
@@ -1249,7 +1254,7 @@ fun CustomerPastJobCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = job.selectedProviderName ?: job.fullAddress,
+                    text = job.selectedProviderName.cleanOrNull() ?: job.fullAddress,
                     fontSize = 12.5.sp,
                     color = ConciergeQuiet
                 )
@@ -1393,6 +1398,11 @@ fun EmptyBookingsState(
             }
         }
     }
+}
+
+private fun String?.cleanOrNull(): String? {
+    val trimmed = this?.trim().orEmpty()
+    return if (trimmed.isBlank() || trimmed.equals("null", ignoreCase = true)) null else trimmed
 }
 
 private fun formatDate(timestamp: Long): String {
