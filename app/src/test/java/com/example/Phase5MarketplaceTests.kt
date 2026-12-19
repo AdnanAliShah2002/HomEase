@@ -13,14 +13,17 @@ import com.example.data.localization.AppLanguage
 import com.example.data.model.HomeMemoryEngine
 import com.example.data.model.OfferRanker
 import com.example.data.remote.CategoryDetectionRemoteService
+import com.example.data.remote.CategoryDetectionResult
 import com.example.ui.screens.CustomerRequestFlowScreen
 import com.example.ui.screens.FindingProvidersView
 import com.example.ui.screens.SimplifiedJobPingCard
 import com.example.ui.theme.HomEaseTheme
+import com.example.ui.viewmodel.HomeaseViewModel
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -390,5 +393,145 @@ class Phase5MarketplaceTests {
 
         composeTestRule.onNodeWithText("Offer at Customer Budget · Rs 1500").assertIsDisplayed()
         composeTestRule.onNodeWithText("Prior service on Kitchen Sink (10 Oct): Trap seal check").assertIsDisplayed()
+    }
+
+    @Test
+    fun `phase 5_1 home memory opt out persists and is never reconstructed`() {
+        var submitted: ServiceRequestEntity? = null
+        val history = listOf(
+            ServiceRequestEntity(
+                id = 21L,
+                remoteId = "11111111-1111-1111-1111-111111111111",
+                customerPhone = "+923001112233",
+                customerName = "Adnan Shah",
+                categoryId = "ac_repair",
+                categoryTitle = "AC & Climate",
+                serviceTitle = "Coil cleaning & gas check",
+                description = "Indoor coil serviced.",
+                cityArea = "F-7/2, Islamabad",
+                fullAddress = "House 14, F-7/2",
+                budgetRs = 2000,
+                status = "COMPLETED",
+                assetName = "Bedroom AC"
+            )
+        )
+
+        composeTestRule.setContent {
+            HomEaseTheme {
+                CustomerRequestFlowScreen(
+                    initialCategoryId = "ac_repair",
+                    customerPhone = "+923001112233",
+                    customerName = "Adnan Shah",
+                    savedAddress = "House 14, F-7/2, Islamabad",
+                    cityArea = "F-7/2, Islamabad",
+                    language = AppLanguage.ENGLISH,
+                    activeLiveRequest = null,
+                    incomingOffers = emptyList(),
+                    initialProblemDraft = "Bedroom AC not cooling",
+                    initialAssetDraft = "Bedroom AC",
+                    customerHistory = history,
+                    onBack = {},
+                    onSubmitRequest = { submitted = it },
+                    onSelectOffer = {},
+                    onDoneViewingConfirmed = {}
+                )
+            }
+        }
+
+        // Toggle Home Memory link OFF
+        composeTestRule.onNodeWithTag("home_memory_prior_match").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("submit_service_request_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        assertNotNull(submitted)
+        assertTrue(submitted!!.priorHistoryOptedOut)
+        assertNull(submitted!!.relatedPriorJobId)
+        assertNull(submitted!!.priorServiceContext)
+
+        val resolved = HomeaseViewModel.resolvePriorHistoryForSubmission(submitted!!, history)
+        assertNull(resolved.first)
+        assertNull(resolved.second)
+        assertEquals("Bedroom AC", resolved.third)
+    }
+
+    @Test
+    fun `phase 5_1 visit plan synchronizes schedule presets and urgency metadata`() {
+        var submitted: ServiceRequestEntity? = null
+
+        composeTestRule.setContent {
+            HomEaseTheme {
+                CustomerRequestFlowScreen(
+                    initialCategoryId = "plumbing",
+                    customerPhone = "+923001112233",
+                    customerName = "Adnan Shah",
+                    savedAddress = "House 14, F-7/2, Islamabad",
+                    cityArea = "F-7/2, Islamabad",
+                    language = AppLanguage.ENGLISH,
+                    activeLiveRequest = null,
+                    incomingOffers = emptyList(),
+                    initialProblemDraft = "Pipe leaking under sink",
+                    initialAiIntakeResult = CategoryDetectionResult(
+                        success = true,
+                        categoryId = "plumbing",
+                        specificProblem = "Pipe leak",
+                        requestedDateIso = refTodayKarachi.toString(),
+                        preferredTimeWindow = "evening",
+                        preferredScheduleLabel = "Today evening",
+                        scheduleFlexibility = "strict",
+                        aiUrgency = "standard"
+                    ),
+                    onBack = {},
+                    onSubmitRequest = { submitted = it },
+                    onSelectOffer = {},
+                    onDoneViewingConfirmed = {}
+                )
+            }
+        }
+
+        // Expand the schedule summary row, switch preset to "This Week", then set urgency to "Urgent"
+        composeTestRule.onNodeWithText("Today evening").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("This Week").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Urgent").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("submit_service_request_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        assertNotNull(submitted)
+        assertEquals("This Week", submitted!!.preferredSchedule)
+        assertNull(submitted!!.requestedDateIso)
+        assertEquals("anytime", submitted!!.preferredTimeWindow)
+        assertEquals("strict", submitted!!.scheduleFlexibility)
+        assertEquals("URGENT", submitted!!.urgencyLevel)
+    }
+
+    @Test
+    fun `phase 5_1 budget parser ignores house numbers and tonnage while keeping explicit monetary amounts`() {
+        val noBudget = CategoryDetectionRemoteService.extractExplicitBudgetCandidates(
+            "1.5 ton split AC leaking water at House 45 Street 2"
+        )
+        assertTrue(noBudget.isEmpty())
+
+        val validBudget = CategoryDetectionRemoteService.extractExplicitBudgetCandidates(
+            "Please fix sink pipe, my budget is Rs 2500"
+        )
+        assertEquals(setOf(2500), validBudget)
+    }
+
+    @Test
+    fun `phase 5_1 vetted hazard notices are hazard specific and disclaim emergency service`() {
+        val gasNotice = CategoryDetectionRemoteService.getVettedHazardNotice("gas_or_burning_smell", "en")
+        val electricalNotice = CategoryDetectionRemoteService.getVettedHazardNotice("electrical_arcing_or_shock", "en")
+        val waterNotice = CategoryDetectionRemoteService.getVettedHazardNotice("active_water_flooding", "en")
+        val noneNotice = CategoryDetectionRemoteService.getVettedHazardNotice("none", "en")
+
+        assertNotNull(gasNotice)
+        assertNotNull(electricalNotice)
+        assertNotNull(waterNotice)
+        assertNull(noneNotice)
+        assertNotEquals(gasNotice, electricalNotice)
+        assertNotEquals(electricalNotice, waterNotice)
+        assertTrue(gasNotice!!.contains("1122"))
+        assertTrue(gasNotice.contains("not an emergency service", ignoreCase = true))
+        assertTrue(electricalNotice!!.contains("1122"))
+        assertTrue(waterNotice!!.contains("not an emergency service", ignoreCase = true))
     }
 }

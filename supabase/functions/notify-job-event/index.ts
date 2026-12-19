@@ -137,69 +137,36 @@ async function sendFcmV1Message(
   }
 }
 
-async function claimNotificationEvent(
+async function claimNotificationEventAtomic(
   supabaseAdmin: ReturnType<typeof createClient>,
   dedupeKey: string,
   eventType: string,
   jobId: string,
-): Promise<boolean> {
-  const nowIso = new Date().toISOString()
-  const { error } = await supabaseAdmin.from("notification_events").insert({
-    dedupe_key: dedupeKey,
-    event_type: eventType,
-    job_id: jobId,
-    status: "pending",
-    attempts: 1,
-    updated_at: nowIso,
+): Promise<{ claimed: boolean; attempts: number; error?: string }> {
+  const { data, error } = await supabaseAdmin.rpc("claim_notification_event_atomic", {
+    p_dedupe_key: dedupeKey,
+    p_event_type: eventType,
+    p_job_id: jobId,
+    p_max_attempts: 3,
   })
-  if (!error) return true
-
-  if (error.code !== "23505") {
-    console.warn("notification_events insert warning:", error.code)
-    return true
+  if (error || !Array.isArray(data) || data.length === 0) {
+    return { claimed: false, attempts: 0, error: error?.message ?? "claim_rpc_failed" }
   }
-
-  // Row already exists: permit retry ONLY if previously failed (or stale pending > 60s), max 3 attempts
-  const { data: existing } = await supabaseAdmin
-    .from("notification_events")
-    .select("status, attempts, updated_at")
-    .eq("dedupe_key", dedupeKey)
-    .maybeSingle()
-
-  if (!existing) return false
-  if (existing.status === "sent") return false
-
-  const updatedMs = existing.updated_at ? Date.parse(existing.updated_at) : 0
-  const isStalePending = existing.status === "pending" && Number.isFinite(updatedMs) && (Date.now() - updatedMs > 60000)
-  const canRetry = (existing.status === "failed" || isStalePending) && (existing.attempts ?? 1) < 3
-  if (!canRetry) return false
-
-  const { error: retryErr } = await supabaseAdmin
-    .from("notification_events")
-    .update({
-      status: "pending",
-      attempts: (existing.attempts ?? 1) + 1,
-      updated_at: nowIso,
-    })
-    .eq("dedupe_key", dedupeKey)
-    .eq("status", existing.status)
-
-  return !retryErr
+  const row = data[0] as { claimed: boolean; status: string; attempts: number }
+  return { claimed: row.claimed === true, attempts: row.attempts ?? 1 }
 }
 
 async function finalizeNotificationEvent(
   supabaseAdmin: ReturnType<typeof createClient>,
   dedupeKey: string,
-  dispatchedCount: number,
-  failedCount: number,
-  totalTargets: number,
+  status: "sent" | "failed" | "partial_failed",
+  errorMessage: string | null,
 ): Promise<void> {
-  const nextStatus = failedCount > 0 && dispatchedCount === 0 && totalTargets > 0 ? "failed" : "sent"
   await supabaseAdmin
     .from("notification_events")
     .update({
-      status: nextStatus,
-      last_error: failedCount > 0 ? `${failedCount}/${totalTargets} FCM sends failed` : null,
+      status,
+      last_error: errorMessage,
       updated_at: new Date().toISOString(),
     })
     .eq("dedupe_key", dedupeKey)
@@ -219,7 +186,6 @@ serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     })
 
-    // Authorize caller: internal DB webhook secret, service role key, OR authenticated job participant JWT
     const headerSecret = req.headers.get("x-internal-webhook-secret")?.trim() ?? ""
     const authHeader = req.headers.get("Authorization") ?? ""
     const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : ""
@@ -266,10 +232,10 @@ serve(async (req) => {
       )
     }
 
-    // Load authoritative job row from DB so untrusted client payloads cannot spoof titles/budgets/recipients
+    // Load strictly safe non-PII job metadata (no customer_phone, full_address, or household history)
     const { data: authoritativeJob, error: jobErr } = await supabaseAdmin
       .from("jobs")
-      .select("id, customer_id, customer_phone, provider_id, provider_phone, provider_name, category_id, category, service_title, budget_rs, agreed_price_rs, city_area, status, dispatch_mode, is_safety_sensitive")
+      .select("id, customer_id, provider_id, provider_name, category_id, category, service_title, budget_rs, agreed_price_rs, city_area, status, dispatch_mode, is_safety_sensitive")
       .eq("id", jobId)
       .maybeSingle()
 
@@ -310,6 +276,7 @@ serve(async (req) => {
     let failedCount = 0
     let skippedDuplicate = false
     let eligibleProvidersCount = 0
+    let deliveryError: string | null = null
     const totalTargets = { count: 0 }
 
     const dispatchToTokens = async (
@@ -324,14 +291,25 @@ serve(async (req) => {
       for (const token of uniqueTokens) {
         const res = await sendFcmV1Message(token, title, body, dataPayload, channelId, serviceAccount, fcmAccessToken)
         if (res.success) dispatchedCount++
-        else failedCount++
+        else {
+          failedCount++
+          if (!deliveryError && res.error) deliveryError = res.error
+        }
       }
     }
 
     // 1. New searching job -> notify ONLY server-verified geographically eligible online providers
+    //    Payload contains approximate city_area, category, service_title & budget only (no address/phone PII).
     if (table === "jobs" && type === "INSERT" && String(authoritativeJob.status).toLowerCase() === "searching") {
       const dedupeKey = `job_ping:${authoritativeJob.id}`
-      if (!(await claimNotificationEvent(supabaseAdmin, dedupeKey, "job_ping", authoritativeJob.id))) {
+      const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "job_ping", authoritativeJob.id)
+      if (claim.error) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+        )
+      }
+      if (!claim.claimed) {
         skippedDuplicate = true
       } else {
         const jobCat = normalizeCategoryId(authoritativeJob.category_id || authoritativeJob.category)
@@ -340,32 +318,44 @@ serve(async (req) => {
           p_max_ceiling_km: 40.0,
         })
 
-        let matchingProviderIds: string[] = []
-        if (!eligErr && Array.isArray(eligibleRows)) {
-          matchingProviderIds = eligibleRows
-            .map((r: Record<string, unknown>) => String(r.provider_id ?? ""))
-            .filter(Boolean)
-        } else {
-          console.error("get_eligible_providers_for_job failed:", eligErr?.message ?? "unknown")
+        if (eligErr) {
+          console.error("get_eligible_providers_for_job failed:", eligErr.message)
+          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "failed", `eligibility_query_failed: ${eligErr.message}`)
+          return new Response(
+            JSON.stringify({ success: false, error: "Provider eligibility query failed", retryable: true }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
+          )
         }
+
+        const matchingProviderIds = Array.isArray(eligibleRows)
+          ? eligibleRows.map((r: Record<string, unknown>) => String(r.provider_id ?? "")).filter(Boolean)
+          : []
 
         eligibleProvidersCount = matchingProviderIds.length
         if (matchingProviderIds.length > 0) {
-          const { data: tokens } = await supabaseAdmin
+          const { data: tokens, error: tokErr } = await supabaseAdmin
             .from("device_tokens")
             .select("fcm_token")
             .eq("role", "provider")
             .eq("is_online", true)
             .in("user_id", matchingProviderIds)
 
+          if (tokErr) {
+            await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "failed", `token_query_failed: ${tokErr.message}`)
+            return new Response(
+              JSON.stringify({ success: false, error: "Device token lookup failed", retryable: true }),
+              { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
+            )
+          }
+
           const modeTag = String(authoritativeJob.dispatch_mode ?? "compare_offers") === "fastest_available"
-            ? "Instant accept available"
-            : "Submit an offer"
-          const safetyPrefix = authoritativeJob.is_safety_sensitive ? "[Urgent Safety] " : ""
+            ? "Fastest available"
+            : "Compare offers"
+          const safetyPrefix = authoritativeJob.is_safety_sensitive ? "[Priority Check] " : ""
           await dispatchToTokens(
             (tokens ?? []).map((t) => t.fcm_token),
             `${safetyPrefix}New ${authoritativeJob.service_title || "Service"} Request`,
-            `Rs. ${authoritativeJob.budget_rs ?? 0} in ${authoritativeJob.city_area ?? "nearby"} · ${modeTag}.`,
+            `Rs. ${authoritativeJob.budget_rs ?? 0} · ${authoritativeJob.city_area ?? "Nearby area"} · ${modeTag}.`,
             {
               type: "job_ping",
               event_id: dedupeKey,
@@ -376,7 +366,38 @@ serve(async (req) => {
             "homease_job_pings",
           )
         }
-        await finalizeNotificationEvent(supabaseAdmin, dedupeKey, dispatchedCount, failedCount, totalTargets.count)
+
+        const eventStatus: "sent" | "failed" | "partial_failed" =
+          totalTargets.count > 0 && dispatchedCount === 0
+            ? "failed"
+            : failedCount > 0 && dispatchedCount > 0
+              ? "partial_failed"
+              : "sent"
+        await finalizeNotificationEvent(
+          supabaseAdmin,
+          dedupeKey,
+          eventStatus,
+          failedCount > 0 ? `${failedCount}/${totalTargets.count} failed (${deliveryError ?? "unknown"})` : null,
+        )
+
+        if (eventStatus === "failed" || eventStatus === "partial_failed") {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              partial_failure: eventStatus === "partial_failed",
+              eligible_providers: eligibleProvidersCount,
+              dispatched_count: dispatchedCount,
+              failed_count: failedCount,
+              total_targets: totalTargets.count,
+              error: deliveryError ?? "Notification delivery incomplete",
+              retryable: true,
+            }),
+            {
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+              status: eventStatus === "failed" ? 502 : 207,
+            },
+          )
+        }
       }
     }
 
@@ -385,16 +406,16 @@ serve(async (req) => {
       const offerId = String(record.id)
       const { data: offerRow } = await supabaseAdmin
         .from("job_offers")
-        .select("provider_name, offer_price_rs, counter_price_rs, status, is_same_price")
+        .select("provider_name, offer_price_rs, counter_price_rs, status, is_same_price, version")
         .eq("id", offerId)
         .maybeSingle()
 
       if (offerRow && String(offerRow.status ?? "").toLowerCase() === "pending" && authoritativeJob.customer_id) {
         const price = offerRow.counter_price_rs ?? offerRow.offer_price_rs ?? 0
-        const dedupeKey = type === "INSERT"
-          ? `offer_received:${offerId}:${price}`
-          : `offer_updated:${offerId}:${price}`
-        if (!(await claimNotificationEvent(supabaseAdmin, dedupeKey, "offer_received", authoritativeJob.id))) {
+        const ver = offerRow.version ?? 1
+        const dedupeKey = `offer_received:${offerId}:v${ver}`
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "offer_received", authoritativeJob.id)
+        if (!claim.claimed) {
           skippedDuplicate = true
         } else {
           const { data: tokens } = await supabaseAdmin
@@ -418,7 +439,19 @@ serve(async (req) => {
             },
             "homease_offers",
           )
-          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, dispatchedCount, failedCount, totalTargets.count)
+
+          const eventStatus: "sent" | "failed" | "partial_failed" =
+            totalTargets.count > 0 && dispatchedCount === 0
+              ? "failed"
+              : failedCount > 0 && dispatchedCount > 0
+                ? "partial_failed"
+                : "sent"
+          await finalizeNotificationEvent(
+            supabaseAdmin,
+            dedupeKey,
+            eventStatus,
+            failedCount > 0 ? `${failedCount}/${totalTargets.count} failed` : null,
+          )
         }
       }
     }
@@ -431,7 +464,8 @@ serve(async (req) => {
       String(oldRecord.status ?? "").toLowerCase() !== "accepted"
     ) {
       const dedupeKey = `offer_accepted:${authoritativeJob.id}:${authoritativeJob.provider_id ?? ""}`
-      if (!(await claimNotificationEvent(supabaseAdmin, dedupeKey, "offer_accepted", authoritativeJob.id))) {
+      const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "offer_accepted", authoritativeJob.id)
+      if (!claim.claimed) {
         skippedDuplicate = true
       } else if (authoritativeJob.provider_id) {
         const { data: winTokens } = await supabaseAdmin
@@ -476,7 +510,18 @@ serve(async (req) => {
             "homease_status",
           )
         }
-        await finalizeNotificationEvent(supabaseAdmin, dedupeKey, dispatchedCount, failedCount, totalTargets.count)
+        const eventStatus: "sent" | "failed" | "partial_failed" =
+          totalTargets.count > 0 && dispatchedCount === 0
+            ? "failed"
+            : failedCount > 0 && dispatchedCount > 0
+              ? "partial_failed"
+              : "sent"
+        await finalizeNotificationEvent(
+          supabaseAdmin,
+          dedupeKey,
+          eventStatus,
+          failedCount > 0 ? `${failedCount}/${totalTargets.count} failed` : null,
+        )
       }
     }
 
@@ -487,7 +532,8 @@ serve(async (req) => {
       const allowedStatuses = ["on_the_way", "arrived", "in_progress", "awaiting_customer_confirmation", "completed", "cancelled"]
       if (newStatus !== oldStatus && allowedStatuses.includes(newStatus)) {
         const dedupeKey = `status_update:${authoritativeJob.id}:${newStatus}`
-        if (!(await claimNotificationEvent(supabaseAdmin, dedupeKey, "status_update", authoritativeJob.id))) {
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "status_update", authoritativeJob.id)
+        if (!claim.claimed) {
           skippedDuplicate = true
         } else {
           const pName = authoritativeJob.provider_name || "Technician"
@@ -522,22 +568,34 @@ serve(async (req) => {
               "homease_status",
             )
           }
-          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, dispatchedCount, failedCount, totalTargets.count)
+          const eventStatus: "sent" | "failed" | "partial_failed" =
+            totalTargets.count > 0 && dispatchedCount === 0
+              ? "failed"
+              : failedCount > 0 && dispatchedCount > 0
+                ? "partial_failed"
+                : "sent"
+          await finalizeNotificationEvent(
+            supabaseAdmin,
+            dedupeKey,
+            eventStatus,
+            failedCount > 0 ? `${failedCount}/${totalTargets.count} failed` : null,
+          )
         }
       }
     }
 
-    // NEVER expose raw FCM device tokens or recipient phone numbers in API responses
+    const anyFailed = totalTargets.count > 0 && dispatchedCount === 0
     return new Response(
       JSON.stringify({
-        success: true,
+        success: !anyFailed && failedCount === 0,
+        partial_failure: failedCount > 0 && dispatchedCount > 0,
         deduplicated: skippedDuplicate,
         eligible_providers: eligibleProvidersCount,
         dispatched_count: dispatchedCount,
         failed_count: failedCount,
         total_targets: totalTargets.count,
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 200 },
+      { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: anyFailed ? 502 : 200 },
     )
   } catch (err) {
     console.error("Unhandled error in notify-job-event:", err instanceof Error ? err.message : String(err))

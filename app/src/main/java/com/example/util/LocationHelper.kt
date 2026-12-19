@@ -8,6 +8,7 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -17,6 +18,7 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.math.hypot
@@ -81,9 +83,14 @@ object LocationHelper {
     }
 
     private suspend fun fetchRawAndroidLocation(context: Context): Location? {
-        // 1. Check standard LocationManager first so mock/injected GPS and non-Play-Services devices are always fresh
+        val locationManager = try {
+            context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        } catch (_: Exception) {
+            null
+        }
+
+        // 1. Check standard LocationManager first so Genymotion/mock GPS and non-Play-Services devices never block
         val lmLocation = try {
-            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             listOfNotNull(
                 locationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER),
                 locationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER),
@@ -93,42 +100,74 @@ object LocationHelper {
             null
         }
 
-        // 2. Try Google Play Fused Location Provider (preferred on Play Services devices)
-        val fusedLocation = try {
-            val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-            val cancellationTokenSource = CancellationTokenSource()
+        // 2. Bounded Google Play Fused Location Provider lookup (3s ceiling prevents hangs on emulators)
+        val fusedLocation = withTimeoutOrNull(3000L) {
+            try {
+                val fusedClient = LocationServices.getFusedLocationProviderClient(context)
+                val cancellationTokenSource = CancellationTokenSource()
 
-            suspendCancellableCoroutine<Location?> { cont ->
-                try {
-                    fusedClient.getCurrentLocation(
-                        Priority.PRIORITY_HIGH_ACCURACY,
-                        cancellationTokenSource.token
-                    ).addOnSuccessListener { loc ->
-                        if (loc != null) {
-                            if (cont.isActive) cont.resume(loc)
-                        } else {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    cont.invokeOnCancellation { cancellationTokenSource.cancel() }
+                    try {
+                        fusedClient.getCurrentLocation(
+                            Priority.PRIORITY_HIGH_ACCURACY,
+                            cancellationTokenSource.token
+                        ).addOnSuccessListener { loc ->
+                            if (loc != null) {
+                                if (cont.isActive) cont.resume(loc)
+                            } else {
+                                fusedClient.lastLocation
+                                    .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
+                                    .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                            }
+                        }.addOnFailureListener {
                             fusedClient.lastLocation
                                 .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
                                 .addOnFailureListener { if (cont.isActive) cont.resume(null) }
                         }
-                    }.addOnFailureListener {
-                        fusedClient.lastLocation
-                            .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
-                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume(null)
                     }
-                } catch (_: Exception) {
-                    if (cont.isActive) cont.resume(null)
                 }
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {
-            null
         }
 
-        return when {
+        val bestCached = when {
             fusedLocation != null && lmLocation != null ->
                 if (lmLocation.time >= fusedLocation.time) lmLocation else fusedLocation
             fusedLocation != null -> fusedLocation
             else -> lmLocation
+        }
+        if (bestCached != null) return bestCached
+
+        // 3. Last-resort bounded active single-update request via LocationManager for fresh emulator GPS fixes
+        return withTimeoutOrNull(2500L) {
+            try {
+                if (locationManager == null) return@withTimeoutOrNull null
+                val provider = when {
+                    locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                    else -> return@withTimeoutOrNull null
+                }
+                suspendCancellableCoroutine<Location?> { cont ->
+                    val listener = object : android.location.LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            try { locationManager.removeUpdates(this) } catch (_: Exception) {}
+                            if (cont.isActive) cont.resume(location)
+                        }
+                        override fun onProviderEnabled(p: String) {}
+                        override fun onProviderDisabled(p: String) {}
+                    }
+                    cont.invokeOnCancellation {
+                        try { locationManager.removeUpdates(listener) } catch (_: Exception) {}
+                    }
+                    locationManager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+                }
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 

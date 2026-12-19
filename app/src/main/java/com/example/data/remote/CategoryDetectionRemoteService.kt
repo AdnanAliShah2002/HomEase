@@ -34,6 +34,7 @@ data class CategoryDetectionResult(
     val aiUrgency: String? = null, // "urgent", "standard", "flexible" ONLY when indicated
     val scheduleFlexibility: String? = null, // "strict", "same_day", "flexible"
     val explicitBudgetRs: Int? = null,
+    val hazardCategory: String = "none", // "none" | "electrical_arcing_or_shock" | "gas_or_burning_smell" | "active_water_flooding"
     val isSafetySensitive: Boolean = false,
     val safetyNotice: String? = null,
     val isRecurringIssue: Boolean = false,
@@ -53,6 +54,7 @@ data class ExtractedIntakeSignals(
     val urgency: String? = null,
     val scheduleFlexibility: String? = null,
     val explicitBudgetRs: Int? = null,
+    val hazardCategory: String = "none",
     val isSafetySensitive: Boolean = false,
     val safetyNotice: String? = null,
     val detectedAssetName: String? = null
@@ -81,6 +83,54 @@ class CategoryDetectionRemoteService(
 
         private val ALLOWED_BOOKING_TYPES = setOf("instant", "diagnostic", "custom_quote")
         private val ALLOWED_URGENCY = setOf("urgent", "standard", "flexible")
+        private val ALLOWED_HAZARDS = setOf(
+            "none",
+            "electrical_arcing_or_shock",
+            "gas_or_burning_smell",
+            "active_water_flooding"
+        )
+
+        fun getVettedHazardNotice(hazardCategory: String?, languageHint: String = "en"): String? {
+            val isUrdu = languageHint == "ur"
+            return when (hazardCategory) {
+                "electrical_arcing_or_shock" -> if (isUrdu) {
+                    "احتیاط: ہوم ایز ہنگامی سروس نہیں ہے۔ چنگاری یا کرنٹ کی صورت میں متعلقہ آلے سے دور رہیں، اور صرف محفوظ فاصلے سے بریکر بند کریں۔ آگ یا فوری خطرے کی صورت میں فوراً 1122 پر کال کریں۔"
+                } else {
+                    "Safety guidance: HomEase schedules repairs and is not an emergency service. Stay clear of sparking outlets or wires; switch off the breaker only if safely accessible from a distance. For fire or active danger, call 1122 immediately."
+                }
+                "gas_or_burning_smell" -> if (isUrdu) {
+                    "احتیاط: ہوم ایز ہنگامی سروس نہیں ہے۔ گیس یا جلنے کی بو آئے تو برقی سوئچ مت دبائیں، کھڑکیاں کھولیں، محفوظ ہو تو والو بند کریں اور باہر نکل کر 1122 سے رابطہ کریں۔"
+                } else {
+                    "Safety guidance: HomEase schedules repairs and is not an emergency service. Do not flip electrical switches near suspected gas; ventilate the area, evacuate, and contact 1122 or gas utility emergency services if odor persists."
+                }
+                "active_water_flooding" -> if (isUrdu) {
+                    "احتیاط: ہوم ایز ہنگامی سروس نہیں ہے۔ پانی کے تیز رساؤ پر محفوظ ہونے کی صورت میں مقامی اسٹاپ والو بند کریں اور گیلی جگہ کے قریب برقی سوئچز کو ہاتھ نہ لگائیں۔"
+                } else {
+                    "Safety guidance: HomEase is a repair scheduling platform, not an emergency service. Keep wet electrical outlets untouched and close the local shut-off valve only if safely reachable."
+                }
+                else -> null
+            }
+        }
+
+        fun extractExplicitBudgetCandidates(description: String): Set<Int> {
+            val cleaned = description.replace(",", "")
+            val out = mutableSetOf<Int>()
+            val prefixRegex = Regex(
+                """(?:^|[\s(])(?:rs\.?|pkr|budget(?:\s*(?:is|of|:))?|around|under|max|بجٹ)\s*[:=-]?\s*(\d{3,6})(?=\b|$)""",
+                RegexOption.IGNORE_CASE
+            )
+            val suffixRegex = Regex(
+                """(\d{3,6})\s*(?:rs\.?|pkr|rupees|rupay|mein|tak|budget|روپے)(?=\b|$)""",
+                RegexOption.IGNORE_CASE
+            )
+            for (r in listOf(prefixRegex, suffixRegex)) {
+                for (m in r.findAll(cleaned)) {
+                    val v = m.groupValues.getOrNull(1)?.toIntOrNull()
+                    if (v != null && v in 200..500000) out.add(v)
+                }
+            }
+            return out
+        }
 
         fun mapCategoryToId(categoryName: String?): String? {
             if (categoryName == null) return null
@@ -212,26 +262,28 @@ class CategoryDetectionRemoteService(
                 else -> null
             }
 
-            // 5. Safety-sensitive escalation detection
-            val safetyTrigger = listOf(
-                "spark", "sparking", "burning smell", "smoke", "short circuit", "shock",
-                "gas leak", "flooding", "burst main", "چنگاری", "آگ", "کرنٹ", "گیس لیک", "دھواں"
-            ).any { lower.contains(it) || description.contains(it) }
-            val safetyNotice = if (safetyTrigger) {
-                if (languageHint == "ur") {
-                    "احتیاط: اگر چنگاری، دھواں یا گیس کی بو ہو تو مین سوئچ یا والو بند کر دیں۔"
-                } else {
-                    "Safety notice: Switch off the main breaker or shut-off valve while waiting for the technician."
-                }
-            } else null
+            // 5. Vetted, hazard-specific safety classification (never unrestricted AI safety copy)
+            val hasGasHazard = listOf("gas leak", "sui gas", "burning smell", "smoke", "گیس لیک", "گیس", "دھواں")
+                .any { lower.contains(it) || description.contains(it) } && (
+                lower.contains("leak") || lower.contains("smell") || lower.contains("smoke") || lower.contains("burning") ||
+                    description.contains("لیک") || description.contains("دھواں") || description.contains("بو")
+                )
+            val hasArcHazard = listOf("spark", "sparking", "short circuit", "shock", "چنگاری", "کرنٹ", "آگ")
+                .any { lower.contains(it) || description.contains(it) }
+            val hasFloodHazard = listOf("flood", "flooding", "burst main", "پانی بھر", "پائپ پھٹ")
+                .any { lower.contains(it) || description.contains(it) }
 
-            // 6. Explicit PKR budget extraction (ignores capacities like 1.5 ton, 220v, 50hz)
-            val currencyMatch = Regex(
-                """(?:rs\.?|pkr|budget\s*:?|under|around|بجٹ)\s*(\d{3,6})|(\d{3,6})\s*(?:rs\.?|pkr|rupees|mein|tak|روپے)""",
-                RegexOption.IGNORE_CASE
-            ).find(description)
-            val budgetDigits = currencyMatch?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull()
-            val explicitBudget = budgetDigits?.takeIf { it in 200..500000 }
+            val hazardCategory = when {
+                hasGasHazard -> "gas_or_burning_smell"
+                hasArcHazard -> "electrical_arcing_or_shock"
+                hasFloodHazard -> "active_water_flooding"
+                else -> "none"
+            }
+            val safetyTrigger = hazardCategory != "none"
+            val safetyNotice = getVettedHazardNotice(hazardCategory, languageHint)
+
+            // 6. Explicit PKR budget extraction (strict monetary cues ONLY — ignores house/street/tonnage numbers)
+            val explicitBudget = extractExplicitBudgetCandidates(description).firstOrNull()
 
             // 7. Common Pakistani household room/equipment phrases
             val assetPatterns = listOf(
@@ -257,6 +309,7 @@ class CategoryDetectionRemoteService(
                 urgency = urgency,
                 scheduleFlexibility = flexibility,
                 explicitBudgetRs = explicitBudget,
+                hazardCategory = hazardCategory,
                 isSafetySensitive = safetyTrigger,
                 safetyNotice = safetyNotice,
                 detectedAssetName = detectedAsset
@@ -391,13 +444,18 @@ class CategoryDetectionRemoteService(
                             val aiUrgency = json.optClean("urgency")?.lowercase()?.takeIf { it in ALLOWED_URGENCY }
                                 ?: localSignals.urgency
                             val flex = json.optClean("schedule_flexibility") ?: localSignals.scheduleFlexibility
+                            val serverCandidates = extractExplicitBudgetCandidates(combined)
                             val budget = if (json.has("explicit_budget_rs") && !json.isNull("explicit_budget_rs")) {
-                                json.optInt("explicit_budget_rs", 0).takeIf { it >= 200 }
+                                val candidate = json.optInt("explicit_budget_rs", 0)
+                                candidate.takeIf { it >= 200 && it in serverCandidates }
                             } else {
                                 localSignals.explicitBudgetRs
                             }
-                            val isSafety = json.optBoolean("safety_sensitive", false) || localSignals.isSafetySensitive
-                            val safetyNotice = json.optClean("safety_notice") ?: if (isSafety) localSignals.safetyNotice else null
+                            val rawHazard = json.optClean("hazard_category")?.takeIf { it in ALLOWED_HAZARDS }
+                                ?: localSignals.hazardCategory
+                            val isSafety = rawHazard != "none" || json.optBoolean("safety_sensitive", false)
+                            val hazardCategory = if (isSafety && rawHazard == "none") "electrical_arcing_or_shock" else rawHazard
+                            val safetyNotice = getVettedHazardNotice(hazardCategory, detectedLanguage)
                             val assetName = json.optClean("asset_name") ?: localSignals.detectedAssetName
                             val isRecurring = json.optBoolean("is_recurring_issue", false)
                             val missingArr = json.optJSONArray("missing_essential_info")
@@ -425,6 +483,7 @@ class CategoryDetectionRemoteService(
                                 aiUrgency = aiUrgency,
                                 scheduleFlexibility = flex,
                                 explicitBudgetRs = budget,
+                                hazardCategory = hazardCategory,
                                 isSafetySensitive = isSafety,
                                 safetyNotice = safetyNotice,
                                 isRecurringIssue = isRecurring,
@@ -566,6 +625,7 @@ class CategoryDetectionRemoteService(
                 aiUrgency = signals.urgency,
                 scheduleFlexibility = signals.scheduleFlexibility,
                 explicitBudgetRs = signals.explicitBudgetRs,
+                hazardCategory = signals.hazardCategory,
                 isSafetySensitive = signals.isSafetySensitive,
                 safetyNotice = signals.safetyNotice,
                 detectedLanguage = lang,

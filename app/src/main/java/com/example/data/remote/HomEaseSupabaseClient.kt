@@ -1459,7 +1459,8 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         providerId: String?,
         providerPhone: String,
         providerName: String,
-        agreedPriceRs: Int
+        agreedPriceRs: Int,
+        offerVersion: Int? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val rpcPayload = JSONObject().apply {
@@ -1473,6 +1474,7 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 put("p_provider_phone", providerPhone)
                 put("p_provider_name", providerName)
                 put("p_agreed_price_rs", agreedPriceRs)
+                put("p_expected_version", offerVersion ?: JSONObject.NULL)
             }
 
             val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/accept_job_offer_atomic"

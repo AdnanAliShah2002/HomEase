@@ -377,8 +377,17 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Geographic vicinity filter (Haversine GPS radius, fallback to city/area text)
+        // Geographic vicinity filter: prefer authoritative server distance/proximity first
+        // (because pre-assignment exact job coordinates are redacted for customer privacy).
         val providerRadiusKm = if (user.serviceRadiusKm > 0) user.serviceRadiusKm.toDouble() else 15.0
+        val effectiveMaxKm = minOf(providerRadiusKm, 40.0)
+        if (job.distanceKm != null) {
+            return job.distanceKm <= effectiveMaxKm
+        }
+        if (job.proximitySource == "gps" || job.proximitySource == "service_area_fallback") {
+            return true
+        }
+
         val providerLat = user.lat
         val providerLng = user.lng
         val jobLat = job.lat
@@ -387,10 +396,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
         return if (providerLat != null && providerLng != null && jobLat != null && jobLng != null) {
             val distanceKm = calculateDistanceKm(providerLat, providerLng, jobLat, jobLng)
-            val within = distanceKm <= providerRadiusKm
+            // Realtime open_job_broadcasts supplies ~1.1km rounded coords ("approx"); allow small rounding tolerance
+            val radiusLimit = if (job.proximitySource == "approx") effectiveMaxKm + 1.5 else effectiveMaxKm
+            val within = distanceKm <= radiusLimit
             android.util.Log.d(
                 "HomeaseViewModel",
-                "Vicinity filter: job=${job.remoteId} dist=${String.format(java.util.Locale.US, "%.2f", distanceKm)}km radius=${providerRadiusKm}km -> within=$within"
+                "Vicinity filter: job=${job.remoteId} dist=${String.format(java.util.Locale.US, "%.2f", distanceKm)}km radius=${effectiveMaxKm}km -> within=$within"
             )
             within
         } else if (providerCityArea.isNotBlank() && job.cityArea.isNotBlank()) {
@@ -401,27 +412,63 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    companion object {
+        /**
+         * Preserves customer Home Memory consent strictly:
+         * - If the customer explicitly opted out (`priorHistoryOptedOut == true`), NEVER reconstruct prior records.
+         * - Only attaches verified prior service context when the customer consented/did not opt out.
+         */
+        fun resolvePriorHistoryForSubmission(
+            request: ServiceRequestEntity,
+            customerHistory: List<ServiceRequestEntity>
+        ): Triple<String?, String?, String> {
+            if (request.priorHistoryOptedOut) {
+                return Triple(null, null, request.assetName)
+            }
+            val priorMatch = if (request.relatedPriorJobId.isNullOrBlank() && request.priorServiceContext.isNullOrBlank()) {
+                HomeMemoryEngine.findRelatedPriorService(
+                    history = customerHistory,
+                    categoryId = request.categoryId,
+                    assetName = request.assetName,
+                    description = request.description
+                )
+            } else null
+
+            val resolvedPriorId = request.relatedPriorJobId ?: priorMatch?.priorJobRemoteId
+            val resolvedPriorContext = request.priorServiceContext ?: priorMatch?.factualSummary
+            val resolvedAsset = request.assetName.ifBlank { priorMatch?.assetName.orEmpty() }
+            return Triple(resolvedPriorId, resolvedPriorContext, resolvedAsset)
+        }
+    }
+
     private suspend fun refreshProviderGpsLocation() {
         val current = _currentUser.value ?: return
         if (current.role != "PROVIDER") return
-        val rawLoc = LocationHelper.getRawLocation(getApplication()) ?: return
-        val latChanged = current.lat == null || Math.abs(current.lat - rawLoc.latitude) > 0.0001
-        val lngChanged = current.lng == null || Math.abs(current.lng - rawLoc.longitude) > 0.0001
-        if (latChanged || lngChanged) {
-            val updated = current.copy(lat = rawLoc.latitude, lng = rawLoc.longitude)
-            repository.saveUser(updated)
-            _currentUser.value = updated
+        val rawLoc = LocationHelper.getRawLocation(getApplication())
+        if (rawLoc != null) {
+            val latChanged = current.lat == null || Math.abs(current.lat - rawLoc.latitude) > 0.0001
+            val lngChanged = current.lng == null || Math.abs(current.lng - rawLoc.longitude) > 0.0001
+            if (latChanged || lngChanged) {
+                val updated = current.copy(lat = rawLoc.latitude, lng = rawLoc.longitude)
+                repository.saveUser(updated)
+                _currentUser.value = updated
+            }
             android.util.Log.i(
                 "HomeaseViewModel",
-                "Updated provider GPS position: lat=${rawLoc.latitude}, lng=${rawLoc.longitude}, radiusKm=${updated.serviceRadiusKm}"
+                "Provider GPS fix acquired: lat=${rawLoc.latitude}, lng=${rawLoc.longitude}, online=${current.isOnline}"
+            )
+        } else {
+            android.util.Log.w(
+                "HomeaseViewModel",
+                "Provider GPS fix unavailable (perm=${LocationHelper.hasLocationPermission(getApplication())}, enabled=${LocationHelper.isLocationEnabled(getApplication())}); syncing online status without coordinates."
             )
         }
-        // Always refresh server-side timestamped presence when online so dispatch proximity stays fresh
+        // Always refresh server-side presence (passing real coordinates ONLY when actually obtained)
         if (supabaseClient.isAuthenticated()) {
             supabaseClient.updateProviderPresence(
                 isOnline = current.isOnline,
-                lat = rawLoc.latitude,
-                lng = rawLoc.longitude
+                lat = rawLoc?.latitude,
+                lng = rawLoc?.longitude
             )
         }
     }
@@ -1956,6 +2003,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         val proposedAvailability = obj.optCleanString("proposed_availability")
         val isSamePrice = obj.optBoolean("is_same_price", false)
         val proximitySource = obj.optCleanString("proximity_source")
+        val version = obj.optInt("version", 1)
 
         return JobOfferEntity(
             id = 0,
@@ -1972,7 +2020,56 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             providerId = providerId,
             proposedAvailability = proposedAvailability,
             isSamePrice = isSamePrice,
-            proximitySource = proximitySource
+            proximitySource = proximitySource,
+            version = version
+        )
+    }
+
+    private fun broadcastToServiceRequestEntity(obj: JSONObject): ServiceRequestEntity {
+        val jobId = obj.optCleanString("job_id") ?: obj.optString("job_id", "")
+        val category = obj.optCleanString("category") ?: "General"
+        val categoryId = obj.optCleanString("category_id") ?: "general"
+        val serviceTitle = obj.optCleanString("service_title") ?: "Service Request"
+        val summaryScope = obj.optCleanString("summary_scope") ?: ""
+        val cityArea = obj.optCleanString("city_area") ?: ""
+        val budgetRs = obj.optInt("budget_rs", 1500)
+        val bookingType = obj.optCleanString("booking_type") ?: "custom_quote"
+        val diagnosticFeeRs = obj.optInt("diagnostic_fee_rs", 0)
+        val urgencyLevel = (obj.optCleanString("urgency") ?: "standard").uppercase()
+        val preferredSchedule = obj.optCleanString("preferred_schedule") ?: "Not specified"
+        val requestedDateIso = obj.optCleanString("requested_date")
+        val preferredTimeWindow = obj.optCleanString("preferred_time_window")
+        val scheduleFlexibility = obj.optCleanString("schedule_flexibility")
+        val assetLabel = obj.optCleanString("asset_label") ?: ""
+        val dispatchMode = (obj.optCleanString("dispatch_mode") ?: "compare_offers").lowercase()
+        val isSafetySensitive = obj.optBoolean("is_safety_sensitive", false)
+        val isRecurringHint = obj.optBoolean("is_recurring_hint", false)
+
+        return ServiceRequestEntity(
+            id = 0,
+            customerPhone = "",
+            customerName = "Customer",
+            categoryId = categoryId,
+            categoryTitle = category,
+            serviceTitle = serviceTitle,
+            description = summaryScope,
+            cityArea = cityArea,
+            fullAddress = cityArea,
+            budgetRs = budgetRs,
+            customerAskingPrice = budgetRs,
+            status = "SEARCHING",
+            remoteId = jobId,
+            bookingType = bookingType,
+            diagnosticFeeRs = diagnosticFeeRs,
+            urgencyLevel = urgencyLevel,
+            preferredSchedule = preferredSchedule,
+            assetName = assetLabel,
+            dispatchMode = dispatchMode,
+            requestedDateIso = requestedDateIso,
+            preferredTimeWindow = preferredTimeWindow,
+            scheduleFlexibility = scheduleFlexibility,
+            isSafetySensitive = isSafetySensitive,
+            priorServiceContext = if (isRecurringHint) "Repeat visit on equipment (full history unlocked upon assignment)" else null
         )
     }
 
@@ -1983,18 +2080,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             _isSubmittingRequest.value = true
             _requestSubmissionError.value = null
 
-            val priorMatch = if (request.relatedPriorJobId.isNullOrBlank() && request.priorServiceContext.isNullOrBlank()) {
-                HomeMemoryEngine.findRelatedPriorService(
-                    history = customerRequests.value,
-                    categoryId = request.categoryId,
-                    assetName = request.assetName,
-                    description = request.description
-                )
-            } else null
-
-            val resolvedPriorId = request.relatedPriorJobId ?: priorMatch?.priorJobRemoteId
-            val resolvedPriorContext = request.priorServiceContext ?: priorMatch?.factualSummary
-            val resolvedAsset = request.assetName.ifBlank { priorMatch?.assetName.orEmpty() }
+            val (resolvedPriorId, resolvedPriorContext, resolvedAsset) =
+                resolvePriorHistoryForSubmission(request, customerRequests.value)
 
             // 1. Primary write to Supabase must happen first and be awaited (with idempotency key)
             val createResult = supabaseClient.createJob(
@@ -2095,7 +2182,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 providerId = offer.providerId,
                 providerPhone = offer.providerPhone,
                 providerName = offer.providerName,
-                agreedPriceRs = agreedPrice
+                agreedPriceRs = agreedPrice,
+                offerVersion = offer.version
             )
 
             if (acceptResult.isFailure) {
@@ -2982,12 +3070,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 // Watch for this provider's assigned jobs and won offers in realtime
                 watchProviderJobsAndOffers(phone)
 
-                // 1. Instant Realtime WebSocket subscription for open jobs
-                val channel = supabaseClient.realtime.channel("provider-open-jobs")
+                // 1. Instant Realtime WebSocket subscription for redacted open-job broadcasts (PII withheld until assignment)
+                val channel = supabaseClient.realtime.channel("provider-open-broadcasts")
                 providerJobsRealtimeChannel = channel
 
                 val openJobsFlow = channel.postgresChangeFlow<JSONObject>("public") {
-                    table = "jobs"
+                    table = "open_job_broadcasts"
                     filter = ""
                 }
                 channel.subscribe()
@@ -2995,13 +3083,24 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 providerJobRealtimeJob = launch {
                     openJobsFlow.collect { action ->
                         try {
+                            val eventType = action.eventType
                             val record = action.record
-                            val status = record.optString("status", "")
-                            val entity = jsonToServiceRequestEntity(record)
-                            val localId = repository.syncRemoteJob(entity)
-                            val savedEntity = entity.copy(id = localId)
+                            val removedId = record.optCleanString("job_id") ?: record.optCleanString("id")
 
-                            if (status.equals("SEARCHING", ignoreCase = true)) {
+                            if (eventType.equals("DELETE", ignoreCase = true)) {
+                                if (!removedId.isNullOrBlank() && _fullscreenPingJob.value?.remoteId == removedId) {
+                                    _fullscreenPingJob.value = null
+                                    if (_currentDestination.value == AppNavDestination.PROVIDER_JOB_ACCEPT) {
+                                        _currentDestination.value = AppNavDestination.PROVIDER_HOME
+                                    }
+                                }
+                                return@collect
+                            }
+
+                            val entity = broadcastToServiceRequestEntity(record)
+                            if (!entity.remoteId.isNullOrBlank()) {
+                                val localId = repository.syncRemoteJob(entity)
+                                val savedEntity = entity.copy(id = localId)
                                 refreshProviderGpsLocation()
                                 val currentProvider = _currentUser.value
                                 val isEligible = currentProvider == null || isJobEligibleForProvider(savedEntity, currentProvider)
@@ -3011,18 +3110,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                                         _currentDestination.value = AppNavDestination.PROVIDER_JOB_ACCEPT
                                     }
                                 }
-                            } else {
-                                // Status changed away from searching (e.g. accepted, cancelled, on_the_way)
-                                // If this was currently pinging the provider on screen, dismiss it immediately
-                                if (_fullscreenPingJob.value?.remoteId == entity.remoteId || _fullscreenPingJob.value?.id == localId) {
-                                    _fullscreenPingJob.value = null
-                                    if (_currentDestination.value == AppNavDestination.PROVIDER_JOB_ACCEPT) {
-                                        _currentDestination.value = AppNavDestination.PROVIDER_HOME
-                                    }
-                                }
                             }
                         } catch (e: Exception) {
-                            android.util.Log.e("HomeaseViewModel", "Error processing realtime job event", e)
+                            android.util.Log.e("HomeaseViewModel", "Error processing realtime open_job_broadcasts event", e)
                         }
                     }
                 }

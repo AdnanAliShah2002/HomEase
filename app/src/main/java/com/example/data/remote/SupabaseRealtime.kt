@@ -301,6 +301,7 @@ class RealtimeChannel(
                 val recordObj = data.optJSONObject("record")
                     ?: data.optJSONObject("new")
                     ?: payload.optJSONObject("record")
+                    ?: data.optJSONObject("old_record")
                     ?: return
                 val type = data.optString("type", payload.optString("type", "UPDATE"))
 

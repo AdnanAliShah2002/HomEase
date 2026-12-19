@@ -31,6 +31,52 @@ const ALLOWED_CONFIDENCE = new Set(["high", "medium", "low"])
 const ALLOWED_URGENCY = new Set(["urgent", "standard", "flexible"])
 const ALLOWED_FLEXIBILITY = new Set(["strict", "same_day", "flexible"])
 const ALLOWED_WINDOWS = new Set(["asap", "morning", "afternoon", "evening", "night", "anytime"])
+const ALLOWED_HAZARDS = new Set([
+  "none",
+  "electrical_arcing_or_shock",
+  "gas_or_burning_smell",
+  "active_water_flooding",
+])
+
+// Vetted, deterministic, hazard-specific safety advisories (never AI free-form; never emergency-response claims)
+function getVettedHazardNotice(hazard: string, lang: string): string | null {
+  const isUrdu = lang === "ur"
+  switch (hazard) {
+    case "electrical_arcing_or_shock":
+      return isUrdu
+        ? "احتیاط: ہوم ایز ہنگامی سروس نہیں ہے۔ چنگاری یا کرنٹ کی صورت میں متعلقہ آلے سے دور رہیں، اور صرف محفوظ فاصلے سے ڈسٹری بیوشن بورڈ پر بریکر بند کریں۔ آگ یا شدید خطرے کی صورت میں فوراً ریسکیو 1122 پر کال کریں۔"
+        : "Safety guidance: HomEase schedules repairs and is not an emergency service. Stay clear of live sparking outlets or wires; if safe to access cleanly from a distance, switch off that breaker. For fire or active danger, call 1122 immediately."
+    case "gas_or_burning_smell":
+      return isUrdu
+        ? "احتیاط: ہوم ایز ہنگامی سروس نہیں ہے۔ گیس یا جلنے کی بو آئے تو الیکٹرک سوئچ مت دبائیں، کھڑکیاں کھولیں، محفوظ ہو تو مین گیس والو بند کریں اور عمارت سے باہر نکل کر 1122 / گیس ایمرجنسی سے رابطہ کریں۔"
+        : "Safety guidance: HomEase schedules repairs and is not an emergency service. Do not flip electrical switches near a gas leak; ventilate the room, evacuate, and contact emergency services (1122 / gas utility helpline) if odor persists."
+    case "active_water_flooding":
+      return isUrdu
+        ? "احتیاط: ہوم ایز ہنگامی سروس نہیں ہے۔ اگر پانی تیزی سے بہہ رہا ہو تو محفوظ ہونے پر مقامی اسٹاپ والو بند کریں اور گیلی جگہ کے قریب موجود برقی سوئچز سے دور رہیں۔"
+        : "Safety guidance: HomEase is a repair scheduling platform, not an emergency service. Keep electrical sockets near standing water untouched and shut off the local supply valve only if safely reachable."
+    default:
+      return null
+  }
+}
+
+// Extract ONLY numbers paired with explicit monetary/budget context (never house numbers, street numbers, tonnage, or phone digits)
+function extractExplicitBudgetCandidates(rawText: string): Set<number> {
+  const out = new Set<number>()
+  const cleaned = rawText.replace(/,/g, "")
+  const patterns = [
+    /(?:^|[\s(])(?:rs\.?|pkr|budget(?:\s*(?:is|of|:))?|around|under|max|بجٹ)\s*[:=-]?\s*(\d{3,6})(?=\b|$)/gi,
+    /(\d{3,6})\s*(?:rs\.?|pkr|rupees|rupay|mein|tak|budget|روپے)(?=\b|$)/gi,
+  ]
+  for (const regex of patterns) {
+    for (const match of cleaned.matchAll(regex)) {
+      const val = Number.parseInt(match[1], 10)
+      if (Number.isFinite(val) && val >= 200 && val <= 500000) {
+        out.add(val)
+      }
+    }
+  }
+  return out
+}
 
 function jsonResp(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -76,7 +122,6 @@ function validateKarachiDate(rawDate: unknown, todayIso: string): string | null 
   const todayMs = Date.parse(`${todayIso}T00:00:00Z`)
   if (!Number.isFinite(parsedMs) || !Number.isFinite(todayMs)) return null
   const diffDays = Math.round((parsedMs - todayMs) / 86400000)
-  // Must not be in the past relative to Asia/Karachi today, and within 90 days
   if (diffDays < 0 || diffDays > 90) return null
   return clean
 }
@@ -230,8 +275,8 @@ serve(async (req) => {
       ? `\nCustomer's non-private household asset list (use ONLY if the request refers to one of these assets or recurring issues):\n${JSON.stringify(memoryContext)}`
       : ""
 
-    const systemPrompt = `You are HomEase's structured service-intelligence engine for Pakistani households.
-Current authoritative Asia/Karachi date: ${clock.todayIso} (${clock.weekday}), time: ${clock.currentTime} PKT.
+    const systemPrompt = `You are HomEase's structured service-intake classifier for Pakistani households.
+Current Asia/Karachi date: ${clock.todayIso} (${clock.weekday}), time: ${clock.currentTime} PKT.
 
 Understand English, Urdu (Arabic script), and Roman Urdu.
 
@@ -243,20 +288,19 @@ Supported verticals (ONLY these 4):
 
 Booking types:
 - "instant": predictable standard task (routine AC wash, basic tap or ceiling fan replacement).
-- "diagnostic": fault requiring on-site inspection before a repair quote (AC not cooling, fridge warm, breaker tripping, washer spin failure).
+- "diagnostic": fault requiring on-site inspection before a repair quote.
 - "custom_quote": multi-point, installation, rewiring, or variable scope needing provider bids.
 
-Extraction rules (STRICT truthfulness):
-- Only extract fields genuinely supported by the customer's words. Return null when not stated; NEVER invent a date, time window, urgency, or budget.
-- Resolve relative dates ("aaj", "today", "کل", "kal", "tomorrow", "parso", weekday names) into YYYY-MM-DD relative to ${clock.todayIso} (${KARACHI_TZ}).
-- "explicit_budget_rs": integer ONLY if customer explicitly typed a budget number (e.g. "2500", "Rs 3000"); otherwise MUST be null.
-- "safety_sensitive": true ONLY for hazards like live electrical sparking, burning smell, gas leak, main-line flooding, or breaker arcing. Give calm short guidance in "safety_notice".
-- "technician_summary": factual brief for the technician (<= 160 chars). Never invent prices, diagnoses, availability, or promises.
-- Ask AT MOST ONE concise clarification question ONLY when essential fault or scope detail is genuinely missing (and NOT when clarification_answer was already provided). Preserve prior context without repeating known facts.
-- If unsupported outside the 4 verticals, set "supported": false and explain briefly in the user's language.`
+Strict rules:
+- Extract fields ONLY when genuinely indicated. Return null when omitted; NEVER invent dates, time windows, urgency, or budgets.
+- Resolve relative dates into YYYY-MM-DD in Asia/Karachi relative to ${clock.todayIso}.
+- "explicit_budget_rs": integer ONLY when customer explicitly specifies a budget amount; never convert appliance capacity (e.g. 1.5 ton) or house numbers into budget.
+- For hazards, classify strictly into "hazard_category": "none" | "electrical_arcing_or_shock" | "gas_or_burning_smell" | "active_water_flooding". Do NOT generate free-form safety/medical/emergency instructions.
+- "technician_summary": factual brief (<= 160 chars). Never invent prices, diagnoses, availability, or guarantees.
+- Ask AT MOST ONE concise clarification question ONLY when essential fault or scope detail is genuinely missing (never if clarification_answer was already provided).`
 
     const userMessage = clarificationAnswer
-      ? `Customer initial problem: ${description}\nCustomer clarification answer: ${clarificationAnswer}${memoryBlock}\nProduce the final structured service plan without asking another clarification question.`
+      ? `Customer initial problem: ${description}\nCustomer clarification answer: ${clarificationAnswer}${memoryBlock}\nReturn the final structured service plan without another clarification question.`
       : `Customer request: ${description}${memoryBlock}`
 
     const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {
@@ -268,7 +312,7 @@ Extraction rules (STRICT truthfulness):
       },
       body: JSON.stringify({
         model: ANTHROPIC_MODEL,
-        max_tokens: 650,
+        max_tokens: 620,
         system: systemPrompt,
         tools: [
           {
@@ -291,8 +335,7 @@ Extraction rules (STRICT truthfulness):
                 "urgency",
                 "schedule_flexibility",
                 "explicit_budget_rs",
-                "safety_sensitive",
-                "safety_notice",
+                "hazard_category",
                 "is_recurring_issue",
                 "missing_essential_info",
                 "needs_clarification",
@@ -333,8 +376,10 @@ Extraction rules (STRICT truthfulness):
                   enum: ["strict", "same_day", "flexible", null],
                 },
                 explicit_budget_rs: { type: ["integer", "null"] },
-                safety_sensitive: { type: "boolean" },
-                safety_notice: { type: ["string", "null"] },
+                hazard_category: {
+                  type: "string",
+                  enum: ["none", "electrical_arcing_or_shock", "gas_or_burning_smell", "active_water_flooding"],
+                },
                 is_recurring_issue: { type: "boolean" },
                 missing_essential_info: {
                   type: "array",
@@ -447,18 +492,19 @@ Extraction rules (STRICT truthfulness):
     const rawFlex = sanitizeCleanNullable(parsed.schedule_flexibility, 20)?.toLowerCase() ?? null
     const scheduleFlexibility = rawFlex && ALLOWED_FLEXIBILITY.has(rawFlex) ? rawFlex : null
 
-    // Prevent hallucinated budgets: accept integer only if > 0 AND user text actually contains digits
+    // Strictly cross-check explicit budget against genuine currency/budget numbers in customer text
     const combinedInput = `${description} ${clarificationAnswer}`
-    const hasDigitsInInput = /\d/.test(combinedInput)
+    const explicitCandidates = extractExplicitBudgetCandidates(combinedInput)
     const rawBudget = typeof parsed.explicit_budget_rs === "number" && Number.isFinite(parsed.explicit_budget_rs)
       ? Math.round(parsed.explicit_budget_rs)
       : null
-    const explicitBudgetRs = hasDigitsInInput && rawBudget !== null && rawBudget >= 200 && rawBudget <= 500000
-      ? rawBudget
-      : null
+    const explicitBudgetRs = rawBudget !== null && explicitCandidates.has(rawBudget) ? rawBudget : null
 
-    const safetySensitive = parsed.safety_sensitive === true
-    const safetyNotice = safetySensitive ? sanitizeCleanNullable(parsed.safety_notice, 200) : null
+    const rawHazard = sanitizeCleanNullable(parsed.hazard_category, 40) ?? "none"
+    const hazardCategory = ALLOWED_HAZARDS.has(rawHazard) ? rawHazard : "none"
+    const safetySensitive = hazardCategory !== "none"
+    const safetyNotice = getVettedHazardNotice(hazardCategory, detectedLanguage)
+
     const isRecurringIssue = parsed.is_recurring_issue === true && Boolean(assetName)
     const missingInfo = Array.isArray(parsed.missing_essential_info)
       ? parsed.missing_essential_info.map((v) => sanitizeText(v, 30)).filter(Boolean).slice(0, 5)
@@ -488,6 +534,7 @@ Extraction rules (STRICT truthfulness):
         urgency,
         schedule_flexibility: scheduleFlexibility,
         explicit_budget_rs: explicitBudgetRs,
+        hazard_category: hazardCategory,
         safety_sensitive: safetySensitive,
         safety_notice: safetyNotice,
         is_recurring_issue: isRecurringIssue,

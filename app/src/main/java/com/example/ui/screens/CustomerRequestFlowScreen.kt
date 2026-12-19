@@ -233,6 +233,7 @@ fun CustomerRequestFlowScreen(
     }
     val scheduleWasInferred = remember { mutableStateOf(!initialAiIntakeResult?.preferredScheduleLabel.isNullOrBlank()) }
 
+    var hazardCategory by remember { mutableStateOf(initialAiIntakeResult?.hazardCategory ?: "none") }
     var isSafetySensitive by remember { mutableStateOf(initialAiIntakeResult?.isSafetySensitive == true) }
     var safetyNoticeText by remember { mutableStateOf(initialAiIntakeResult?.safetyNotice) }
     var assetNameInput by remember {
@@ -389,7 +390,8 @@ fun CustomerRequestFlowScreen(
                                     scheduleFlexibility = scheduleFlexibility,
                                     isSafetySensitive = isSafetySensitive,
                                     relatedPriorJobId = if (includePriorContext) matchedPriorVisit?.priorJobRemoteId else null,
-                                    priorServiceContext = if (includePriorContext) matchedPriorVisit?.factualSummary else null
+                                    priorServiceContext = if (includePriorContext) matchedPriorVisit?.factualSummary else null,
+                                    priorHistoryOptedOut = (matchedPriorVisit != null && !includePriorContext)
                                 )
                                 onSubmitRequest(req)
                             }
@@ -441,8 +443,12 @@ fun CustomerRequestFlowScreen(
                     }
                 }
 
-                // Safety-sensitive escalation notice (only when hazard signals detected)
-                if (isSafetySensitive) {
+                // Vetted hazard-specific escalation notice (only when hazard detected; non-emergency platform)
+                val vettedSafetyCopy = CategoryDetectionRemoteService.getVettedHazardNotice(
+                    hazardCategory = if (isSafetySensitive && hazardCategory == "none") "electrical_arcing_or_shock" else hazardCategory,
+                    languageHint = if (isUrdu) "ur" else "en"
+                ) ?: safetyNoticeText
+                if (isSafetySensitive && !vettedSafetyCopy.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -456,11 +462,7 @@ fun CustomerRequestFlowScreen(
                         Icon(Icons.Default.Info, contentDescription = null, tint = MadderClay, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = safetyNoticeText ?: if (isUrdu) {
-                                "احتیاط: اگر چنگاری، دھواں یا گیس کی بو ہو تو مین سوئچ یا والو بند کر دیں۔"
-                            } else {
-                                "Safety priority: Switch off the main power breaker or shut-off valve while the technician is on the way."
-                            },
+                            text = vettedSafetyCopy,
                             fontFamily = uiFont,
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
@@ -687,6 +689,7 @@ fun CustomerRequestFlowScreen(
                                                     budgetInput = suggestion.explicitBudgetRs.toString()
                                                 }
                                                 if (suggestion.isSafetySensitive) {
+                                                    hazardCategory = suggestion.hazardCategory
                                                     isSafetySensitive = true
                                                     safetyNoticeText = suggestion.safetyNotice
                                                 }
@@ -862,32 +865,67 @@ fun CustomerRequestFlowScreen(
                                 .padding(bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val todayKarachi = remember {
+                                java.time.LocalDate.now(CategoryDetectionRemoteService.KARACHI_ZONE)
+                            }
+                            data class SchedulePreset(
+                                val label: String,
+                                val dateIso: String?,
+                                val windowCode: String,
+                                val flexCode: String?,
+                                val urgencyCode: String? = null
+                            )
                             val scheduleOptions = listOf(
-                                Triple(Strings.get("schedule_asap", language), "asap", null),
-                                Triple(Strings.get("schedule_today_evening", language), "evening", null),
-                                Triple(Strings.get("schedule_tomorrow_morning", language), "morning", null),
-                                Triple(Strings.get("schedule_this_week", language), "anytime", "flexible")
+                                SchedulePreset(
+                                    Strings.get("schedule_asap", language),
+                                    todayKarachi.toString(),
+                                    "asap",
+                                    "same_day",
+                                    "URGENT"
+                                ),
+                                SchedulePreset(
+                                    Strings.get("schedule_today_evening", language),
+                                    todayKarachi.toString(),
+                                    "evening",
+                                    "same_day"
+                                ),
+                                SchedulePreset(
+                                    Strings.get("schedule_tomorrow_morning", language),
+                                    todayKarachi.plusDays(1).toString(),
+                                    "morning",
+                                    "same_day"
+                                ),
+                                SchedulePreset(
+                                    Strings.get("schedule_this_week", language),
+                                    null,
+                                    "anytime",
+                                    "flexible",
+                                    "FLEXIBLE"
+                                )
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                scheduleOptions.forEach { (option, windowCode, flexCode) ->
-                                    val selected = selectedSchedule == option
+                                scheduleOptions.forEach { preset ->
+                                    val selected = selectedSchedule == preset.label
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (selected) ConciergePine else ConciergeTint)
                                             .clickable {
-                                                selectedSchedule = option
-                                                preferredTimeWindow = windowCode
-                                                scheduleFlexibility = flexCode
+                                                selectedSchedule = preset.label
+                                                requestedDateIso = preset.dateIso
+                                                preferredTimeWindow = preset.windowCode
+                                                scheduleFlexibility = preset.flexCode
+                                                preset.urgencyCode?.let { selectedUrgency = it }
                                                 scheduleWasInferred.value = false
+                                                urgencyWasInferred.value = false
                                             }
                                             .padding(horizontal = 12.dp, vertical = 9.dp)
                                     ) {
                                         Text(
-                                            text = option,
+                                            text = preset.label,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (selected) Color.White else ConciergeInk
@@ -913,6 +951,16 @@ fun CustomerRequestFlowScreen(
                                             .clickable {
                                                 selectedUrgency = code
                                                 urgencyWasInferred.value = false
+                                                scheduleFlexibility = when (code) {
+                                                    "URGENT" -> "strict"
+                                                    "FLEXIBLE" -> "flexible"
+                                                    else -> "same_day"
+                                                }
+                                                if (code == "FLEXIBLE" && requestedDateIso == todayKarachi.toString()) {
+                                                    requestedDateIso = null
+                                                    preferredTimeWindow = "anytime"
+                                                    selectedSchedule = Strings.get("schedule_this_week", language)
+                                                }
                                             }
                                             .padding(vertical = 10.dp),
                                         contentAlignment = Alignment.Center

@@ -93,6 +93,7 @@ data class ServiceRequestEntity(
     val isSafetySensitive: Boolean = false,
     val relatedPriorJobId: String? = null,
     val priorServiceContext: String? = null,
+    val priorHistoryOptedOut: Boolean = false,
     val distanceKm: Double? = null,
     val proximitySource: String? = null
 ) {
@@ -136,7 +137,8 @@ data class JobOfferEntity(
     val providerId: String? = null,
     val proposedAvailability: String? = null,
     val isSamePrice: Boolean = false,
-    val proximitySource: String? = null
+    val proximitySource: String? = null,
+    val version: Int = 1
 )
 
 @Entity(tableName = "service_categories")
