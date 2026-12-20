@@ -129,6 +129,10 @@ class MainActivity : ComponentActivity() {
             val conciergeConfirmBusy by viewModel.conciergeConfirmBusy.collectAsStateWithLifecycle()
             val conciergeError by viewModel.conciergeError.collectAsStateWithLifecycle()
             val conciergeActionsEnabled by viewModel.conciergeActionsEnabled.collectAsStateWithLifecycle()
+            val activeSmartBookingPolicy by viewModel.activeSmartBookingPolicy.collectAsStateWithLifecycle()
+            val dispatchProgress by viewModel.dispatchProgress.collectAsStateWithLifecycle()
+            val offerSortStrategy by viewModel.offerSortStrategy.collectAsStateWithLifecycle()
+            val serverRankedOffers by viewModel.serverRankedOffers.collectAsStateWithLifecycle()
             val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
             val voiceLanguageMode by viewModel.voiceLanguageMode.collectAsStateWithLifecycle()
             val voiceCapabilities by viewModel.voiceCapabilities.collectAsStateWithLifecycle()
@@ -368,6 +372,10 @@ class MainActivity : ComponentActivity() {
                                 activeLiveRequest = activeLiveRequest,
                                 incomingOffers = incomingOffers,
                                 dispatchedEligibleProviders = dispatchedEligibleProviders,
+                                offerSortStrategy = offerSortStrategy,
+                                serverRankedOffers = serverRankedOffers,
+                                dispatchProgress = dispatchProgress,
+                                activeSmartPolicy = activeSmartBookingPolicy,
                                 isSubmitting = isSubmittingRequest,
                                 submissionError = requestSubmissionError,
                                 initialProblemDraft = initialProblemDraft,
@@ -377,6 +385,10 @@ class MainActivity : ComponentActivity() {
                                 onDismissError = { viewModel.clearRequestSubmissionError() },
                                 onBack = { viewModel.navigateBack() },
                                 onSubmitRequest = { req -> viewModel.submitServiceRequest(req) },
+                                onSubmitWithSmartBooking = { req, cfg -> viewModel.submitServiceRequest(req, cfg) },
+                                onOfferSortStrategyChange = { strat -> viewModel.setOfferSortStrategy(strat) },
+                                onStopSmartBooking = { jobId, policyId -> viewModel.stopSmartBooking(jobId, policyId) },
+                                onEnableSmartBooking = { cfg -> viewModel.enableSmartBookingOnActiveJob(cfg) },
                                 onSelectOffer = { offer -> viewModel.selectOfferForRequest(offer) },
                                 onRejectOffer = { offer -> viewModel.rejectCustomerOffer(offer) },
                                 onDoneViewingConfirmed = { viewModel.navigateToHome() },
@@ -497,6 +509,7 @@ class MainActivity : ComponentActivity() {
                             messages = conciergeMessages,
                             activeDraft = conciergeDraft,
                             pendingConfirmation = conciergePendingConfirmation,
+                            activeSmartPolicy = activeSmartBookingPolicy,
                             streamingText = conciergeStreamingText,
                             statusText = conciergeStatusText,
                             isBusy = conciergeBusy,
@@ -524,6 +537,7 @@ class MainActivity : ComponentActivity() {
                             onNavigateFromHint = { hint -> viewModel.navigateFromConciergeHint(hint) },
                             onSendMessage = { text -> viewModel.sendConciergeMessage(text) },
                             onConfirmAction = { card -> viewModel.confirmConciergeAction(card) },
+                            onStopSmartBooking = { jobId, policyId -> viewModel.stopSmartBooking(jobId, policyId) },
                             onOpenDraftInVisitPlan = { draft -> viewModel.openConciergeDraftInVisitPlan(draft) },
                             onResetConversation = { viewModel.resetConciergeConversation() },
                             onFallbackManualBooking = {

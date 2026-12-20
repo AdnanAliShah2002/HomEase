@@ -12,6 +12,7 @@ interface WebhookPayload {
   record?: Record<string, unknown>
   old_record?: Record<string, unknown>
   job_id?: string
+  action?: "reconcile" | "escalate_dispatch" | "reconcile_job"
 }
 
 interface FcmSendResult {
@@ -326,6 +327,151 @@ serve(async (req) => {
     }
 
     const payload: WebhookPayload = await req.json()
+    const action = typeof payload.action === "string" ? payload.action.trim().toLowerCase() : ""
+
+    // Initialize Firebase credentials lazily / once per invocation
+    let serviceAccount: Record<string, string> | null = null
+    let fcmAccessToken: string | null = null
+    const saEnv = Deno.env.get("FIREBASE_SERVICE_ACCOUNT")
+    if (saEnv) {
+      try {
+        serviceAccount = JSON.parse(saEnv)
+        if (serviceAccount) {
+          fcmAccessToken = await getFirebaseAccessToken(serviceAccount)
+        }
+      } catch (_e) {
+        console.warn("Could not initialize Firebase HTTP v1 credentials")
+      }
+    }
+
+    // Helper: fetch dispatch stage config
+    const loadDispatchConfig = async () => {
+      const { data: cfg } = await supabaseAdmin
+        .from("ai_orchestration_config")
+        .select("dispatch_stage1_radius_km, dispatch_stage2_radius_km, dispatch_stage3_radius_km, dispatch_stage_delay_seconds")
+        .eq("id", "default")
+        .maybeSingle()
+      return {
+        s1: Number(cfg?.dispatch_stage1_radius_km ?? 10),
+        s2: Number(cfg?.dispatch_stage2_radius_km ?? 20),
+        s3: Number(cfg?.dispatch_stage3_radius_km ?? 40),
+        delaySec: Number(cfg?.dispatch_stage_delay_seconds ?? 180),
+      }
+    }
+
+    // Internal background reconciler action: expires elapsed Smart Booking policies & expands waiting dispatch runs
+    if (action === "reconcile") {
+      if (!isTrustedInternal) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Forbidden: internal reconciliation only" }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 403 },
+        )
+      }
+      const { data: recOut, error: recErr } = await supabaseAdmin.rpc("reconcile_marketplace_orchestration")
+      if (recErr) {
+        return new Response(
+          JSON.stringify({ success: false, error: recErr.message }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
+        )
+      }
+      const escalations: string[] = Array.isArray((recOut as Record<string, unknown>)?.jobs_ready_for_escalation)
+        ? ((recOut as Record<string, unknown>).jobs_ready_for_escalation as unknown[]).map(String)
+        : []
+      const cfg = await loadDispatchConfig()
+      let escalatedCount = 0
+      for (const escJobId of escalations) {
+        const { data: run } = await supabaseAdmin
+          .from("dispatch_orchestration_runs")
+          .select("*")
+          .eq("job_id", escJobId)
+          .eq("status", "active")
+          .maybeSingle()
+        const { data: escJob } = await supabaseAdmin
+          .from("jobs")
+          .select("id, service_title, category_id, category, budget_rs, city_area, dispatch_mode, is_safety_sensitive, status")
+          .eq("id", escJobId)
+          .maybeSingle()
+        if (!run || !escJob || String(escJob.status).toLowerCase() !== "searching") continue
+        const nextStage = Math.min(Number(run.current_stage ?? 1) + 1, 3)
+        const stageRadius = nextStage === 2 ? Number(run.stage_2_radius_km ?? cfg.s2) : Number(run.stage_3_radius_km ?? cfg.s3)
+        const dedupeKey = `job_ping:${escJobId}:s${nextStage}`
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "job_ping", escJobId)
+        if (!claim.claimed) continue
+
+        const { data: eligibleRows } = await supabaseAdmin.rpc("get_eligible_providers_for_job", {
+          p_job_id: escJobId,
+          p_max_ceiling_km: stageRadius,
+        })
+        const matchingIds = Array.isArray(eligibleRows)
+          ? eligibleRows.map((r: Record<string, unknown>) => String(r.provider_id ?? "")).filter(Boolean)
+          : []
+
+        let sentThisStage = 0
+        if (matchingIds.length > 0) {
+          const { data: alreadyReceipts } = await supabaseAdmin
+            .from("notification_delivery_receipts")
+            .select("fcm_token")
+            .like("dedupe_key", `job_ping:${escJobId}%`)
+            .eq("status", "sent")
+          const alreadySet = new Set((alreadyReceipts ?? []).map((r) => String(r.fcm_token)))
+          const { data: tokRows } = await supabaseAdmin
+            .from("device_tokens")
+            .select("fcm_token, user_id")
+            .eq("role", "provider")
+            .eq("is_online", true)
+            .in("user_id", matchingIds)
+          const freshTargets = ((tokRows ?? []) as TokenTarget[]).filter((t) => !alreadySet.has(String(t.fcm_token).trim()))
+          for (const target of freshTargets) {
+            const res = await sendFcmV1Message(
+              target.fcm_token,
+              `New ${escJob.service_title || "Service"} Request`,
+              `Rs. ${escJob.budget_rs ?? 0} · ${escJob.city_area ?? "Nearby area"} · Expanded search (${stageRadius} km).`,
+              {
+                type: "job_ping",
+                event_id: dedupeKey,
+                job_id: escJobId,
+                category: normalizeCategoryId(String(escJob.category_id || escJob.category)),
+                dispatch_mode: String(escJob.dispatch_mode ?? "compare_offers"),
+              },
+              "homease_job_pings",
+              serviceAccount,
+              fcmAccessToken,
+            )
+            if (res.success) {
+              sentThisStage++
+              await supabaseAdmin.from("notification_delivery_receipts").upsert({
+                dedupe_key: dedupeKey,
+                fcm_token: target.fcm_token,
+                user_id: target.user_id ?? null,
+                status: "sent",
+                attempts: claim.attempts,
+                updated_at: new Date().toISOString(),
+              }, { onConflict: "dedupe_key,fcm_token" })
+            }
+          }
+        }
+        await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "sent", null)
+        await supabaseAdmin
+          .from("dispatch_orchestration_runs")
+          .update({
+            current_stage: nextStage,
+            eligible_count_last: matchingIds.length,
+            notified_count_total: Number(run.notified_count_total ?? 0) + sentThisStage,
+            status: nextStage >= 3 && matchingIds.length === 0 ? "exhausted_radius" : "active",
+            next_escalation_at: nextStage < 3 ? new Date(Date.now() + cfg.delaySec * 1000).toISOString() : null,
+            last_dispatched_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("job_id", escJobId)
+        escalatedCount++
+      }
+
+      return new Response(
+        JSON.stringify({ success: true, reconciliation: recOut, escalated_jobs: escalatedCount }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 200 },
+      )
+    }
+
     const table = payload.table ?? ""
     const type = payload.type ?? ""
     const record = (payload.record ?? {}) as Record<string, unknown>
@@ -349,7 +495,7 @@ serve(async (req) => {
     // Load strictly safe non-PII job metadata
     const { data: authoritativeJob, error: jobErr } = await supabaseAdmin
       .from("jobs")
-      .select("id, customer_id, provider_id, provider_name, category_id, category, service_title, budget_rs, agreed_price_rs, city_area, status, dispatch_mode, is_safety_sensitive, booking_type, quoted_repair_price_rs, quote_approved_at")
+      .select("id, customer_id, provider_id, provider_name, category_id, category, service_title, budget_rs, agreed_price_rs, city_area, status, dispatch_mode, assignment_source, is_safety_sensitive, booking_type, quoted_repair_price_rs, quote_approved_at")
       .eq("id", jobId)
       .maybeSingle()
 
@@ -369,20 +515,6 @@ serve(async (req) => {
           JSON.stringify({ success: false, error: "Not authorized to dispatch notifications for this job" }),
           { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 403 },
         )
-      }
-    }
-
-    let serviceAccount: Record<string, string> | null = null
-    let fcmAccessToken: string | null = null
-    const saEnv = Deno.env.get("FIREBASE_SERVICE_ACCOUNT")
-    if (saEnv) {
-      try {
-        serviceAccount = JSON.parse(saEnv)
-        if (serviceAccount) {
-          fcmAccessToken = await getFirebaseAccessToken(serviceAccount)
-        }
-      } catch (_e) {
-        console.warn("Could not initialize Firebase HTTP v1 credentials")
       }
     }
 
@@ -543,7 +675,7 @@ serve(async (req) => {
       summaryError: null as string | null,
     }
 
-    // 1. New searching job -> notify ONLY server-verified geographically eligible online providers
+    // 1. New searching job -> notify ONLY server-verified geographically eligible online providers (staged radius orchestration)
     if (table === "jobs" && type === "INSERT" && String(authoritativeJob.status).toLowerCase() === "searching") {
       const dedupeKey = `job_ping:${authoritativeJob.id}`
       const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "job_ping", authoritativeJob.id)
@@ -556,24 +688,38 @@ serve(async (req) => {
       if (!claim.claimed) {
         skippedDuplicate = true
       } else {
+        const cfg = await loadDispatchConfig()
         const jobCat = normalizeCategoryId(authoritativeJob.category_id || authoritativeJob.category)
-        const { data: eligibleRows, error: eligErr } = await supabaseAdmin.rpc("get_eligible_providers_for_job", {
-          p_job_id: authoritativeJob.id,
-          p_max_ceiling_km: 40.0,
-        })
+        let activeStage = 1
+        let activeRadius = cfg.s1
+        let eligibleRows: Array<Record<string, unknown>> = []
 
-        if (eligErr) {
-          console.error("get_eligible_providers_for_job failed:", eligErr.message)
-          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "failed", `eligibility_query_failed: ${eligErr.message}`)
-          return new Response(
-            JSON.stringify({ success: false, error: "Provider eligibility query failed", retryable: true }),
-            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
-          )
+        for (const candidate of [
+          { stage: 1, radius: cfg.s1 },
+          { stage: 2, radius: cfg.s2 },
+          { stage: 3, radius: cfg.s3 },
+        ]) {
+          const { data: stageRows, error: eligErr } = await supabaseAdmin.rpc("get_eligible_providers_for_job", {
+            p_job_id: authoritativeJob.id,
+            p_max_ceiling_km: candidate.radius,
+          })
+          if (eligErr) {
+            console.error("get_eligible_providers_for_job failed:", eligErr.message)
+            await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "failed", `eligibility_query_failed: ${eligErr.message}`)
+            return new Response(
+              JSON.stringify({ success: false, error: "Provider eligibility query failed", retryable: true }),
+              { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 },
+            )
+          }
+          activeStage = candidate.stage
+          activeRadius = candidate.radius
+          eligibleRows = Array.isArray(stageRows) ? (stageRows as Array<Record<string, unknown>>) : []
+          if (eligibleRows.length > 0) break
         }
 
-        const matchingProviderIds = Array.isArray(eligibleRows)
-          ? eligibleRows.map((r: Record<string, unknown>) => String(r.provider_id ?? "")).filter(Boolean)
-          : []
+        const matchingProviderIds = eligibleRows
+          .map((r) => String(r.provider_id ?? ""))
+          .filter(Boolean)
 
         eligibleProvidersCount = matchingProviderIds.length
         if (matchingProviderIds.length > 0) {
@@ -612,6 +758,21 @@ serve(async (req) => {
             claim.attempts,
           )
         }
+
+        await supabaseAdmin.from("dispatch_orchestration_runs").upsert({
+          job_id: authoritativeJob.id,
+          current_stage: activeStage,
+          stage_1_radius_km: cfg.s1,
+          stage_2_radius_km: cfg.s2,
+          stage_3_radius_km: cfg.s3,
+          max_radius_km: cfg.s3,
+          eligible_count_last: eligibleProvidersCount,
+          notified_count_total: dispatchedCount,
+          status: eligibleProvidersCount === 0 && activeStage >= 3 ? "exhausted_radius" : "active",
+          next_escalation_at: activeStage < 3 ? new Date(Date.now() + cfg.delaySec * 1000).toISOString() : null,
+          last_dispatched_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "job_id" })
 
         finalOutcome = computeEventOutcome()
         await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
@@ -780,6 +941,28 @@ serve(async (req) => {
               type: "offer_rejected",
               event_id: `offer_rejected:${authoritativeJob.id}`,
               job_id: String(authoritativeJob.id),
+            },
+            "homease_status",
+            claim.attempts,
+          )
+        }
+
+        if (String(authoritativeJob.assignment_source ?? "") === "smart_booking" && authoritativeJob.customer_id) {
+          const { data: custTokens } = await supabaseAdmin
+            .from("device_tokens")
+            .select("fcm_token, user_id")
+            .eq("user_id", authoritativeJob.customer_id)
+
+          await dispatchToTargets(
+            `smart_booking_confirmed:${authoritativeJob.id}`,
+            (custTokens ?? []) as TokenTarget[],
+            "Smart Booking Confirmed!",
+            `${authoritativeJob.provider_name || "A verified specialist"} was automatically booked for Rs. ${authoritativeJob.agreed_price_rs ?? authoritativeJob.budget_rs ?? 0}.`,
+            {
+              type: "status_update",
+              event_id: `smart_booking_confirmed:${authoritativeJob.id}`,
+              job_id: String(authoritativeJob.id),
+              status: "accepted",
             },
             "homease_status",
             claim.attempts,

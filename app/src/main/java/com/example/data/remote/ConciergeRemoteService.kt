@@ -43,6 +43,12 @@ interface ConciergeGateway {
         idempotencyKey: String,
         accessTokenProvider: suspend () -> String?
     ): ConciergeConfirmResponse
+
+    suspend fun stopSmartBooking(
+        jobId: String,
+        policyId: String? = null,
+        accessTokenProvider: suspend () -> String?
+    ): Boolean = false
 }
 
 class ConciergeRemoteService(
@@ -99,6 +105,7 @@ class ConciergeRemoteService(
             }
         }
         val pending = json.optJSONObject("pending_confirmation")?.let { parseConfirmation(it) }
+        val activePolicy = json.optJSONObject("active_smart_policy")?.let { parseSmartPolicy(it) }
         ConciergeHistoryResponse(
             success = true,
             conversationId = convId,
@@ -106,8 +113,25 @@ class ConciergeRemoteService(
             messages = messages,
             pendingConfirmation = pending,
             aiEnabled = json.optBoolean("ai_enabled", true),
-            actionsEnabled = json.optBoolean("actions_enabled", true)
+            actionsEnabled = json.optBoolean("actions_enabled", true),
+            smartBookingEnabled = json.optBoolean("smart_booking_enabled", true),
+            activeSmartPolicy = activePolicy
         )
+    }
+
+    override suspend fun stopSmartBooking(
+        jobId: String,
+        policyId: String?,
+        accessTokenProvider: suspend () -> String?
+    ): Boolean = withContext(Dispatchers.IO) {
+        val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey } ?: return@withContext false
+        val payload = JSONObject().apply {
+            put("mode", "stop_smart_booking")
+            put("job_id", jobId)
+            if (!policyId.isNullOrBlank()) put("policy_id", policyId)
+        }
+        val res = postJson(jwt, payload) ?: return@withContext false
+        res.first in 200..299 && res.second.optBoolean("success", false)
     }
 
     override suspend fun resetConversation(accessTokenProvider: suspend () -> String?): Boolean =
@@ -348,7 +372,10 @@ class ConciergeRemoteService(
                         proposedAvailability = o.optClean("proposed_availability"),
                         offerNote = o.optClean("offer_note"),
                         isRecommended = o.optBoolean("is_recommended", false),
-                        version = o.optInt("version", 1)
+                        version = o.optInt("version", 1),
+                        ratingCount = o.optInt("rating_count", 0),
+                        proximitySource = o.optClean("proximity_source"),
+                        recommendationReason = o.optClean("recommendation_reason")
                     )
                 )
             }
@@ -362,13 +389,48 @@ class ConciergeRemoteService(
                 serviceTitle = navObj.optClean("service_title")
             )
         }
+        val smartStatusObj = obj.optJSONObject("smart_booking_status")
+        val smartStatus = smartStatusObj?.optClean("job_id")?.let { jId ->
+            val dr = smartStatusObj.optJSONObject("dispatch_run")
+            DispatchProgressSnapshot(
+                jobId = jId,
+                jobStatus = smartStatusObj.optClean("job_status") ?: "searching",
+                assignmentSource = smartStatusObj.optClean("assignment_source") ?: "manual",
+                pendingOffersCount = smartStatusObj.optInt("pending_offers_count", 0),
+                eligibleOnlineCount = smartStatusObj.optInt("eligible_online_count", 0),
+                currentStage = dr?.optInt("current_stage", 1) ?: 1,
+                stageRadiusKm = dr?.optDouble("stage_radius_km", 10.0) ?: 10.0,
+                maxRadiusKm = dr?.optDouble("max_radius_km", 40.0) ?: 40.0,
+                notifiedCountTotal = dr?.optInt("notified_count_total", 0) ?: 0,
+                dispatchStatus = dr?.optClean("status") ?: "active",
+                latestPolicy = smartStatusObj.optJSONObject("latest_policy")?.let { parseSmartPolicy(it) }
+            )
+        }
         return ConciergeCards(
             draft = draft,
             bookings = bookings,
             offers = offers,
             offersJobId = offersObj?.optClean("job_id"),
             confirmation = confirm,
-            navigation = navHint
+            navigation = navHint,
+            smartBookingStatus = smartStatus
+        )
+    }
+
+    private fun parseSmartPolicy(obj: JSONObject): SmartBookingPolicySnapshot? {
+        val id = obj.optClean("id") ?: return null
+        return SmartBookingPolicySnapshot(
+            id = id,
+            jobId = obj.optString("job_id", ""),
+            status = obj.optClean("status") ?: "active",
+            maxPriceRs = obj.optInt("max_price_rs", 0),
+            minRating = if (obj.has("min_rating") && !obj.isNull("min_rating")) obj.optDouble("min_rating") else null,
+            strategy = obj.optClean("strategy") ?: "best_overall",
+            maxWaitMinutes = obj.optInt("max_wait_minutes", 30),
+            expiresAt = obj.optClean("expires_at") ?: "",
+            version = obj.optInt("version", 1),
+            statusReason = obj.optClean("status_reason"),
+            selectedOfferId = obj.optClean("selected_offer_id")
         )
     }
 
@@ -412,8 +474,36 @@ class ConciergeRemoteService(
                 payload.optClean("service_title")?.let { lines.add("Service: $it") }
                 payload.optClean("preferred_schedule")?.let { lines.add("Schedule: $it") }
                 payload.optClean("full_address")?.let { lines.add("Location: $it") }
+                payload.optJSONObject("smart_booking_policy")?.let { sb ->
+                    val cap = sb.optInt("max_price_rs", 0)
+                    val minR = if (sb.has("min_rating") && !sb.isNull("min_rating")) " · ≥ ${sb.optDouble("min_rating")}★" else ""
+                    val waitM = sb.optInt("max_wait_minutes", 30)
+                    lines.add("Smart Booking: Auto-book ≤ Rs $cap$minR (${waitM}m window)")
+                }
                 amount = payload.optInt("budget_rs", 0).takeIf { it > 0 }
-                "Confirm Service Request"
+                if (payload.has("smart_booking_policy") && !payload.isNull("smart_booking_policy")) {
+                    "Confirm Request + Smart Booking"
+                } else {
+                    "Confirm Service Request"
+                }
+            }
+            "enable_smart_booking" -> {
+                payload.optClean("service_title")?.let { lines.add("Booking: $it") }
+                val strat = payload.optClean("strategy")?.replace('_', ' ') ?: "best overall"
+                lines.add("Strategy: $strat")
+                if (payload.has("min_rating") && !payload.isNull("min_rating")) {
+                    lines.add("Min Rating: ${payload.optDouble("min_rating")}★")
+                }
+                lines.add("Window: ${payload.optInt("max_wait_minutes", 30)} min auto-expiry")
+                amount = payload.optInt("max_price_rs", 0).takeIf { it > 0 }
+                "Confirm Smart Booking Policy"
+            }
+            "adjust_booking_budget" -> {
+                payload.optClean("service_title")?.let { lines.add("Booking: $it") }
+                val prev = payload.optInt("previous_budget_rs", 0)
+                if (prev > 0) lines.add("Previous Budget: Rs $prev")
+                amount = payload.optInt("new_budget_rs", 0).takeIf { it > 0 }
+                "Confirm Budget Update"
             }
             "accept_job_offer" -> {
                 payload.optClean("provider_name")?.let { lines.add("Specialist: $it") }

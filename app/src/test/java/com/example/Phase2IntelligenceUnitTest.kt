@@ -30,9 +30,9 @@ class Phase2IntelligenceUnitTest {
         val level1 = ConciergeActionType.entries.filter { it.level == ConciergeActionLevel.READ_ONLY }
         val level2 = ConciergeActionType.entries.filter { it.level == ConciergeActionLevel.PREPARATION }
         val level3 = ConciergeActionType.entries.filter { it.level == ConciergeActionLevel.CONSEQUENTIAL }
-        assertEquals(6, level1.size)
-        assertEquals(6, level2.size)
-        assertEquals(5, level3.size)
+        assertEquals(8, level1.size)
+        assertEquals(9, level2.size)
+        assertEquals(7, level3.size)
         assertTrue(level3.map { it.wireName }.containsAll(listOf(
             "submit_service_request",
             "accept_job_offer",

@@ -78,11 +78,16 @@ import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.HomeMemoryEngine
 import com.example.data.model.OfferRanker
+import com.example.data.model.OfferSortStrategy
 import com.example.data.model.RankedOffer
+import com.example.data.model.ServerRankedOfferOverride
 import com.example.data.model.ServiceCatalog
 import com.example.data.model.UserRole
 import com.example.data.remote.CategoryDetectionRemoteService
 import com.example.data.remote.CategoryDetectionResult
+import com.example.data.remote.DispatchProgressSnapshot
+import com.example.data.remote.SmartBookingPolicyConfig
+import com.example.data.remote.SmartBookingPolicySnapshot
 import com.example.ui.components.BookingModelBadge
 import com.example.ui.components.CategoryVectorEmblem
 import com.example.ui.components.ConciergeHorizontalProgress
@@ -132,6 +137,10 @@ fun CustomerRequestFlowScreen(
     activeLiveRequest: ServiceRequestEntity?,
     incomingOffers: List<JobOfferEntity>,
     dispatchedEligibleProviders: Int? = null,
+    offerSortStrategy: OfferSortStrategy = OfferSortStrategy.BEST_OVERALL,
+    serverRankedOffers: Map<String, ServerRankedOfferOverride> = emptyMap(),
+    dispatchProgress: DispatchProgressSnapshot? = null,
+    activeSmartPolicy: SmartBookingPolicySnapshot? = null,
     isSubmitting: Boolean = false,
     submissionError: String? = null,
     initialProblemDraft: String = "",
@@ -141,6 +150,10 @@ fun CustomerRequestFlowScreen(
     onDismissError: () -> Unit = {},
     onBack: () -> Unit,
     onSubmitRequest: (ServiceRequestEntity) -> Unit,
+    onSubmitWithSmartBooking: ((ServiceRequestEntity, SmartBookingPolicyConfig) -> Unit)? = null,
+    onOfferSortStrategyChange: (OfferSortStrategy) -> Unit = {},
+    onStopSmartBooking: (jobId: String, policyId: String?) -> Unit = { _, _ -> },
+    onEnableSmartBooking: (SmartBookingPolicyConfig) -> Unit = {},
     onSelectOffer: (JobOfferEntity) -> Unit,
     onRejectOffer: (JobOfferEntity) -> Unit = {},
     onDoneViewingConfirmed: () -> Unit,
@@ -165,10 +178,17 @@ fun CustomerRequestFlowScreen(
                 request = activeLiveRequest,
                 offers = incomingOffers,
                 eligibleProvidersCount = dispatchedEligibleProviders,
+                offerSortStrategy = offerSortStrategy,
+                serverRankedOffers = serverRankedOffers,
+                dispatchProgress = dispatchProgress,
+                activeSmartPolicy = activeSmartPolicy,
                 language = language,
                 submissionError = submissionError,
                 onDismissError = onDismissError,
                 onBack = onBack,
+                onSortStrategySelected = onOfferSortStrategyChange,
+                onStopSmartBooking = onStopSmartBooking,
+                onEnableSmartBooking = onEnableSmartBooking,
                 onSelectOffer = onSelectOffer,
                 onRejectOffer = onRejectOffer,
                 onCancelRequest = { reason -> onCancelRequest?.invoke(activeLiveRequest, reason) }
@@ -247,6 +267,10 @@ fun CustomerRequestFlowScreen(
     var dispatchMode by remember(selectedBookingType) {
         mutableStateOf(if (selectedBookingType == "instant") "fastest_available" else "compare_offers")
     }
+    var smartBookingEnabledInPlan by remember { mutableStateOf(false) }
+    var smartBookingMinRating by remember { mutableStateOf<Double?>(4.5) }
+    var smartBookingWaitMinutes by remember { mutableStateOf(30) }
+    var smartBookingStrategy by remember { mutableStateOf(OfferSortStrategy.BEST_OVERALL) }
 
     var activeCityArea by remember { mutableStateOf(cityArea) }
     var addressInput by remember { mutableStateOf(savedAddress) }
@@ -370,6 +394,7 @@ fun CustomerRequestFlowScreen(
                             isLoading = isSubmitting,
                             testTag = "submit_service_request_btn",
                             onClick = {
+                                val effectiveBudget = if (isDiagnostic) inspectionFee else parsedOffer
                                 val req = ServiceRequestEntity(
                                     customerPhone = customerPhone,
                                     customerName = customerName,
@@ -379,8 +404,8 @@ fun CustomerRequestFlowScreen(
                                     description = problemDescription.ifBlank { aiProblemInput }.ifBlank { selectedServiceDetail },
                                     cityArea = activeCityArea,
                                     fullAddress = addressInput,
-                                    budgetRs = if (isDiagnostic) inspectionFee else parsedOffer,
-                                    customerAskingPrice = if (isDiagnostic) inspectionFee else parsedOffer,
+                                    budgetRs = effectiveBudget,
+                                    customerAskingPrice = effectiveBudget,
                                     status = "SEARCHING",
                                     lat = requestLat,
                                     lng = requestLng,
@@ -389,7 +414,7 @@ fun CustomerRequestFlowScreen(
                                     urgencyLevel = selectedUrgency,
                                     preferredSchedule = selectedSchedule.ifBlank { if (isUrdu) "جب سہولت ہو" else "Flexible timing" },
                                     assetName = assetNameInput.trim().ifBlank { matchedPriorVisit?.assetName.orEmpty() },
-                                    dispatchMode = dispatchMode,
+                                    dispatchMode = if (smartBookingEnabledInPlan) "compare_offers" else dispatchMode,
                                     requestedDateIso = requestedDateIso,
                                     preferredTimeWindow = preferredTimeWindow,
                                     scheduleFlexibility = scheduleFlexibility,
@@ -398,7 +423,21 @@ fun CustomerRequestFlowScreen(
                                     priorServiceContext = if (includePriorContext) matchedPriorVisit?.factualSummary else null,
                                     priorHistoryOptedOut = (matchedPriorVisit != null && !includePriorContext)
                                 )
-                                onSubmitRequest(req)
+                                if (smartBookingEnabledInPlan && onSubmitWithSmartBooking != null) {
+                                    onSubmitWithSmartBooking(
+                                        req,
+                                        SmartBookingPolicyConfig(
+                                            enabled = true,
+                                            maxPriceRs = effectiveBudget.coerceAtLeast(200),
+                                            minRating = smartBookingMinRating,
+                                            strategy = smartBookingStrategy.wireName,
+                                            maxWaitMinutes = smartBookingWaitMinutes,
+                                            preferredPriorProviderId = null
+                                        )
+                                    )
+                                } else {
+                                    onSubmitRequest(req)
+                                }
                             }
                         )
                     }
@@ -789,6 +828,10 @@ fun CustomerRequestFlowScreen(
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (selected) ConciergePine else ConciergeTint)
                                             .clickable {
+                                                if (selectedCatId != cat.id) {
+                                                    assetNameInput = ""
+                                                    includePriorContext = false
+                                                }
                                                 selectedCatId = cat.id
                                                 selectedBookingType = cat.defaultBookingType.wireValue
                                                 dispatchMode = if (cat.defaultBookingType.wireValue == "instant") "fastest_available" else "compare_offers"
@@ -1170,7 +1213,7 @@ fun CustomerRequestFlowScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val isCompare = dispatchMode == "compare_offers"
+                        val isCompare = dispatchMode == "compare_offers" && !smartBookingEnabledInPlan
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isCompare) ConciergePineSoft else ConciergeCard,
@@ -1178,7 +1221,10 @@ fun CustomerRequestFlowScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("dispatch_mode_compare_offers")
-                                .clickable { dispatchMode = "compare_offers" }
+                                .clickable {
+                                    dispatchMode = "compare_offers"
+                                    smartBookingEnabledInPlan = false
+                                }
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
@@ -1196,7 +1242,7 @@ fun CustomerRequestFlowScreen(
                             }
                         }
 
-                        val isFastest = dispatchMode == "fastest_available"
+                        val isFastest = dispatchMode == "fastest_available" && !smartBookingEnabledInPlan
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isFastest) ConciergePineSoft else ConciergeCard,
@@ -1204,7 +1250,10 @@ fun CustomerRequestFlowScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("dispatch_mode_fastest_available")
-                                .clickable { dispatchMode = "fastest_available" }
+                                .clickable {
+                                    dispatchMode = "fastest_available"
+                                    smartBookingEnabledInPlan = false
+                                }
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
@@ -1219,6 +1268,110 @@ fun CustomerRequestFlowScreen(
                                     color = ConciergeQuiet,
                                     lineHeight = 16.sp
                                 )
+                            }
+                        }
+                    }
+
+                    // Controlled Autonomous Smart Booking Selector
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (smartBookingEnabledInPlan) ConciergePineSoft else ConciergeCard,
+                        border = BorderStroke(1.dp, if (smartBookingEnabledInPlan) ConciergePine else ConciergeHairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dispatch_mode_smart_booking")
+                            .clickable {
+                                smartBookingEnabledInPlan = !smartBookingEnabledInPlan
+                                if (smartBookingEnabledInPlan) {
+                                    dispatchMode = "compare_offers"
+                                }
+                            }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isUrdu) "سمارٹ آٹو بکنگ (شرائط کے مطابق)" else "Smart Booking · Auto-book matching pro",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ConciergePine,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = if (smartBookingEnabledInPlan) (if (isUrdu) "فعال" else "ON") else (if (isUrdu) "اختیاری" else "OFF"),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (smartBookingEnabledInPlan) ConciergePine else ConciergeQuiet
+                                )
+                            }
+                            Text(
+                                text = if (isUrdu) "آپ کی مقرر کردہ حد (قیمت ≤ Rs ${if (isDiagnostic) inspectionFee else parsedOffer}) کے اندر پہلی اہل پیشکش خودکار بک ہوگی۔ آپ کسی بھی وقت روک سکتے ہیں۔"
+                                else "Books automatically only within your max Rs ${if (isDiagnostic) inspectionFee else parsedOffer} budget & selected filters. Stop anytime.",
+                                fontSize = 11.5.sp,
+                                color = ConciergeQuiet,
+                                lineHeight = 16.sp
+                            )
+                            AnimatedVisibility(visible = smartBookingEnabledInPlan) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (isUrdu) "کم از کم درجہ بندی اور انتظار:" else "Min rating & auto-expiry window:",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ConciergeInk
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(null to "Any ★", 4.0 to "4.0★+", 4.5 to "4.5★+").forEach { (rVal, rLabel) ->
+                                            val sel = smartBookingMinRating == rVal
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (sel) ConciergePine else ConciergeCard)
+                                                    .clickable { smartBookingMinRating = rVal }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(rLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else ConciergeInk)
+                                            }
+                                        }
+                                        listOf(15, 30, 60).forEach { wMin ->
+                                            val sel = smartBookingWaitMinutes == wMin
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (sel) ConciergePine else ConciergeCard)
+                                                    .clickable { smartBookingWaitMinutes = wMin }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("${wMin}m", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else ConciergeInk)
+                                            }
+                                        }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OfferSortStrategy.entries.forEach { strat ->
+                                            val sel = smartBookingStrategy == strat
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (sel) ConciergePine else ConciergeCard)
+                                                    .clickable { smartBookingStrategy = strat }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isUrdu) strat.labelUr else strat.labelEn,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (sel) Color.White else ConciergeInk
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1275,15 +1428,23 @@ private fun PlanSummaryRow(
  * Phase 4 Frame 3 — "I'll take it from here."
  * Authoritative live matching progress (no timer simulation).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FindingProvidersView(
     request: ServiceRequestEntity,
     offers: List<JobOfferEntity>,
     eligibleProvidersCount: Int? = null,
+    offerSortStrategy: OfferSortStrategy = OfferSortStrategy.BEST_OVERALL,
+    serverRankedOffers: Map<String, ServerRankedOfferOverride> = emptyMap(),
+    dispatchProgress: DispatchProgressSnapshot? = null,
+    activeSmartPolicy: SmartBookingPolicySnapshot? = null,
     language: AppLanguage,
     submissionError: String? = null,
     onDismissError: () -> Unit = {},
     onBack: () -> Unit,
+    onSortStrategySelected: (OfferSortStrategy) -> Unit = {},
+    onStopSmartBooking: (jobId: String, policyId: String?) -> Unit = { _, _ -> },
+    onEnableSmartBooking: (SmartBookingPolicyConfig) -> Unit = {},
     onSelectOffer: (JobOfferEntity) -> Unit,
     onRejectOffer: (JobOfferEntity) -> Unit = {},
     onCancelRequest: ((reason: String) -> Unit)? = null
@@ -1292,8 +1453,15 @@ fun FindingProvidersView(
     val isUrdu = language == AppLanguage.URDU
     val displayFont = homEaseFontFor(language, display = true)
     val uiFont = homEaseFontFor(language)
-    val rankedOffers = remember(offers, request.budgetRs) {
-        OfferRanker.rankOffers(offers, request.budgetRs)
+    val rankedOffers = remember(offers, request.budgetRs, offerSortStrategy, serverRankedOffers) {
+        OfferRanker.rankOffersWithStrategy(
+            offers = offers,
+            customerBudgetRs = request.budgetRs,
+            strategy = offerSortStrategy,
+            bookingType = request.bookingType,
+            priorProviderId = null,
+            serverOverrides = serverRankedOffers
+        )
     }
 
     if (showCancelDialog) {
@@ -1344,6 +1512,7 @@ fun FindingProvidersView(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .testTag("finding_providers_list")
                 .padding(innerPadding)
                 .padding(horizontal = 22.dp),
             contentPadding = PaddingValues(vertical = 12.dp),
@@ -1470,15 +1639,162 @@ fun FindingProvidersView(
                 }
             }
 
+            if (activeSmartPolicy != null && activeSmartPolicy.jobId == request.remoteId) {
+                item {
+                    val isActive = activeSmartPolicy.status.equals("active", true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isActive) ConciergePineSoft else ConciergeTint)
+                            .border(1.dp, if (isActive) ConciergePine else ConciergeHairline, RoundedCornerShape(16.dp))
+                            .padding(14.dp)
+                            .testTag("smart_booking_status_card"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            val titleTxt = when (activeSmartPolicy.status.lowercase()) {
+                                "active" -> if (isUrdu) "سمارٹ بکنگ فعال ہے" else "Smart Booking active"
+                                "executed" -> if (isUrdu) "سمارٹ بکنگ مکمل ہو گئی" else "Suitable offer booked"
+                                "expired" -> if (isUrdu) "سمارٹ بکنگ کا وقت ختم ہو گیا" else "Smart Booking expired"
+                                else -> if (isUrdu) "سمارٹ بکنگ بند ہے" else "Smart Booking stopped"
+                            }
+                            Text(titleTxt, fontFamily = uiFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
+                            val minTxt = activeSmartPolicy.minRating?.let { " · ≥ ${it}★" } ?: ""
+                            Text(
+                                text = "Max Rs ${activeSmartPolicy.maxPriceRs}$minTxt · ${activeSmartPolicy.strategy.replace('_', ' ')}",
+                                fontFamily = uiFont,
+                                fontSize = 12.sp,
+                                color = ConciergeQuiet
+                            )
+                            activeSmartPolicy.statusReason?.let { reason ->
+                                Text(reason, fontFamily = uiFont, fontSize = 11.5.sp, color = ConciergeQuiet)
+                            }
+                        }
+                        if (isActive) {
+                            OutlinedButton(
+                                onClick = { onStopSmartBooking(activeSmartPolicy.jobId, activeSmartPolicy.id) },
+                                border = BorderStroke(1.dp, MadderClay),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("stop_smart_booking_btn")
+                            ) {
+                                Text(
+                                    text = if (isUrdu) "روکیں" else "Stop",
+                                    color = MadderClay,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!request.remoteId.isNullOrBlank() && request.dispatchMode != "fastest_available") {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ConciergeTint)
+                            .border(1.dp, ConciergeHairline, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUrdu) "خودکار سمارٹ بکنگ فعال کریں؟" else "Enable Smart Booking?",
+                                fontFamily = uiFont,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergeInk
+                            )
+                            Text(
+                                text = if (isUrdu) "Rs ${request.budgetRs} تک بہترین اہل پیشکش فوری بک کریں" else "Auto-confirm best pro ≤ Rs ${request.budgetRs}",
+                                fontFamily = uiFont,
+                                fontSize = 11.5.sp,
+                                color = ConciergeQuiet
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                onEnableSmartBooking(
+                                    SmartBookingPolicyConfig(
+                                        enabled = true,
+                                        maxPriceRs = request.budgetRs.coerceAtLeast(200),
+                                        minRating = 4.5,
+                                        strategy = offerSortStrategy.wireName,
+                                        maxWaitMinutes = 30
+                                    )
+                                )
+                            }
+                        ) {
+                            Text(if (isUrdu) "فعال کریں" else "Activate", fontWeight = FontWeight.Bold, color = ConciergePine, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+
+            if (dispatchProgress != null) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ConciergeTint)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isUrdu) {
+                                "مرحلہ ${dispatchProgress.currentStage} (${dispatchProgress.stageRadiusKm.toInt()} km) · ${dispatchProgress.eligibleOnlineCount} ماہرین دستیاب"
+                            } else {
+                                "Dispatch stage ${dispatchProgress.currentStage} (${dispatchProgress.stageRadiusKm.toInt()} km radius) · ${dispatchProgress.eligibleOnlineCount} eligible nearby"
+                            },
+                            fontFamily = uiFont,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ConciergeQuiet
+                        )
+                    }
+                }
+            }
+
             if (rankedOffers.isNotEmpty()) {
                 item {
-                    Text(
-                        text = if (isUrdu) "موصول شدہ پیشکشیں (${rankedOffers.size})" else "Compare Offers (${rankedOffers.size})",
-                        fontFamily = uiFont,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ConciergeInk
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (isUrdu) "موصول شدہ پیشکشیں (${rankedOffers.size})" else "Compare Offers (${rankedOffers.size})",
+                            fontFamily = uiFont,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeInk
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OfferSortStrategy.entries.forEach { strat ->
+                                val selected = offerSortStrategy == strat
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) ConciergePine else ConciergeTint)
+                                        .border(1.dp, if (selected) ConciergePine else ConciergeHairline, RoundedCornerShape(10.dp))
+                                        .clickable { onSortStrategySelected(strat) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .testTag("offer_sort_${strat.wireName}")
+                                ) {
+                                    Text(
+                                        text = if (isUrdu) strat.labelUr else strat.labelEn,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Color.White else ConciergeInk
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 items(rankedOffers, key = { it.offer.id }) { ranked ->
                     ProviderOfferCard(
@@ -1578,9 +1894,10 @@ fun ProviderOfferCard(
     val isUrgentOrRec = ranked.isRecommended
     val displayPrice = if (offer.counterPriceRs > 0) offer.counterPriceRs else offer.offerPriceRs
     val ratingLabel = if (offer.providerRating > 0.0) {
-        String.format(java.util.Locale.US, "%.1f", offer.providerRating)
+        val formatted = String.format(java.util.Locale.US, "%.1f", offer.providerRating)
+        if (ranked.ratingCount > 0) "$formatted★ (${ranked.ratingCount})" else "$formatted★"
     } else {
-        if (language == AppLanguage.URDU) "نیا ماہر" else "New"
+        if (language == AppLanguage.URDU) "نیا ماہر" else "New pro"
     }
     val distanceLabel = when {
         offer.proximitySource.equals("service_area_fallback", ignoreCase = true) ->

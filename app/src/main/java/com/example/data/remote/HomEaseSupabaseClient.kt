@@ -2803,5 +2803,232 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
             Result.failure(IOException("Voice calling unavailable: ${e.message}", e))
         }
     }
+
+    /**
+     * Fetches deterministic server-ranked offers via `rank_job_offers` RPC.
+     */
+    suspend fun fetchRankedJobOffers(
+        jobId: String,
+        strategy: String = "best_overall",
+        maxPriceRs: Int? = null,
+        minRating: Double? = null
+    ): Result<List<com.example.data.model.ServerRankedOfferOverride>> = withContext(Dispatchers.IO) {
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/rank_job_offers"
+            val payload = JSONObject().apply {
+                put("p_job_id", jobId)
+                put("p_strategy", strategy)
+                put("p_max_price_rs", maxPriceRs ?: JSONObject.NULL)
+                put("p_min_rating", minRating ?: JSONObject.NULL)
+                put("p_prior_provider_id", JSONObject.NULL)
+            }.toString()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IOException("Unable to rank offers (HTTP ${resp.code}): $raw"))
+                }
+                val arr = if (raw.startsWith("[")) JSONArray(raw) else JSONArray()
+                val out = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val offerId = o.optString("offer_id", "").trim()
+                        if (offerId.isEmpty()) continue
+                        add(
+                            com.example.data.model.ServerRankedOfferOverride(
+                                offerId = offerId,
+                                effectivePriceRs = o.optInt("effective_price_rs", 0),
+                                priceScope = o.optString("price_scope", "full_job_offer"),
+                                ratingCount = o.optInt("rating_count", 0),
+                                completedJobs = o.optInt("completed_jobs", 0),
+                                experienceYears = o.optInt("experience_years", 0),
+                                distanceKm = if (o.has("distance_km") && !o.isNull("distance_km")) o.optDouble("distance_km") else null,
+                                proximitySource = o.optString("proximity_source", "uncertain").takeIf { it != "null" },
+                                isPriorProvider = o.optBoolean("is_prior_provider", false),
+                                priorPositiveHistory = o.optBoolean("prior_positive_history", false),
+                                eligible = o.optBoolean("eligible", true),
+                                ineligibleReason = o.optString("ineligible_reason", "").takeIf { it.isNotBlank() && it != "null" },
+                                meetsConstraints = o.optBoolean("meets_constraints", true),
+                                constraintFailureReason = o.optString("constraint_failure_reason", "").takeIf { it.isNotBlank() && it != "null" },
+                                score = o.optDouble("score", 0.0),
+                                rankPosition = o.optInt("rank_position", i + 1),
+                                isRecommended = o.optBoolean("is_recommended", false),
+                                recommendationReason = o.optString("recommendation_reason", "").takeIf { it.isNotBlank() && it != "null" }
+                            )
+                        )
+                    }
+                }
+                Result.success(out)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Enables a confirmed, time-bound, revocable Smart Booking policy atomically.
+     */
+    suspend fun enableSmartBookingPolicy(
+        jobId: String,
+        maxPriceRs: Int,
+        minRating: Double? = null,
+        strategy: String = "best_overall",
+        maxWaitMinutes: Int = 30,
+        requirePriorProvider: Boolean = false,
+        priorProviderId: String? = null,
+        createdBy: String = "manual_ui"
+    ): Result<Pair<SmartBookingPolicySnapshot?, Boolean>> = withContext(Dispatchers.IO) {
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/enable_smart_booking_policy_atomic"
+            val payload = JSONObject().apply {
+                put("p_job_id", jobId)
+                put("p_max_price_rs", maxPriceRs)
+                put("p_min_rating", minRating ?: JSONObject.NULL)
+                put("p_strategy", strategy)
+                put("p_require_same_schedule", true)
+                put("p_preferred_prior_provider_id", priorProviderId?.takeIf { isValidUuid(it) } ?: JSONObject.NULL)
+                put("p_require_prior_provider", requirePriorProvider)
+                put("p_max_wait_minutes", maxWaitMinutes.coerceIn(5, 240))
+                put("p_conversation_id", JSONObject.NULL)
+                put("p_created_by", createdBy)
+            }.toString()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) {
+                    val msg = try {
+                        JSONObject(raw).optString("message", "").ifBlank { raw }
+                    } catch (_: Exception) { raw }
+                    return@withContext Result.failure(IOException(msg.ifBlank { "Unable to enable Smart Booking" }))
+                }
+                val json = JSONObject(raw)
+                val pObj = json.optJSONObject("policy")
+                val policy = pObj?.let {
+                    SmartBookingPolicySnapshot(
+                        id = it.optString("id", ""),
+                        jobId = it.optString("job_id", jobId),
+                        status = it.optString("status", "active"),
+                        maxPriceRs = it.optInt("max_price_rs", maxPriceRs),
+                        minRating = if (it.has("min_rating") && !it.isNull("min_rating")) it.optDouble("min_rating") else null,
+                        strategy = it.optString("strategy", strategy),
+                        maxWaitMinutes = it.optInt("max_wait_minutes", maxWaitMinutes),
+                        expiresAt = it.optString("expires_at", ""),
+                        version = it.optInt("version", 1),
+                        statusReason = it.optString("status_reason", "").takeIf { s -> s.isNotBlank() && s != "null" },
+                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" }
+                    )
+                }
+                val executed = json.optJSONObject("execution")?.optBoolean("executed", false) == true
+                Result.success(policy to executed)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Immediately stops an active Smart Booking policy without cancelling the open job.
+     */
+    suspend fun cancelSmartBookingPolicy(
+        jobId: String,
+        policyId: String? = null,
+        reason: String = "Stopped by customer"
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/cancel_smart_booking_policy_atomic"
+            val payload = JSONObject().apply {
+                put("p_job_id", jobId)
+                put("p_policy_id", policyId?.takeIf { isValidUuid(it) } ?: JSONObject.NULL)
+                put("p_reason", reason)
+            }.toString()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) return@withContext Result.failure(IOException("Unable to stop Smart Booking (HTTP ${resp.code}): $raw"))
+                val cancelled = JSONObject(raw).optBoolean("cancelled", false)
+                Result.success(cancelled)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches authoritative staged dispatch & latest Smart Booking policy state for a customer job.
+     */
+    suspend fun fetchCustomerDispatchStatus(jobId: String): Result<DispatchProgressSnapshot> = withContext(Dispatchers.IO) {
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/get_customer_dispatch_status"
+            val payload = JSONObject().apply { put("p_job_id", jobId) }.toString()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) return@withContext Result.failure(IOException("Dispatch status error (HTTP ${resp.code})"))
+                val json = JSONObject(raw)
+                val dr = json.optJSONObject("dispatch_run")
+                val lp = json.optJSONObject("latest_policy")
+                val policy = lp?.let {
+                    SmartBookingPolicySnapshot(
+                        id = it.optString("id", ""),
+                        jobId = it.optString("job_id", jobId),
+                        status = it.optString("status", "active"),
+                        maxPriceRs = it.optInt("max_price_rs", 0),
+                        minRating = if (it.has("min_rating") && !it.isNull("min_rating")) it.optDouble("min_rating") else null,
+                        strategy = it.optString("strategy", "best_overall"),
+                        maxWaitMinutes = it.optInt("max_wait_minutes", 30),
+                        expiresAt = it.optString("expires_at", ""),
+                        version = it.optInt("version", 1),
+                        statusReason = it.optString("status_reason", "").takeIf { s -> s.isNotBlank() && s != "null" },
+                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" }
+                    )
+                }
+                Result.success(
+                    DispatchProgressSnapshot(
+                        jobId = json.optString("job_id", jobId),
+                        jobStatus = json.optString("job_status", "searching"),
+                        assignmentSource = json.optString("assignment_source", "manual"),
+                        pendingOffersCount = json.optInt("pending_offers_count", 0),
+                        eligibleOnlineCount = json.optInt("eligible_online_count", 0),
+                        currentStage = dr?.optInt("current_stage", 1) ?: 1,
+                        stageRadiusKm = dr?.optDouble("stage_radius_km", 10.0) ?: 10.0,
+                        maxRadiusKm = dr?.optDouble("max_radius_km", 40.0) ?: 40.0,
+                        notifiedCountTotal = dr?.optInt("notified_count_total", 0) ?: 0,
+                        dispatchStatus = dr?.optString("status", "active") ?: "active",
+                        latestPolicy = policy
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }
 

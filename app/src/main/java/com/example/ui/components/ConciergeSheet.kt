@@ -96,6 +96,7 @@ import com.example.data.remote.ConciergeDraftPlan
 import com.example.data.remote.ConciergeMessage
 import com.example.data.remote.ConciergeNavigationHint
 import com.example.data.remote.ConciergeOfferSnapshot
+import com.example.data.remote.SmartBookingPolicySnapshot
 import com.example.ui.theme.CedarAmber
 import com.example.ui.theme.CedarAmberContainer
 import com.example.ui.theme.ConciergeCard
@@ -119,6 +120,7 @@ fun ConciergeSheet(
     messages: List<ConciergeMessage>,
     activeDraft: ConciergeDraftPlan?,
     pendingConfirmation: ConciergeConfirmationCard?,
+    activeSmartPolicy: SmartBookingPolicySnapshot? = null,
     streamingText: String,
     statusText: String?,
     isBusy: Boolean,
@@ -146,6 +148,7 @@ fun ConciergeSheet(
     onNavigateFromHint: (ConciergeNavigationHint) -> Unit = {},
     onSendMessage: (String) -> Unit,
     onConfirmAction: (ConciergeConfirmationCard) -> Unit,
+    onStopSmartBooking: (jobId: String, policyId: String?) -> Unit = { _, _ -> },
     onOpenDraftInVisitPlan: (ConciergeDraftPlan) -> Unit,
     onResetConversation: () -> Unit,
     onFallbackManualBooking: () -> Unit,
@@ -280,6 +283,54 @@ fun ConciergeSheet(
                 onToggleReviewMode = { reviewBeforeSending = !reviewBeforeSending }
             )
             HorizontalDivider(color = ConciergeHairline)
+
+            if (activeSmartPolicy != null && activeSmartPolicy.status.equals("active", true)) {
+                Surface(
+                    color = ConciergePineSoft,
+                    border = BorderStroke(1.dp, ConciergePine.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("concierge_active_smart_policy_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = copy("Smart Booking Active", "سمارٹ بکنگ فعال ہے"),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergePine
+                            )
+                            val ratingTxt = activeSmartPolicy.minRating?.let { " · ≥ ${it}★" } ?: ""
+                            Text(
+                                text = copy(
+                                    "Auto-book ≤ Rs ${activeSmartPolicy.maxPriceRs}$ratingTxt · ${activeSmartPolicy.maxWaitMinutes}m window",
+                                    "زیادہ سے زیادہ Rs ${activeSmartPolicy.maxPriceRs}$ratingTxt"
+                                ),
+                                fontSize = 11.5.sp,
+                                color = ConciergeQuiet
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onStopSmartBooking(activeSmartPolicy.jobId, activeSmartPolicy.id) },
+                            border = BorderStroke(1.dp, MadderClay),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("concierge_stop_smart_booking_btn")
+                        ) {
+                            Text(
+                                text = copy("Stop Auto-Book", "بند کریں"),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MadderClay
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = ConciergeHairline)
+            }
 
             // Conversation list
             LazyColumn(

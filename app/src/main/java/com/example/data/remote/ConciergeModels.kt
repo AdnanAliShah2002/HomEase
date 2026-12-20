@@ -13,6 +13,8 @@ enum class ConciergeActionType(val wireName: String, val level: ConciergeActionL
     GET_HOME_MEMORY("get_home_memory", ConciergeActionLevel.READ_ONLY),
     GET_CUSTOMER_BOOKINGS("get_customer_bookings", ConciergeActionLevel.READ_ONLY),
     GET_JOB_OFFERS("get_job_offers", ConciergeActionLevel.READ_ONLY),
+    COMPARE_JOB_OFFERS("compare_job_offers", ConciergeActionLevel.READ_ONLY),
+    GET_SMART_BOOKING_STATUS("get_smart_booking_status", ConciergeActionLevel.READ_ONLY),
     EXPLAIN_BOOKING_STATUS("explain_booking_status", ConciergeActionLevel.READ_ONLY),
     CHECK_PRIOR_TECHNICIAN_AVAILABILITY("check_prior_technician_availability", ConciergeActionLevel.READ_ONLY),
     UPDATE_SERVICE_DRAFT("update_service_draft", ConciergeActionLevel.PREPARATION),
@@ -21,11 +23,16 @@ enum class ConciergeActionType(val wireName: String, val level: ConciergeActionL
     PREPARE_APPROVE_QUOTE("prepare_approve_quote", ConciergeActionLevel.PREPARATION),
     PREPARE_CANCEL_BOOKING("prepare_cancel_booking", ConciergeActionLevel.PREPARATION),
     PREPARE_RESCHEDULE_BOOKING("prepare_reschedule_booking", ConciergeActionLevel.PREPARATION),
+    PREPARE_SMART_BOOKING_POLICY("prepare_smart_booking_policy", ConciergeActionLevel.PREPARATION),
+    PREPARE_BUDGET_ADJUSTMENT("prepare_budget_adjustment", ConciergeActionLevel.PREPARATION),
+    CANCEL_SMART_BOOKING_POLICY("cancel_smart_booking_policy", ConciergeActionLevel.PREPARATION),
     SUBMIT_SERVICE_REQUEST("submit_service_request", ConciergeActionLevel.CONSEQUENTIAL),
     ACCEPT_JOB_OFFER("accept_job_offer", ConciergeActionLevel.CONSEQUENTIAL),
     APPROVE_DIAGNOSTIC_QUOTE("approve_diagnostic_quote", ConciergeActionLevel.CONSEQUENTIAL),
     CANCEL_BOOKING("cancel_booking", ConciergeActionLevel.CONSEQUENTIAL),
-    RESCHEDULE_BOOKING("reschedule_booking", ConciergeActionLevel.CONSEQUENTIAL);
+    RESCHEDULE_BOOKING("reschedule_booking", ConciergeActionLevel.CONSEQUENTIAL),
+    ENABLE_SMART_BOOKING("enable_smart_booking", ConciergeActionLevel.CONSEQUENTIAL),
+    ADJUST_BOOKING_BUDGET("adjust_booking_budget", ConciergeActionLevel.CONSEQUENTIAL);
 
     companion object {
         fun fromWire(value: String?): ConciergeActionType? {
@@ -34,6 +41,44 @@ enum class ConciergeActionType(val wireName: String, val level: ConciergeActionL
         }
     }
 }
+
+data class SmartBookingPolicyConfig(
+    val enabled: Boolean = false,
+    val maxPriceRs: Int = 1500,
+    val minRating: Double? = 4.5,
+    val strategy: String = "best_overall",
+    val maxWaitMinutes: Int = 30,
+    val requirePriorProvider: Boolean = false,
+    val preferredPriorProviderId: String? = null
+)
+
+data class SmartBookingPolicySnapshot(
+    val id: String,
+    val jobId: String,
+    val status: String, // active | executed | cancelled | expired | failed
+    val maxPriceRs: Int,
+    val minRating: Double? = null,
+    val strategy: String = "best_overall",
+    val maxWaitMinutes: Int = 30,
+    val expiresAt: String = "",
+    val version: Int = 1,
+    val statusReason: String? = null,
+    val selectedOfferId: String? = null
+)
+
+data class DispatchProgressSnapshot(
+    val jobId: String,
+    val jobStatus: String,
+    val assignmentSource: String = "manual",
+    val pendingOffersCount: Int = 0,
+    val eligibleOnlineCount: Int = 0,
+    val currentStage: Int = 1,
+    val stageRadiusKm: Double = 10.0,
+    val maxRadiusKm: Double = 40.0,
+    val notifiedCountTotal: Int = 0,
+    val dispatchStatus: String = "active",
+    val latestPolicy: SmartBookingPolicySnapshot? = null
+)
 
 data class ConciergeDraftPlan(
     val categoryId: String? = null,
@@ -100,7 +145,10 @@ data class ConciergeOfferSnapshot(
     val proposedAvailability: String? = null,
     val offerNote: String? = null,
     val isRecommended: Boolean = false,
-    val version: Int = 1
+    val version: Int = 1,
+    val ratingCount: Int = 0,
+    val proximitySource: String? = null,
+    val recommendationReason: String? = null
 )
 
 data class ConciergeBookingSnapshot(
@@ -147,7 +195,8 @@ data class ConciergeCards(
     val offers: List<ConciergeOfferSnapshot> = emptyList(),
     val offersJobId: String? = null,
     val confirmation: ConciergeConfirmationCard? = null,
-    val navigation: ConciergeNavigationHint? = null
+    val navigation: ConciergeNavigationHint? = null,
+    val smartBookingStatus: DispatchProgressSnapshot? = null
 )
 
 data class ConciergeMessage(
@@ -166,6 +215,8 @@ data class ConciergeHistoryResponse(
     val pendingConfirmation: ConciergeConfirmationCard? = null,
     val aiEnabled: Boolean = true,
     val actionsEnabled: Boolean = true,
+    val smartBookingEnabled: Boolean = true,
+    val activeSmartPolicy: SmartBookingPolicySnapshot? = null,
     val error: String? = null
 )
 

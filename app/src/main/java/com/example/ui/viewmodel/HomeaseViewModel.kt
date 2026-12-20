@@ -24,6 +24,9 @@ import com.example.data.remote.ConciergeGateway
 import com.example.data.remote.ConciergeMessage
 import com.example.data.remote.ConciergeNavigationHint
 import com.example.data.remote.ConciergeRemoteService
+import com.example.data.remote.DispatchProgressSnapshot
+import com.example.data.remote.SmartBookingPolicyConfig
+import com.example.data.remote.SmartBookingPolicySnapshot
 import com.example.voice.VoiceCapabilities
 import com.example.voice.VoiceConciergeController
 import com.example.voice.VoiceInteractionState
@@ -169,6 +172,21 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     private val _conciergeActionsEnabled = MutableStateFlow(true)
     val conciergeActionsEnabled: StateFlow<Boolean> = _conciergeActionsEnabled.asStateFlow()
+
+    private val _smartBookingEnabled = MutableStateFlow(true)
+    val smartBookingEnabled: StateFlow<Boolean> = _smartBookingEnabled.asStateFlow()
+
+    private val _activeSmartBookingPolicy = MutableStateFlow<SmartBookingPolicySnapshot?>(null)
+    val activeSmartBookingPolicy: StateFlow<SmartBookingPolicySnapshot?> = _activeSmartBookingPolicy.asStateFlow()
+
+    private val _dispatchProgress = MutableStateFlow<DispatchProgressSnapshot?>(null)
+    val dispatchProgress: StateFlow<DispatchProgressSnapshot?> = _dispatchProgress.asStateFlow()
+
+    private val _offerSortStrategy = MutableStateFlow(com.example.data.model.OfferSortStrategy.BEST_OVERALL)
+    val offerSortStrategy: StateFlow<com.example.data.model.OfferSortStrategy> = _offerSortStrategy.asStateFlow()
+
+    private val _serverRankedOffers = MutableStateFlow<Map<String, com.example.data.model.ServerRankedOfferOverride>>(emptyMap())
+    val serverRankedOffers: StateFlow<Map<String, com.example.data.model.ServerRankedOfferOverride>> = _serverRankedOffers.asStateFlow()
 
     @Volatile
     private var appInForeground: Boolean = true
@@ -1521,6 +1539,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 _conciergeDraft.value = hist.draft
                 _conciergePendingConfirmation.value = hist.pendingConfirmation
                 _conciergeActionsEnabled.value = hist.actionsEnabled
+                _smartBookingEnabled.value = hist.smartBookingEnabled
+                _activeSmartBookingPolicy.value = hist.activeSmartPolicy
             }
         }
     }
@@ -1634,6 +1654,86 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                         startWatchingOffersForJob(entity.remoteId, localId)
                     }
                 }
+            }
+        }
+    }
+
+    fun setOfferSortStrategy(strategy: com.example.data.model.OfferSortStrategy) {
+        _offerSortStrategy.value = strategy
+        val jobId = _activeLiveRequest.value?.remoteId?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            refreshServerRankedOffers(jobId)
+        }
+    }
+
+    private suspend fun refreshServerRankedOffers(remoteJobId: String) {
+        val strat = _offerSortStrategy.value.wireName
+        supabaseClient.fetchRankedJobOffers(remoteJobId, strategy = strat).getOrNull()?.let { rows ->
+            _serverRankedOffers.value = rows.associateBy { it.offerId }
+        }
+        supabaseClient.fetchCustomerDispatchStatus(remoteJobId).getOrNull()?.let { progress ->
+            _dispatchProgress.value = progress
+            _activeSmartBookingPolicy.value = progress.latestPolicy
+            if (progress.eligibleOnlineCount > 0 || _dispatchedEligibleProviders.value == null) {
+                _dispatchedEligibleProviders.value = progress.eligibleOnlineCount
+            }
+        }
+    }
+
+    fun stopSmartBooking(jobId: String, policyId: String? = null) {
+        viewModelScope.launch {
+            val rpcOk = supabaseClient.cancelSmartBookingPolicy(jobId, policyId, "Stopped by customer").getOrDefault(false)
+            val edgeOk = if (!rpcOk) conciergeService.stopSmartBooking(jobId, policyId) { getBearerTokenOrNull() } else true
+            if (rpcOk || edgeOk) {
+                _activeSmartBookingPolicy.value = _activeSmartBookingPolicy.value?.takeIf { it.jobId != jobId }
+                refreshServerRankedOffers(jobId)
+            }
+        }
+    }
+
+    fun enableSmartBookingOnActiveJob(config: SmartBookingPolicyConfig) {
+        val req = _activeLiveRequest.value ?: return
+        val remoteId = req.remoteId?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            _requestSubmissionError.value = null
+            val res = supabaseClient.enableSmartBookingPolicy(
+                jobId = remoteId,
+                maxPriceRs = config.maxPriceRs,
+                minRating = config.minRating,
+                strategy = config.strategy,
+                maxWaitMinutes = config.maxWaitMinutes,
+                requirePriorProvider = config.requirePriorProvider,
+                priorProviderId = config.preferredPriorProviderId,
+                createdBy = "manual_ui"
+            )
+            if (res.isFailure) {
+                _requestSubmissionError.value = formatActionError(
+                    actionPrefix = "Smart Booking unavailable",
+                    throwable = res.exceptionOrNull(),
+                    defaultMessage = "Could not activate Smart Booking policy"
+                )
+                return@launch
+            }
+            val (policy, immediate) = res.getOrThrow()
+            _activeSmartBookingPolicy.value = policy
+            if (immediate) {
+                val uid = supabaseClient.getSession()?.userId
+                if (!uid.isNullOrBlank()) {
+                    syncRemoteCustomerJobs(uid)
+                }
+            } else {
+                refreshServerRankedOffers(remoteId)
+            }
+        }
+    }
+
+    private suspend fun syncRemoteCustomerJobs(uid: String) {
+        val remoteJobs = supabaseClient.getCustomerJobs(uid).getOrNull().orEmpty()
+        for (jObj in remoteJobs) {
+            val entity = jsonToServiceRequestEntity(jObj)
+            val localId = repository.syncRemoteJob(entity)
+            if (_activeLiveRequest.value?.remoteId == entity.remoteId) {
+                _activeLiveRequest.value = entity.copy(id = localId)
             }
         }
     }
@@ -1777,8 +1877,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                                     repository.syncRemoteOffer(jsonToJobOfferEntity(offerJson, localId))
                                 }
                             }
+                            refreshServerRankedOffers(remoteJobId)
                         } catch (_: Exception) {}
-                        delay(10000L)
+                        delay(8000L)
                     }
                     try {
                         offersChannel.unsubscribe()
@@ -2579,13 +2680,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun submitServiceRequest(request: ServiceRequestEntity) {
+    fun submitServiceRequest(
+        request: ServiceRequestEntity,
+        smartPolicyConfig: SmartBookingPolicyConfig? = null
+    ) {
         if (_isSubmittingRequest.value) return
         val clientRequestId = pendingClientRequestId ?: UUID.randomUUID().toString().also { pendingClientRequestId = it }
         viewModelScope.launch {
             _isSubmittingRequest.value = true
             _requestSubmissionError.value = null
             _dispatchedEligibleProviders.value = null
+            _activeSmartBookingPolicy.value = null
+            _dispatchProgress.value = null
 
             val (resolvedPriorId, resolvedPriorContext, resolvedAsset) =
                 resolvePriorHistoryForSubmission(request, customerRequests.value)
@@ -2647,6 +2753,32 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             _isSubmittingRequest.value = false
             _activeLiveRequest.value = activeEntity
             _trackingJob.value = activeEntity
+
+            if (smartPolicyConfig != null && smartPolicyConfig.enabled) {
+                val sbRes = supabaseClient.enableSmartBookingPolicy(
+                    jobId = remoteJobId,
+                    maxPriceRs = smartPolicyConfig.maxPriceRs,
+                    minRating = smartPolicyConfig.minRating,
+                    strategy = smartPolicyConfig.strategy,
+                    maxWaitMinutes = smartPolicyConfig.maxWaitMinutes,
+                    requirePriorProvider = smartPolicyConfig.requirePriorProvider,
+                    priorProviderId = smartPolicyConfig.preferredPriorProviderId,
+                    createdBy = "manual_ui"
+                )
+                if (sbRes.isSuccess) {
+                    val (policy, immediate) = sbRes.getOrThrow()
+                    _activeSmartBookingPolicy.value = policy
+                    if (immediate) {
+                        supabaseClient.getSession()?.userId?.let { syncRemoteCustomerJobs(it) }
+                    }
+                } else {
+                    _requestSubmissionError.value = formatActionError(
+                        actionPrefix = "Request posted, Smart Booking note",
+                        throwable = sbRes.exceptionOrNull(),
+                        defaultMessage = "Manual comparison active"
+                    )
+                }
+            }
 
             // Instant Realtime WebSocket + fast-poll listener for job acceptance and incoming offers
             watchCustomerJobAccepted(remoteJobId, localId)
