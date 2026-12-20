@@ -44,8 +44,39 @@ final class HomEaseUITests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label CONTAINS 'AC'")).firstMatch.tap()
         }
 
+        // Monitor system Location permission alert on physical device / simulator
+        let monitor = addUIInterruptionMonitor(withDescription: "Location Permission") { alert in
+            for label in ["Allow While Using App", "Allow Once", "Allow"] {
+                let btn = alert.buttons[label]
+                if btn.exists {
+                    btn.tap()
+                    return true
+                }
+            }
+            return false
+        }
+
         XCTAssertTrue(app.staticTexts["Here’s the plan."].waitForExistence(timeout: 8))
         saveScreenshot(app, name: "ui_05_visit_plan")
+
+        let locBtn = app.buttons["visit_plan_location_btn"]
+        if locBtn.waitForExistence(timeout: 3) {
+            locBtn.tap()
+            let gpsBtn = app.buttons["gps_locate_btn"]
+            XCTAssertTrue(gpsBtn.waitForExistence(timeout: 5), "Location Picker GPS button should appear")
+            gpsBtn.tap()
+            // Trigger interruption monitor if system dialog appears, then allow time for GPS + Geoapify fix
+            _ = app.navigationBars.firstMatch.waitForExistence(timeout: 2)
+            app.tap()
+            sleep(4)
+            saveScreenshot(app, name: "ui_05b_gps_picker")
+            let cancelBtn = app.buttons["Cancel"]
+            if cancelBtn.exists {
+                cancelBtn.tap()
+            }
+        }
+        removeUIInterruptionMonitor(monitor)
+
         app.buttons["Close"].tap()
 
         // 6. Activity Tab
@@ -75,6 +106,25 @@ final class HomEaseUITests: XCTestCase {
         providerModeBtn.tap()
         XCTAssertTrue(app.staticTexts["Enter your WhatsApp number"].waitForExistence(timeout: 5))
         saveScreenshot(app, name: "ui_10_phone_entry")
+
+        // 9. P2 Auth resilience: live OTP attempt hides infra jargon, preserves phone number, and shows controlled retry
+        let phoneField = app.textFields["auth_phone_input"]
+        if phoneField.waitForExistence(timeout: 3) {
+            phoneField.tap()
+            phoneField.typeText("3325973916")
+            app.buttons["auth_send_code_btn"].tap()
+
+            let unavailableTitle = app.staticTexts["WhatsApp verification unavailable"]
+            let offlineTitle = app.staticTexts["No internet connection"]
+            let rateLimitTitle = app.staticTexts["Too many code requests"]
+            let gotFriendlyError = unavailableTitle.waitForExistence(timeout: 12)
+                || offlineTitle.exists
+                || rateLimitTitle.exists
+            XCTAssertTrue(gotFriendlyError, "Expected friendly localized OTP failure card")
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'hook' OR label CONTAINS[c] 'unexpected_failure'")).firstMatch.exists)
+            XCTAssertTrue((phoneField.value as? String)?.contains("3325973916") == true, "Entered phone number must be preserved")
+            saveScreenshot(app, name: "ui_11_auth_error_preserved")
+        }
     }
 
     private func saveScreenshot(_ app: XCUIApplication, name: String) {

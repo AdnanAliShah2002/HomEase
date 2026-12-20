@@ -57,9 +57,13 @@ final class HomEaseViewModel: ObservableObject {
     // OTP Flow
     @Published var isSendingOtp: Bool = false
     @Published var otpSendError: String?
+    @Published var otpSendAuthError: AuthUserError?
+    @Published var otpRetryCooldownSeconds: Int = 0
     @Published var isVerifyingOtp: Bool = false
     @Published var otpVerifyError: String?
+    @Published var otpVerifyAuthError: AuthUserError?
     private var authAttemptToken: Int = 0
+    private var otpCooldownTask: Task<Void, Never>?
 
     // Customer Intake & Request Flow
     @Published var isShowingRequestFlow: Bool = false
@@ -322,7 +326,9 @@ final class HomEaseViewModel: ObservableObject {
         pendingAuthCompletion = action
         isSignInMode = true
         otpSendError = nil
+        otpSendAuthError = nil
         otpVerifyError = nil
+        otpVerifyAuthError = nil
         destination = .phoneEntry
     }
 
@@ -392,12 +398,15 @@ final class HomEaseViewModel: ObservableObject {
     // MARK: - WhatsApp OTP Flow
 
     func sendOtp(phoneInput: String) {
+        guard otpRetryCooldownSeconds == 0, !isSendingOtp else { return }
         authAttemptToken += 1
         let attempt = authAttemptToken
         let e164 = HomEaseSupabaseClient.normalizePhone(phoneInput)
         currentPhoneNumber = e164
         otpSendError = nil
+        otpSendAuthError = nil
         otpVerifyError = nil
+        otpVerifyAuthError = nil
         isSendingOtp = true
 
         Task {
@@ -406,9 +415,29 @@ final class HomEaseViewModel: ObservableObject {
             self.isSendingOtp = false
             switch result {
             case .success:
+                HomEaseHaptics.notify(.success)
                 self.destination = .otpVerification
             case .failure(let err):
-                self.otpSendError = err.localizedDescription
+                HomEaseHaptics.notify(.warning)
+                let mapped = (err as? AuthUserError)
+                    ?? HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: nil, rawMessage: err.localizedDescription, error: err)
+                self.otpSendAuthError = mapped
+                self.otpSendError = mapped.localizedMessage(self.language)
+                if mapped.suggestedCooldownSeconds > 0 {
+                    self.startOtpRetryCooldown(mapped.suggestedCooldownSeconds)
+                }
+            }
+        }
+    }
+
+    private func startOtpRetryCooldown(_ seconds: Int) {
+        otpCooldownTask?.cancel()
+        otpRetryCooldownSeconds = seconds
+        otpCooldownTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.otpRetryCooldownSeconds > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                self.otpRetryCooldownSeconds = max(0, self.otpRetryCooldownSeconds - 1)
             }
         }
     }
@@ -417,6 +446,7 @@ final class HomEaseViewModel: ObservableObject {
         authAttemptToken += 1
         let attempt = authAttemptToken
         otpVerifyError = nil
+        otpVerifyAuthError = nil
         isVerifyingOtp = true
 
         Task {
@@ -425,6 +455,7 @@ final class HomEaseViewModel: ObservableObject {
             self.isVerifyingOtp = false
             switch result {
             case .success(let verified):
+                HomEaseHaptics.notify(.success)
                 self.isAuthenticated = true
                 self.isGuestMode = false
                 self.currentPhoneNumber = verified.phone
@@ -447,7 +478,11 @@ final class HomEaseViewModel: ObservableObject {
                     }
                 }
             case .failure(let err):
-                self.otpVerifyError = err.localizedDescription
+                HomEaseHaptics.notify(.error)
+                let mapped = (err as? AuthUserError)
+                    ?? HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: nil, rawMessage: err.localizedDescription, error: err)
+                self.otpVerifyAuthError = mapped
+                self.otpVerifyError = mapped.localizedMessage(self.language)
             }
         }
     }

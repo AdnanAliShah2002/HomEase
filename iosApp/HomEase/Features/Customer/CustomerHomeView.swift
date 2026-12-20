@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CustomerHomeView: View {
     @ObservedObject var viewModel: HomEaseViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var problemDraft: String = ""
     @State private var clarificationQuestion: String?
@@ -10,11 +11,13 @@ struct CustomerHomeView: View {
     @State private var intakeError: String?
     @State private var hazardNotice: String?
 
+    private var canSubmitDraft: Bool {
+        problemDraft.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && !isAnalyzing
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerBar
-
+            VStack(alignment: .leading, spacing: 16) {
                 if viewModel.isOfflineBannerVisible {
                     OfflineStatusBanner(
                         language: viewModel.language,
@@ -24,16 +27,10 @@ struct CustomerHomeView: View {
                     }
                 }
 
-                if viewModel.isGuestMode || !viewModel.isAuthenticated {
-                    GuestNoticeBanner(language: viewModel.language) {
-                        viewModel.promptSignIn()
-                    }
-                }
-
                 if let activeJob = viewModel.activeCustomerJob {
                     activeVisitHeroCard(activeJob)
                 } else {
-                    atmosphericConciergeHero
+                    conciergeComposerSection
                 }
 
                 if let latestDone = viewModel.latestCompletedCustomerJob, viewModel.activeCustomerJob == nil {
@@ -42,71 +39,81 @@ struct CustomerHomeView: View {
 
                 disciplinesSection
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 24)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                HomeaseHeaderLogo(language: viewModel.language, markSize: 24)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                ConciergeGlassContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if viewModel.isGuestMode || !viewModel.isAuthenticated {
+                            Button {
+                                HomEaseHaptics.selection()
+                                viewModel.promptSignIn()
+                            } label: {
+                                Label(Strings.get("sign_in_cta", viewModel.language), systemImage: "person.crop.circle")
+                                    .labelStyle(.titleAndIcon)
+                                    .font(HomEaseFont.ui(12.5, weight: .bold, language: viewModel.language))
+                                    .foregroundStyle(HomEaseColors.pine)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .conciergeGlass(in: Capsule(), interactive: true)
+                            }
+                            .accessibilityIdentifier("home_guest_signin_btn")
+                        }
+
+                        Button {
+                            HomEaseHaptics.selection()
+                            HomEaseMotion.animateIfAllowed(reduceMotion) {
+                                viewModel.toggleLanguage()
+                            }
+                        } label: {
+                            Text(viewModel.language == .english ? "اردو" : "EN")
+                                .font(HomEaseFont.ui(12.5, weight: .bold))
+                                .foregroundStyle(HomEaseColors.pine)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .conciergeGlass(in: Capsule(), tint: HomEaseColors.pineSoft.opacity(0.65), interactive: true)
+                        }
+                        .accessibilityLabel(viewModel.language == .english ? "Switch to Urdu" : "Switch to English")
+                    }
+                }
+            }
+        }
         .refreshable {
             await viewModel.refreshAllData()
         }
     }
 
-    private var headerBar: some View {
-        HStack {
-            HomeaseHeaderLogo(language: viewModel.language)
-            Spacer()
-            Button {
-                viewModel.toggleLanguage()
-            } label: {
-                Text(viewModel.language == .english ? "اردو" : "EN")
-                    .font(HomEaseFont.ui(12.5, weight: .bold))
-                    .foregroundStyle(HomEaseColors.pine)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(HomEaseColors.pineSoft)
-                    .clipShape(Capsule())
-            }
-        }
-        .padding(.top, 8)
-    }
+    private var conciergeComposerSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(Strings.get("home_hero_eyebrow", viewModel.language))
+                    .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.peachText)
+                    .tracking(0.8)
 
-    private var atmosphericConciergeHero: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .bottomLeading) {
-                Color.clear
-                    .frame(height: 196)
-                    .overlay(
-                        Image("he_room")
-                            .resizable()
-                            .scaledToFill()
-                    )
-                    .clipped()
+                Text(Strings.get("home_hero_title", viewModel.language))
+                    .font(HomEaseFont.display(25, weight: .extrabold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.ink)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                LinearGradient(
-                    colors: [.clear, HomEaseColors.pineDark.opacity(0.84)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(Strings.get("home_hero_eyebrow", viewModel.language))
-                        .font(HomEaseFont.ui(11.5, weight: .bold, language: viewModel.language))
-                        .foregroundStyle(HomEaseColors.peachSoft)
-                        .textCase(.uppercase)
-
-                    Text(Strings.get("home_hero_title", viewModel.language))
-                        .font(HomEaseFont.display(25, weight: .extrabold, language: viewModel.language))
-                        .foregroundStyle(.white)
-                }
-                .padding(18)
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
                 Text(Strings.get("home_hero_subtitle", viewModel.language))
                     .font(HomEaseFont.ui(13.5, weight: .medium, language: viewModel.language))
                     .foregroundStyle(HomEaseColors.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-                HStack(alignment: .bottom, spacing: 10) {
+            ConciergeCard(background: HomEaseColors.card) {
+                VStack(alignment: .leading, spacing: 12) {
                     TextField(
                         Strings.copy(
                             en: "Bedroom ka AC thanda nahi kar raha, kal aa sakte hain?",
@@ -117,8 +124,8 @@ struct CustomerHomeView: View {
                         axis: .vertical
                     )
                     .accessibilityIdentifier("home_composer_input")
-                    .lineLimit(2...4)
-                    .font(HomEaseFont.ui(14.5, weight: .medium, language: viewModel.language))
+                    .lineLimit(3...5)
+                    .font(HomEaseFont.ui(15, weight: .medium, language: viewModel.language))
                     .foregroundStyle(HomEaseColors.ink)
                     .padding(12)
                     .background(HomEaseColors.paper)
@@ -128,81 +135,99 @@ struct CustomerHomeView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                    Button {
-                        analyzeProblem()
-                    } label: {
-                        Group {
-                            if isAnalyzing {
-                                ProgressView().tint(.white)
-                            } else {
-                                Image(systemName: "arrow.forward")
-                                    .font(.system(size: 17, weight: .bold))
-                                    .foregroundStyle(.white)
-                            }
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(HomEaseColors.peachText)
+                            Text(Strings.copy(
+                                en: "English · اردو · Roman Urdu",
+                                ur: "انگریزی · اردو · رومن اردو",
+                                viewModel.language
+                            ))
+                            .font(HomEaseFont.ui(11.5, weight: .semibold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.quiet)
+                            .lineLimit(1)
                         }
-                        .frame(width: 46, height: 46)
-                        .background(problemDraft.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 ? HomEaseColors.peach : HomEaseColors.peachDisabled)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .disabled(isAnalyzing || problemDraft.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
-                    .accessibilityIdentifier("home_composer_send")
-                }
 
-                if let question = clarificationQuestion {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(question)
-                            .font(HomEaseFont.ui(13.5, weight: .bold, language: viewModel.language))
-                            .foregroundStyle(HomEaseColors.pine)
-                        HStack(spacing: 8) {
-                            TextField(Strings.copy(en: "Reply briefly...", ur: "مختصر جواب دیں...", viewModel.language), text: $clarificationAnswer)
-                                .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
-                                .foregroundStyle(HomEaseColors.ink)
-                                .padding(10)
-                                .background(HomEaseColors.paper)
+                        Spacer(minLength: 4)
+
+                        Button {
+                            analyzeProblem()
+                        } label: {
+                            Group {
+                                if isAnalyzing {
+                                    ProgressView()
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(width: 40, height: 40)
+                            .conciergeGlass(
+                                in: Circle(),
+                                tint: canSubmitDraft ? HomEaseColors.pine : HomEaseColors.stone,
+                                interactive: canSubmitDraft,
+                                fallbackColor: canSubmitDraft ? HomEaseColors.pine : HomEaseColors.stone
+                            )
+                        }
+                        .disabled(!canSubmitDraft)
+                        .accessibilityIdentifier("home_composer_send")
+                        .accessibilityLabel(Strings.copy(en: "Analyze problem", ur: "مسئلہ سمجھیں", viewModel.language))
+                    }
+
+                    if let question = clarificationQuestion {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(question)
+                                .font(HomEaseFont.ui(13.5, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.pine)
+                            HStack(spacing: 8) {
+                                TextField(Strings.copy(en: "Reply briefly...", ur: "مختصر جواب دیں...", viewModel.language), text: $clarificationAnswer)
+                                    .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
+                                    .foregroundStyle(HomEaseColors.ink)
+                                    .padding(10)
+                                    .background(HomEaseColors.paper)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                Button(Strings.get("confirm", viewModel.language)) {
+                                    analyzeProblem()
+                                }
+                                .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(HomEaseColors.pine)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                            Button(Strings.get("confirm", viewModel.language)) {
-                                analyzeProblem()
                             }
-                            .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(HomEaseColors.pine)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
+                        .padding(12)
+                        .background(HomEaseColors.pineSoft.opacity(0.6))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    .padding(12)
-                    .background(HomEaseColors.pineSoft.opacity(0.6))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
 
-                if let hazardNotice {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(HomEaseColors.cedarAmber)
-                        Text(hazardNotice)
-                            .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
-                            .foregroundStyle(HomEaseColors.ink)
+                    if let hazardNotice {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(HomEaseColors.cedarAmber)
+                            Text(hazardNotice)
+                                .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.ink)
+                        }
+                        .padding(12)
+                        .background(HomEaseColors.cedarAmberContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    .padding(12)
-                    .background(HomEaseColors.cedarAmberContainer)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
 
-                if let intakeError {
-                    Text(intakeError)
-                        .font(HomEaseFont.ui(13, weight: .semibold, language: viewModel.language))
-                        .foregroundStyle(HomEaseColors.madderClay)
+                    if let intakeError {
+                        Text(intakeError)
+                            .font(HomEaseFont.ui(13, weight: .semibold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.madderClay)
+                    }
                 }
             }
-            .padding(16)
-            .background(HomEaseColors.card)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(HomEaseColors.hairline, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func activeVisitHeroCard(_ job: ServiceRequest) -> some View {
@@ -232,6 +257,7 @@ struct CustomerHomeView: View {
 
                 HStack(spacing: 10) {
                     Button {
+                        HomEaseHaptics.selection()
                         if job.status == .searching {
                             viewModel.activeLiveRequest = job
                             viewModel.startWatchingOffers(for: job.id)
@@ -257,6 +283,7 @@ struct CustomerHomeView: View {
 
                     if job.status.isInField {
                         Button {
+                            HomEaseHaptics.selection()
                             viewModel.openChat(for: job)
                         } label: {
                             Label(Strings.copy(en: "Chat", ur: "چیٹ", viewModel.language), systemImage: "message.fill")
@@ -275,6 +302,7 @@ struct CustomerHomeView: View {
 
     private func followUpBanner(_ job: ServiceRequest) -> some View {
         Button {
+            HomEaseHaptics.selection()
             let label = job.assetName.isEmpty ? job.serviceTitle : job.assetName
             viewModel.openRequestFlow(
                 categoryId: job.categoryId,
@@ -302,28 +330,49 @@ struct CustomerHomeView: View {
     }
 
     private var disciplinesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(Strings.get("home_secondary_verticals", viewModel.language))
-                .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
                 .foregroundStyle(HomEaseColors.quiet)
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(minimum: 0), spacing: 10),
+                    GridItem(.flexible(minimum: 0), spacing: 10)
+                ],
+                spacing: 10
+            ) {
                 ForEach(ServiceCatalog.categories) { cat in
                     Button {
+                        HomEaseHaptics.selection()
                         viewModel.openRequestFlow(categoryId: cat.id)
                     } label: {
-                        ConciergeCard {
-                            VStack(alignment: .leading, spacing: 10) {
-                                CategoryVectorEmblem(categoryId: cat.id, size: 32)
-                                Text(cat.localizedName(viewModel.language))
-                                    .font(HomEaseFont.ui(15, weight: .bold, language: viewModel.language))
-                                    .foregroundStyle(HomEaseColors.ink)
-                                    .multilineTextAlignment(.leading)
-                                Text("Rs \(cat.priceMin)–\(cat.priceMax)")
-                                    .font(HomEaseFont.ui(12, weight: .semibold))
-                                    .foregroundStyle(HomEaseColors.quiet)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                CategoryVectorEmblem(categoryId: cat.id, size: 24)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.forward")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(HomEaseColors.subtle)
                             }
+                            Text(cat.localizedName(viewModel.language))
+                                .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.ink)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.9)
+                            Text("Rs \(cat.priceMin)–\(cat.priceMax)")
+                                .font(HomEaseFont.ui(11.5, weight: .semibold))
+                                .foregroundStyle(HomEaseColors.quiet)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(HomEaseColors.card)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(HomEaseColors.hairline, lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
             }
@@ -334,6 +383,7 @@ struct CustomerHomeView: View {
         let trimmed = problemDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        HomEaseHaptics.impact(.light)
         isAnalyzing = true
         intakeError = nil
         hazardNotice = nil
@@ -352,14 +402,18 @@ struct CustomerHomeView: View {
             self.hazardNotice = result.safetyNotice
 
             if !result.supported {
+                HomEaseHaptics.notify(.warning)
                 self.intakeError = result.unsupportedReason
                     ?? Strings.copy(en: "Choose one of the four services below.", ur: "نیچے دی گئی خدمات میں سے انتخاب کریں۔", viewModel.language)
             } else if answer == nil && result.needsClarification, let q = result.clarificationQuestion {
-                self.clarificationQuestion = q
+                HomEaseMotion.animateIfAllowed(reduceMotion) {
+                    self.clarificationQuestion = q
+                }
             } else {
                 let fullProblem = answer?.isEmpty == false ? "\(trimmed) — \(answer!)" : trimmed
                 self.clarificationQuestion = nil
                 self.clarificationAnswer = ""
+                HomEaseHaptics.notify(.success)
                 viewModel.openRequestFlow(
                     categoryId: result.categoryId,
                     problemDraft: fullProblem,

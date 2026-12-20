@@ -50,18 +50,37 @@ struct LiveTrackingMapView: View {
             .ignoresSafeArea()
 
             VStack(spacing: 12) {
-                HStack {
-                    Button {
-                        viewModel.closeTracking()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(HomEaseColors.ink)
-                            .frame(width: 40, height: 40)
-                            .background(HomEaseColors.card)
-                            .clipShape(Circle())
+                ConciergeGlassContainer(spacing: 10) {
+                    HStack {
+                        Button {
+                            HomEaseHaptics.selection()
+                            viewModel.closeTracking()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(HomEaseColors.ink)
+                                .frame(width: 42, height: 42)
+                                .conciergeGlass(in: Circle(), interactive: true)
+                        }
+                        .accessibilityLabel(Strings.get("close_btn", viewModel.language))
+
+                        Spacer()
+
+                        Button {
+                            HomEaseHaptics.selection()
+                            cameraPosition = .region(MKCoordinateRegion(
+                                center: providerCoord ?? customerCoord,
+                                span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+                            ))
+                        } label: {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(HomEaseColors.pine)
+                                .frame(width: 42, height: 42)
+                                .conciergeGlass(in: Circle(), interactive: true)
+                        }
+                        .accessibilityLabel(Strings.copy(en: "Recenter map", ur: "نقشہ مرکز میں لائیں", viewModel.language))
                     }
-                    Spacer()
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)

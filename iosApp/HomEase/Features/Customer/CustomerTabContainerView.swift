@@ -38,6 +38,10 @@ struct CustomerTabContainerView: View {
             .tag(CustomerTab.profile)
         }
         .tint(HomEaseColors.pine)
+        .conciergeTabBarMinimizeIfAvailable()
+        .onChange(of: viewModel.customerTab) { _, _ in
+            HomEaseHaptics.selection()
+        }
         .sheet(isPresented: $viewModel.isShowingRequestFlow) {
             CustomerRequestFlowView(viewModel: viewModel)
                 .environment(\.layoutDirection, viewModel.language.layoutDirection)

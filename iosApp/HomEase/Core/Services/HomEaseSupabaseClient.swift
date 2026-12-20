@@ -1,5 +1,133 @@
 import Foundation
 
+enum AuthFailureCategory: Equatable {
+    case verificationTemporarilyUnavailable
+    case rateLimited
+    case offline
+    case validation
+}
+
+struct AuthUserError: LocalizedError, Equatable {
+    let category: AuthFailureCategory
+    let titleEn: String
+    let titleUr: String
+    let messageEn: String
+    let messageUr: String
+    let suggestedCooldownSeconds: Int
+
+    var errorDescription: String? { messageEn }
+
+    func localizedTitle(_ language: AppLanguage) -> String {
+        language == .urdu ? titleUr : titleEn
+    }
+
+    func localizedMessage(_ language: AppLanguage) -> String {
+        language == .urdu ? messageUr : messageEn
+    }
+}
+
+enum HomEaseAuthErrorMapper {
+    static func mapOtpSendFailure(statusCode: Int?, rawMessage: String?, error: Error? = nil) -> AuthUserError {
+        if let urlError = error as? URLError, isConnectivityError(urlError) {
+            return offlineError()
+        }
+        let lower = (rawMessage ?? "").lowercased()
+        if statusCode == 429 || lower.contains("rate") || lower.contains("too many") || lower.contains("once every") || lower.contains("wait") {
+            return AuthUserError(
+                category: .rateLimited,
+                titleEn: "Too many code requests",
+                titleUr: "بہت زیادہ کوششیں",
+                messageEn: "For your security, please wait a moment before requesting another WhatsApp verification code.",
+                messageUr: "حفاظت کے لیے نیا واٹس ایپ تصدیقی کوڈ مانگنے سے پہلے تھوڑا انتظار کریں۔",
+                suggestedCooldownSeconds: 45
+            )
+        }
+        if (statusCode ?? 0) >= 500 || lower.contains("hook") || lower.contains("template") || lower.contains("unavailable") || lower.contains("unexpected_failure") {
+            return AuthUserError(
+                category: .verificationTemporarilyUnavailable,
+                titleEn: "WhatsApp verification unavailable",
+                titleUr: "واٹس ایپ تصدیق فی الحال دستیاب نہیں",
+                messageEn: "WhatsApp verification codes are temporarily paused right now. Please try again shortly, or continue browsing services as a guest.",
+                messageUr: "واٹس ایپ تصدیقی کوڈز اس وقت عارضی طور پر معطل ہیں۔ کچھ دیر بعد دوبارہ کوشش کریں یا مہمان کے طور پر سروسز دیکھیں۔",
+                suggestedCooldownSeconds: 12
+            )
+        }
+        return AuthUserError(
+            category: .validation,
+            titleEn: "Couldn’t send verification code",
+            titleUr: "تصدیقی کوڈ نہیں بھیجا جا سکا",
+            messageEn: "Please check your Pakistani mobile number (+92 3XX XXXXXXX) and try again.",
+            messageUr: "اپنا پاکستانی موبائل نمبر (+92 3XX XXXXXXX) چیک کریں اور دوبارہ کوشش کریں۔",
+            suggestedCooldownSeconds: 0
+        )
+    }
+
+    static func mapOtpVerifyFailure(statusCode: Int?, rawMessage: String?, error: Error? = nil) -> AuthUserError {
+        if let urlError = error as? URLError, isConnectivityError(urlError) {
+            return offlineError()
+        }
+        let lower = (rawMessage ?? "").lowercased()
+        if statusCode == 429 || lower.contains("rate") || lower.contains("too many") {
+            return AuthUserError(
+                category: .rateLimited,
+                titleEn: "Too many attempts",
+                titleUr: "بہت زیادہ کوششیں",
+                messageEn: "Please wait a moment before trying another verification code.",
+                messageUr: "دوبارہ کوشش کرنے سے پہلے تھوڑا انتظار کریں۔",
+                suggestedCooldownSeconds: 30
+            )
+        }
+        if lower.contains("expired") {
+            return AuthUserError(
+                category: .validation,
+                titleEn: "Code expired",
+                titleUr: "کوڈ کی مدت ختم ہو گئی",
+                messageEn: "That verification code has expired. Tap Resend code to receive a fresh one.",
+                messageUr: "تصدیقی کوڈ کی مدت ختم ہو گئی ہے۔ نیا کوڈ حاصل کرنے کے لیے دوبارہ بھیجیں پر ٹیپ کریں۔",
+                suggestedCooldownSeconds: 0
+            )
+        }
+        if (statusCode ?? 0) >= 500 || lower.contains("unavailable") || lower.contains("hook") {
+            return AuthUserError(
+                category: .verificationTemporarilyUnavailable,
+                titleEn: "Verification temporarily unavailable",
+                titleUr: "تصدیق عارضی طور پر دستیاب نہیں",
+                messageEn: "We couldn’t verify the code right now. Please try again shortly.",
+                messageUr: "اس وقت کوڈ کی تصدیق نہیں ہو سکی۔ براہ کرم تھوڑی دیر بعد دوبارہ کوشش کریں۔",
+                suggestedCooldownSeconds: 10
+            )
+        }
+        return AuthUserError(
+            category: .validation,
+            titleEn: "Incorrect code",
+            titleUr: "غلط کوڈ",
+            messageEn: "That 6-digit code didn’t match. Double-check the message on WhatsApp and try again.",
+            messageUr: "یہ 6 ہندسوں کا کوڈ درست نہیں ہے۔ واٹس ایپ پیغام چیک کر کے دوبارہ کوشش کریں۔",
+            suggestedCooldownSeconds: 0
+        )
+    }
+
+    static func offlineError() -> AuthUserError {
+        AuthUserError(
+            category: .offline,
+            titleEn: "No internet connection",
+            titleUr: "انٹرنیٹ دستیاب نہیں",
+            messageEn: "We couldn’t reach HomEase to verify your number. Check your Wi-Fi or mobile data and try again.",
+            messageUr: "نمبر کی تصدیق کے لیے انٹرنیٹ سے رابطہ نہیں ہو سکا۔ نیٹ ورک چیک کر کے دوبارہ کوشش کریں۔",
+            suggestedCooldownSeconds: 0
+        )
+    }
+
+    private static func isConnectivityError(_ err: URLError) -> Bool {
+        switch err.code {
+        case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 enum HomEaseAPIError: LocalizedError {
     case sessionExpired(String)
     case httpError(Int, String)
@@ -280,10 +408,10 @@ final class HomEaseSupabaseClient {
     func sendWhatsAppOtp(phone: String) async -> Result<Bool, Error> {
         let e164 = Self.normalizePhone(phone)
         guard Self.isValidPakistanOrE164(e164) else {
-            return .failure(HomEaseAPIError.validation("Please enter a valid Pakistani mobile number (+92 3XX XXXXXXX)."))
+            return .failure(HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: 422, rawMessage: "invalid phone"))
         }
         guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/auth/v1/otp") else {
-            return .failure(HomEaseAPIError.invalidResponse)
+            return .failure(HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: 500, rawMessage: "unavailable"))
         }
         do {
             let (data, http) = try await performRequest(
@@ -291,18 +419,16 @@ final class HomEaseSupabaseClient {
                 url: url,
                 token: HomEaseConfig.supabaseAnonKey,
                 body: ["phone": e164, "create_user": true],
-                extraHeaders: [:]
+                extraHeaders: [:],
+                timeoutInterval: 12
             )
             if (200...299).contains(http.statusCode) {
                 return .success(true)
             }
-            let fallback = http.statusCode == 429
-                ? "Please wait before requesting another WhatsApp verification code."
-                : "Could not send WhatsApp verification code (HTTP \(http.statusCode))."
-            let msg = Self.parseErrorMessage(data: data, fallback: fallback)
-            return .failure(HomEaseAPIError.httpError(http.statusCode, msg))
+            let raw = Self.parseErrorMessage(data: data, fallback: "")
+            return .failure(HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: http.statusCode, rawMessage: raw))
         } catch {
-            return .failure(HomEaseAPIError.validation("Network error while sending WhatsApp code. Please try again."))
+            return .failure(HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: nil, rawMessage: nil, error: error))
         }
     }
 
@@ -310,10 +436,17 @@ final class HomEaseSupabaseClient {
         let e164 = Self.normalizePhone(phone)
         let cleanCode = code.filter { $0.isNumber }
         guard cleanCode.count == 6 else {
-            return .failure(HomEaseAPIError.validation("Please enter the 6-digit verification code."))
+            return .failure(AuthUserError(
+                category: .validation,
+                titleEn: "Enter full code",
+                titleUr: "مکمل کوڈ درج کریں",
+                messageEn: "Please enter all 6 digits from your WhatsApp message.",
+                messageUr: "براہ کرم اپنے واٹس ایپ پیغام کے تمام 6 ہندسے درج کریں۔",
+                suggestedCooldownSeconds: 0
+            ))
         }
         guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/auth/v1/verify") else {
-            return .failure(HomEaseAPIError.invalidResponse)
+            return .failure(HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: 500, rawMessage: "unavailable"))
         }
         do {
             let (data, http) = try await performRequest(
@@ -321,19 +454,12 @@ final class HomEaseSupabaseClient {
                 url: url,
                 token: HomEaseConfig.supabaseAnonKey,
                 body: ["phone": e164, "token": cleanCode, "type": "sms"],
-                extraHeaders: [:]
+                extraHeaders: [:],
+                timeoutInterval: 15
             )
             guard (200...299).contains(http.statusCode) else {
-                let raw = Self.parseErrorMessage(data: data, fallback: "Incorrect or expired verification code.")
-                let friendly: String
-                if raw.localizedCaseInsensitiveContains("expired") {
-                    friendly = "Verification code expired. Please tap Resend Code on WhatsApp."
-                } else if raw.localizedCaseInsensitiveContains("invalid") || http.statusCode == 401 || http.statusCode == 403 {
-                    friendly = "Incorrect 6-digit WhatsApp verification code. Please check and try again."
-                } else {
-                    friendly = raw
-                }
-                return .failure(HomEaseAPIError.httpError(http.statusCode, friendly))
+                let raw = Self.parseErrorMessage(data: data, fallback: "")
+                return .failure(HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: http.statusCode, rawMessage: raw))
             }
 
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -364,7 +490,7 @@ final class HomEaseSupabaseClient {
                 phone: e164
             ))
         } catch {
-            return .failure(HomEaseAPIError.validation("Verification failed due to a network error. Please try again."))
+            return .failure(HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: nil, rawMessage: nil, error: error))
         }
     }
 

@@ -9,7 +9,7 @@ struct ProviderTabContainerView: View {
                 ProviderWorkView(viewModel: viewModel)
             }
             .tabItem {
-                Label(Strings.get("nav_work", viewModel.language), systemImage: "bolt.shield.fill")
+                Label(Strings.get("nav_work", viewModel.language), systemImage: "wrench.and.screwdriver.fill")
             }
             .tag(ProviderTab.work)
 
@@ -17,7 +17,7 @@ struct ProviderTabContainerView: View {
                 ProviderJobsView(viewModel: viewModel)
             }
             .tabItem {
-                Label(Strings.get("nav_jobs", viewModel.language), systemImage: "list.bullet.rectangle.portrait.fill")
+                Label(Strings.get("nav_jobs", viewModel.language), systemImage: "briefcase.fill")
             }
             .tag(ProviderTab.jobs)
 
@@ -25,11 +25,15 @@ struct ProviderTabContainerView: View {
                 ProviderAccountView(viewModel: viewModel)
             }
             .tabItem {
-                Label(Strings.get("nav_account", viewModel.language), systemImage: "person.badge.key.fill")
+                Label(Strings.get("nav_account", viewModel.language), systemImage: "person.crop.circle.fill")
             }
             .tag(ProviderTab.account)
         }
         .tint(HomEaseColors.pine)
+        .conciergeTabBarMinimizeIfAvailable()
+        .onChange(of: viewModel.providerTab) { _, _ in
+            HomEaseHaptics.selection()
+        }
         .sheet(item: $viewModel.activeChatJob) { job in
             JobChatView(viewModel: viewModel, job: job)
                 .environment(\.layoutDirection, viewModel.language.layoutDirection)

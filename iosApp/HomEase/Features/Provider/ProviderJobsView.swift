@@ -5,11 +5,7 @@ struct ProviderJobsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(Strings.get("nav_jobs", viewModel.language))
-                    .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
-                    .foregroundStyle(HomEaseColors.ink)
-
+            VStack(alignment: .leading, spacing: 16) {
                 ConciergeCard(background: HomEaseColors.pine) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -66,9 +62,13 @@ struct ProviderJobsView: View {
                     }
                 }
             }
-            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .navigationTitle(Strings.get("nav_jobs", viewModel.language))
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await viewModel.refreshAllData() }
     }
 }

@@ -15,19 +15,11 @@ struct ProviderWorkView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Strings.copy(en: "TECHNICIAN · WORK", ur: "ورک ڈسپیچ", viewModel.language))
-                            .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
-                            .foregroundStyle(HomEaseColors.peachText)
-                        Text(Strings.get("nav_work", viewModel.language))
-                            .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
-                            .foregroundStyle(HomEaseColors.ink)
-                    }
-                    Spacer()
-                    HomeaseLogoMark(size: 32)
-                }
+            VStack(alignment: .leading, spacing: 16) {
+                Text(Strings.copy(en: "TECHNICIAN · WORK", ur: "ورک ڈسپیچ", viewModel.language))
+                    .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.peachText)
+                    .tracking(0.8)
 
                 if viewModel.isOfflineBannerVisible {
                     OfflineStatusBanner(
@@ -76,9 +68,48 @@ struct ProviderWorkView: View {
                     openRequestsSection
                 }
             }
-            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .navigationTitle(Strings.get("nav_work", viewModel.language))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                HomeaseLogoMark(size: 26)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                ConciergeGlassContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button {
+                            HomEaseHaptics.selection()
+                            viewModel.toggleLanguage()
+                        } label: {
+                            Text(viewModel.language == .english ? "اردو" : "EN")
+                                .font(HomEaseFont.ui(12, weight: .bold))
+                                .foregroundStyle(HomEaseColors.pine)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .conciergeGlass(in: Capsule(), interactive: true)
+                        }
+
+                        Button {
+                            HomEaseHaptics.selection()
+                            viewModel.switchRole(.customer)
+                        } label: {
+                            Label(Strings.copy(en: "Pro", ur: "پرو", viewModel.language), systemImage: "wrench.and.screwdriver.fill")
+                                .font(HomEaseFont.ui(12, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .conciergeGlass(in: Capsule(), tint: HomEaseColors.pine, interactive: true, fallbackColor: HomEaseColors.pine)
+                        }
+                    }
+                }
+            }
+        }
         .refreshable {
             await viewModel.refreshAllData()
         }

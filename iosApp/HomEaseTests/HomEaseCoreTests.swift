@@ -168,4 +168,27 @@ final class HomEaseCoreTests: XCTestCase {
         XCTAssertEqual(wordRect.width, HomEaseBrandGeometry.wordmarkWidth, accuracy: 0.5)
         XCTAssertEqual(wordRect.height, HomEaseBrandGeometry.wordmarkHeight, accuracy: 0.5)
     }
+
+    func testAuthErrorMapperHidesInfraAndDistinguishesStates() {
+        let hookUnavailable = HomEaseAuthErrorMapper.mapOtpSendFailure(
+            statusCode: 500,
+            rawMessage: "Service currently unavailable due to hook"
+        )
+        XCTAssertEqual(hookUnavailable.category, .verificationTemporarilyUnavailable)
+        XCTAssertGreaterThan(hookUnavailable.suggestedCooldownSeconds, 0)
+        for text in [hookUnavailable.localizedTitle(.english), hookUnavailable.localizedMessage(.english), hookUnavailable.localizedMessage(.urdu)] {
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("hook"))
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("meta"))
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("500"))
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("503"))
+        }
+
+        let rateLimit = HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: 429, rawMessage: "For security purposes, you can only request this after 45 seconds.")
+        XCTAssertEqual(rateLimit.category, .rateLimited)
+        XCTAssertGreaterThan(rateLimit.suggestedCooldownSeconds, 0)
+
+        let offline = HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: nil, rawMessage: nil, error: URLError(.notConnectedToInternet))
+        XCTAssertEqual(offline.category, .offline)
+        XCTAssertEqual(offline.suggestedCooldownSeconds, 0)
+    }
 }

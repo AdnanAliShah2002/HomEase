@@ -235,6 +235,7 @@ struct CustomerRequestFlowView: View {
                         }
                     }
                 }
+                .accessibilityIdentifier("visit_plan_location_btn")
 
                 // Booking Model, Budget & Dispatch Mode
                 ConciergeCard {
@@ -331,8 +332,12 @@ struct CustomerRequestFlowView: View {
                     }
                 }
             }
-            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(Strings.copy(en: "Visit Plan", ur: "سروس منصوبہ", viewModel.language))
     }
 
     private func matchingOffersView(_ job: ServiceRequest) -> some View {
@@ -396,8 +401,12 @@ struct CustomerRequestFlowView: View {
                     }
                 }
             }
-            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(Strings.copy(en: "Visit Plan", ur: "سروس منصوبہ", viewModel.language))
     }
 
     private func offerCard(_ ranked: RankedOffer, jobId: String) -> some View {
@@ -658,6 +667,8 @@ struct LocationPickerSheet: View {
     @State private var addressText: String = ""
     @State private var selectedCoord: CLLocationCoordinate2D
     @State private var cameraPosition: MapCameraPosition
+    @State private var isLocatingGPS: Bool = false
+    @State private var gpsStatusError: String?
 
     init(
         language: AppLanguage,
@@ -683,49 +694,38 @@ struct LocationPickerSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    TextField(Strings.copy(en: "Search sector, street, landmark...", ur: "محلہ یا پتہ تلاش کریں...", language), text: $searchQuery)
-                        .font(HomEaseFont.ui(14, weight: .medium, language: language))
-                        .padding(12)
-                        .background(HomEaseColors.card)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .onChange(of: searchQuery) { _, query in
-                            Task {
-                                results = await GeoapifyService.searchAutocomplete(
-                                    query: query,
-                                    proximityLat: selectedCoord.latitude,
-                                    proximityLng: selectedCoord.longitude
-                                )
-                            }
-                        }
-
-                    Button {
+                TextField(Strings.copy(en: "Search sector, street, landmark...", ur: "محلہ یا پتہ تلاش کریں...", language), text: $searchQuery)
+                    .font(HomEaseFont.ui(14, weight: .medium, language: language))
+                    .foregroundStyle(HomEaseColors.ink)
+                    .padding(12)
+                    .background(HomEaseColors.card)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 16)
+                    .onChange(of: searchQuery) { _, query in
                         Task {
-                            if let loc = await LocationManager.shared.requestCurrentLocation() {
-                                selectedCoord = loc.coordinate
-                                cameraPosition = .region(MKCoordinateRegion(center: loc.coordinate, span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)))
-                                if let rev = await GeoapifyService.reverseGeocode(lat: loc.coordinate.latitude, lng: loc.coordinate.longitude) {
-                                    areaText = rev.suburb.isEmpty ? (rev.city.isEmpty ? areaText : rev.city) : "\(rev.city) - \(rev.suburb)"
-                                    addressText = rev.formatted
-                                }
-                            }
+                            results = await GeoapifyService.searchAutocomplete(
+                                query: query,
+                                proximityLat: selectedCoord.latitude,
+                                proximityLng: selectedCoord.longitude
+                            )
                         }
-                    } label: {
-                        Image(systemName: "location.fill")
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(HomEaseColors.pine)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
+
+                if let gpsStatusError {
+                    Text(gpsStatusError)
+                        .font(HomEaseFont.ui(12, weight: .semibold, language: language))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
 
                 if !results.isEmpty {
                     ScrollView {
                         VStack(spacing: 6) {
                             ForEach(results) { place in
                                 Button {
+                                    HomEaseHaptics.selection()
                                     selectedCoord = CLLocationCoordinate2D(latitude: place.lat, longitude: place.lng)
                                     cameraPosition = .region(MKCoordinateRegion(center: selectedCoord, span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)))
                                     areaText = place.suburb.isEmpty ? (place.city.isEmpty ? areaText : place.city) : "\(place.city.isEmpty ? "Lahore" : place.city) - \(place.suburb)"
@@ -767,6 +767,63 @@ struct LocationPickerSheet: View {
                         .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(HomEaseColors.peachText)
                         .offset(y: -14)
+
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Button {
+                                HomEaseHaptics.impact(.light)
+                                Task {
+                                    gpsStatusError = nil
+                                    isLocatingGPS = true
+                                    defer { isLocatingGPS = false }
+                                    if LocationManager.shared.isDenied {
+                                        gpsStatusError = Strings.copy(
+                                            en: "Location permission is turned off. Enable While Using App in Settings or move the map pin.",
+                                            ur: "لوکیشن کی اجازت بند ہے۔ سیٹنگز سے فعال کریں یا نقشے پر پن منتقل کریں۔",
+                                            language
+                                        )
+                                        return
+                                    }
+                                    if let loc = await LocationManager.shared.requestCurrentLocation() {
+                                        HomEaseHaptics.notify(.success)
+                                        selectedCoord = loc.coordinate
+                                        cameraPosition = .region(MKCoordinateRegion(center: loc.coordinate, span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)))
+                                        if let rev = await GeoapifyService.reverseGeocode(lat: loc.coordinate.latitude, lng: loc.coordinate.longitude) {
+                                            areaText = rev.suburb.isEmpty ? (rev.city.isEmpty ? areaText : rev.city) : "\(rev.city) - \(rev.suburb)"
+                                            addressText = rev.formatted
+                                        } else {
+                                            addressText = String(format: "%.5f, %.5f", loc.coordinate.latitude, loc.coordinate.longitude)
+                                        }
+                                    } else {
+                                        HomEaseHaptics.notify(.warning)
+                                        gpsStatusError = Strings.copy(
+                                            en: "Could not lock GPS fix right now. Move the pin on the map or try again.",
+                                            ur: "جی پی ایس لوکیشن حاصل نہیں ہو سکی۔ نقشے پر پن منتقل کریں یا دوبارہ کوشش کریں۔",
+                                            language
+                                        )
+                                    }
+                                }
+                            } label: {
+                                Group {
+                                    if isLocatingGPS {
+                                        ProgressView().tint(.white)
+                                    } else {
+                                        Image(systemName: "location.fill")
+                                            .font(.system(size: 16, weight: .bold))
+                                    }
+                                }
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .conciergeGlass(in: Circle(), tint: HomEaseColors.pine, interactive: true, fallbackColor: HomEaseColors.pine)
+                            }
+                            .disabled(isLocatingGPS)
+                            .accessibilityIdentifier("gps_locate_btn")
+                            .padding(.trailing, 26)
+                            .padding(.bottom, 12)
+                        }
+                    }
                 }
                 .frame(minHeight: 210)
 

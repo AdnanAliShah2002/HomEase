@@ -13,11 +13,7 @@ struct ProfileView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(Strings.get("nav_profile", viewModel.language))
-                    .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
-                    .foregroundStyle(HomEaseColors.ink)
-
+            VStack(alignment: .leading, spacing: 16) {
                 if viewModel.isGuestMode || !viewModel.isAuthenticated {
                     GuestNoticeBanner(language: viewModel.language) {
                         viewModel.promptSignIn()
@@ -174,9 +170,14 @@ struct ProfileView: View {
                     }
                 }
             }
-            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .navigationTitle(Strings.get("nav_profile", viewModel.language))
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showLicenses) {
             OpenSourceLicensesSheet(language: viewModel.language)
         }

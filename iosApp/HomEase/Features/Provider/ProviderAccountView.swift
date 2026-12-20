@@ -17,11 +17,7 @@ struct ProviderAccountView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(Strings.get("nav_account", viewModel.language))
-                    .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
-                    .foregroundStyle(HomEaseColors.ink)
-
+            VStack(alignment: .leading, spacing: 16) {
                 if let user = viewModel.currentUser {
                     ConciergeCard {
                         VStack(alignment: .leading, spacing: 10) {
@@ -124,8 +120,13 @@ struct ProviderAccountView: View {
                     viewModel.signOut()
                 }
             }
-            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .navigationTitle(Strings.get("nav_account", viewModel.language))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

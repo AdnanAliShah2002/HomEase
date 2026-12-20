@@ -15,11 +15,7 @@ struct MyHomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(Strings.get("my_home_title", viewModel.language))
-                    .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
-                    .foregroundStyle(HomEaseColors.ink)
-
+            VStack(alignment: .leading, spacing: 16) {
                 Text(Strings.get("my_home_subtitle", viewModel.language))
                     .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
                     .foregroundStyle(HomEaseColors.quiet)
@@ -119,9 +115,13 @@ struct MyHomeView: View {
                     }
                 }
             }
-            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .navigationTitle(Strings.get("my_home_title", viewModel.language))
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await viewModel.refreshAllData() }
         .alert(Strings.copy(en: "Tag Household Asset", ur: "گھریلو آلہ منسلک کریں", viewModel.language), isPresented: Binding(
             get: { editingJob != nil },

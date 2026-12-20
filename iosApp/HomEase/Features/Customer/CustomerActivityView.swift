@@ -12,14 +12,7 @@ struct CustomerActivityView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text(Strings.get("nav_activity", viewModel.language))
-                        .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
-                        .foregroundStyle(HomEaseColors.ink)
-                    Spacer()
-                }
-
+            VStack(alignment: .leading, spacing: 14) {
                 if viewModel.isOfflineBannerVisible {
                     OfflineStatusBanner(
                         language: viewModel.language,
@@ -54,9 +47,14 @@ struct CustomerActivityView: View {
                     }
                 }
             }
-            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .navigationTitle(Strings.get("nav_activity", viewModel.language))
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await viewModel.refreshAllData() }
         .sheet(item: $quoteReviewJob) { job in
             RepairQuoteReviewSheet(viewModel: viewModel, job: job)
