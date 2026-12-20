@@ -549,12 +549,6 @@ final class HomEaseViewModel: ObservableObject {
         assetDraft: String = "",
         aiResult: CategoryDetectionResult? = nil
     ) {
-        if isGuestMode || !isAuthenticated {
-            promptSignIn { [weak self] in
-                self?.openRequestFlow(categoryId: categoryId, problemDraft: problemDraft, assetDraft: assetDraft, aiResult: aiResult)
-            }
-            return
-        }
         draftCategoryId = categoryId ?? aiResult?.categoryId ?? "plumbing"
         draftProblemText = problemDraft
         draftAssetName = assetDraft.isEmpty ? (aiResult?.assetName ?? "") : assetDraft

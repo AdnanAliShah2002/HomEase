@@ -119,7 +119,12 @@ struct CustomerRequestFlowView: View {
                                     if serviceTitle.isEmpty { serviceTitle = cat.popularServices.first ?? cat.localizedName(.english) }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        CategoryVectorEmblem(categoryId: cat.id, size: 20)
+                                        CategoryVectorEmblem(
+                                            categoryId: cat.id,
+                                            size: 20,
+                                            primaryStroke: sel ? .white : Color(hex: 0x173C31),
+                                            accentStroke: sel ? HomEaseColors.peach : Color(hex: 0xBE5229)
+                                        )
                                         Text(cat.localizedName(viewModel.language))
                                             .font(HomEaseFont.ui(13, weight: .semibold, language: viewModel.language))
                                     }
@@ -310,11 +315,20 @@ struct CustomerRequestFlowView: View {
                 }
 
                 PrimaryCTAButton(
-                    title: Strings.copy(en: "Confirm & Find Specialist", ur: "تصدیق کریں اور ماہر تلاش کریں", viewModel.language),
+                    title: (viewModel.isGuestMode || !viewModel.isAuthenticated)
+                        ? Strings.copy(en: "Sign in via WhatsApp to Confirm", ur: "تصدیق کے لیے واٹس ایپ لاگ ان کریں", viewModel.language)
+                        : Strings.copy(en: "Confirm & Find Specialist", ur: "تصدیق کریں اور ماہر تلاش کریں", viewModel.language),
                     language: viewModel.language,
                     isLoading: viewModel.isSubmittingRequest
                 ) {
-                    submitRequest()
+                    if viewModel.isGuestMode || !viewModel.isAuthenticated {
+                        dismiss()
+                        viewModel.promptSignIn {
+                            viewModel.isShowingRequestFlow = true
+                        }
+                    } else {
+                        submitRequest()
+                    }
                 }
             }
             .padding(20)

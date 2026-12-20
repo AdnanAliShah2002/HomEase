@@ -108,6 +108,7 @@ struct CustomerHomeView: View {
                         text: $problemDraft,
                         axis: .vertical
                     )
+                    .accessibilityIdentifier("home_composer_input")
                     .lineLimit(2...4)
                     .font(HomEaseFont.ui(14.5, weight: .medium, language: viewModel.language))
                     .foregroundStyle(HomEaseColors.ink)
@@ -136,6 +137,7 @@ struct CustomerHomeView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .disabled(isAnalyzing || problemDraft.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
+                    .accessibilityIdentifier("home_composer_send")
                 }
 
                 if let question = clarificationQuestion {
@@ -322,10 +324,7 @@ struct CustomerHomeView: View {
     private func analyzeProblem() {
         let trimmed = problemDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { return }
-        if viewModel.isGuestMode || !viewModel.isAuthenticated {
-            viewModel.promptSignIn()
-            return
-        }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         isAnalyzing = true
         intakeError = nil
         hazardNotice = nil

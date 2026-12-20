@@ -21,6 +21,10 @@ enum Strings {
         "done": "Done",
         "optional": "Optional",
         "required": "Required",
+        "close_btn": "Close",
+        "both": "Both",
+        "profile_photo": "Profile photo",
+        "report_an_issue": "Report an Issue",
         "currency_symbol": "Rs",
         "km_away": "km away",
 
@@ -200,6 +204,10 @@ enum Strings {
         "done": "مکمل",
         "optional": "اختیاری",
         "required": "لازمی",
+        "close_btn": "بند کریں",
+        "both": "دونوں",
+        "profile_photo": "پروفائل تصویر",
+        "report_an_issue": "مسئلہ بتائیں",
         "currency_symbol": "روپے",
         "km_away": "کلومیٹر دور",
 

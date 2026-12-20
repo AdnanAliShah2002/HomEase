@@ -18,6 +18,13 @@
 			remoteGlobalIDString = TT0000010000000000000001;
 			remoteInfo = HomEase;
 		};
+		CC0000010000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = PP0000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = TT0000010000000000000001;
+			remoteInfo = HomEase;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -44,6 +51,11 @@
 			path = HomEaseTests;
 			sourceTree = "<group>";
 		};
+		GG0000010000000000000003 /* HomEaseUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = HomEaseUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -62,6 +74,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FF0000010000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -70,6 +89,7 @@
 			children = (
 				GG0000010000000000000001 /* HomEase */,
 				GG0000010000000000000002 /* HomEaseTests */,
+				GG0000010000000000000003 /* HomEaseUITests */,
 				MM0000010000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -79,6 +99,7 @@
 			children = (
 				RR0000010000000000000001 /* HomEase.app */,
 				RR0000010000000000000002 /* HomEaseTests.xctest */,
+				RR0000010000000000000003 /* HomEaseUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -132,6 +153,29 @@
 			productReference = RR0000010000000000000002 /* HomEaseTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		TT0000010000000000000003 /* HomEaseUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CL0000010000000000000004 /* Build configuration list for PBXNativeTarget "HomEaseUITests" */;
+			buildPhases = (
+				SS0000010000000000000003 /* Sources */,
+				FF0000010000000000000003 /* Frameworks */,
+				RS0000010000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DD0000010000000000000002 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				GG0000010000000000000003 /* HomEaseUITests */,
+			);
+			name = HomEaseUITests;
+			packageProductDependencies = (
+			);
+			productName = HomEaseUITests;
+			productReference = RR0000010000000000000003 /* HomEaseUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -146,6 +190,10 @@
 						CreatedOnToolsVersion = 27.3;
 					};
 					TT0000010000000000000002 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = TT0000010000000000000001;
+					};
+					TT0000010000000000000003 = {
 						CreatedOnToolsVersion = 27.3;
 						TestTargetID = TT0000010000000000000001;
 					};
@@ -171,6 +219,7 @@
 			targets = (
 				TT0000010000000000000001 /* HomEase */,
 				TT0000010000000000000002 /* HomEaseTests */,
+				TT0000010000000000000003 /* HomEaseUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -184,6 +233,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		RS0000010000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RS0000010000000000000003 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -207,6 +263,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		SS0000010000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -215,11 +278,17 @@
 			target = TT0000010000000000000001 /* HomEase */;
 			targetProxy = CC0000010000000000000001 /* PBXContainerItemProxy */;
 		};
+		DD0000010000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = TT0000010000000000000001 /* HomEase */;
+			targetProxy = CC0000010000000000000002 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin PBXFileReference section */
 		RR0000010000000000000001 /* HomEase.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HomEase.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		RR0000010000000000000002 /* HomEaseTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HomEaseTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		RR0000010000000000000003 /* HomEaseUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HomEaseUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin XCBuildConfiguration section */
@@ -349,6 +418,38 @@
 			};
 			name = Release;
 		};
+		BC0000010000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fyntryx.homease.ios.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HomEase;
+			};
+			name = Debug;
+		};
+		BC0000010000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fyntryx.homease.ios.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HomEase;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -375,6 +476,15 @@
 			buildConfigurations = (
 				BC0000010000000000000005 /* Debug */,
 				BC0000010000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CL0000010000000000000004 /* Build configuration list for PBXNativeTarget "HomEaseUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC0000010000000000000007 /* Debug */,
+				BC0000010000000000000008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

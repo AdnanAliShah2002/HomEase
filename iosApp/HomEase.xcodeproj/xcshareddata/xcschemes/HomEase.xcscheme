@@ -41,6 +41,17 @@
                ReferencedContainer = "container:HomEase.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "TT0000010000000000000003"
+               BuildableName = "HomEaseUITests.xctest"
+               BlueprintName = "HomEaseUITests"
+               ReferencedContainer = "container:HomEase.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction
