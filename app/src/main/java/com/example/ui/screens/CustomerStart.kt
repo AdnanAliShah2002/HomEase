@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,6 +72,7 @@ internal fun CustomerStart(
     detect: suspend (String, String?) -> CategoryDetectionResult,
     onPlan: (String, CategoryDetectionResult) -> Unit,
     onOpenConcierge: ((String?) -> Unit)? = null,
+    onOpenVoiceConcierge: (() -> Unit)? = null,
     conciergeHasHistory: Boolean = false
 ) {
     val ur = language == AppLanguage.URDU
@@ -255,22 +257,43 @@ internal fun CustomerStart(
                         }
                     } else Spacer(Modifier.height(20.dp))
                     if (onOpenConcierge != null) {
-                        TextButton(
-                            onClick = { onOpenConcierge(null) },
+                        Row(
                             modifier = Modifier
-                                .padding(bottom = 8.dp)
-                                .testTag("open_concierge_chat_btn")
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (conciergeHasHistory) {
-                                    copy("Resume Concierge conversation →", "پچھلی کنسیئرج گفتگو جاری رکھیں ←")
-                                } else {
-                                    copy("Open conversational HomEase Concierge →", "ہوم ایز کنسیئرج چیٹ کھولیں ←")
-                                },
-                                color = Pine,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp
-                            )
+                            TextButton(
+                                onClick = { onOpenConcierge(null) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("open_concierge_chat_btn")
+                            ) {
+                                Text(
+                                    text = if (conciergeHasHistory) {
+                                        copy("Resume Concierge conversation →", "پچھلی کنسیئرج گفتگو جاری رکھیں ←")
+                                    } else {
+                                        copy("Open conversational HomEase Concierge →", "ہوم ایز کنسیئرج چیٹ کھولیں ←")
+                                    },
+                                    color = Pine,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                            if (onOpenVoiceConcierge != null) {
+                                FilledTonalIconButton(
+                                    onClick = onOpenVoiceConcierge,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("open_voice_concierge_btn"),
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = Color(0xffeaf1ee),
+                                        contentColor = Pine
+                                    )
+                                ) {
+                                    Icon(Icons.Default.Mic, copy("Talk to HomEase", "آواز سے بات کریں"), modifier = Modifier.size(20.dp))
+                                }
+                            }
                         }
                     }
                     HorizontalDivider(color = Color(0xffdfdfd7))

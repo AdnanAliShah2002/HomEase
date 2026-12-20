@@ -135,12 +135,19 @@ data class ConciergeConfirmationCard(
         get() = ConciergeActionType.fromWire(actionName)
 }
 
+data class ConciergeNavigationHint(
+    val destination: String, // "offers" | "tracking" | "activity" | "quote_review" | "visit_plan"
+    val jobId: String? = null,
+    val serviceTitle: String? = null
+)
+
 data class ConciergeCards(
     val draft: ConciergeDraftPlan? = null,
     val bookings: List<ConciergeBookingSnapshot> = emptyList(),
     val offers: List<ConciergeOfferSnapshot> = emptyList(),
     val offersJobId: String? = null,
-    val confirmation: ConciergeConfirmationCard? = null
+    val confirmation: ConciergeConfirmationCard? = null,
+    val navigation: ConciergeNavigationHint? = null
 )
 
 data class ConciergeMessage(

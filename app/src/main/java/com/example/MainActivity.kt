@@ -18,6 +18,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.animation.core.*
@@ -126,6 +129,29 @@ class MainActivity : ComponentActivity() {
             val conciergeConfirmBusy by viewModel.conciergeConfirmBusy.collectAsStateWithLifecycle()
             val conciergeError by viewModel.conciergeError.collectAsStateWithLifecycle()
             val conciergeActionsEnabled by viewModel.conciergeActionsEnabled.collectAsStateWithLifecycle()
+            val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+            val voiceLanguageMode by viewModel.voiceLanguageMode.collectAsStateWithLifecycle()
+            val voiceCapabilities by viewModel.voiceCapabilities.collectAsStateWithLifecycle()
+            val voicePartialTranscript by viewModel.voicePartialTranscript.collectAsStateWithLifecycle()
+            val voiceEditableTranscript by viewModel.voiceEditableTranscript.collectAsStateWithLifecycle()
+            val voiceRmsLevel by viewModel.voiceRmsLevel.collectAsStateWithLifecycle()
+            val voiceContinuousMode by viewModel.voiceContinuousMode.collectAsStateWithLifecycle()
+            val voiceMuted by viewModel.voiceMuted.collectAsStateWithLifecycle()
+            val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
+            val voiceLatency by viewModel.voiceLatency.collectAsStateWithLifecycle()
+
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.onAppBackgroundedForVoice()
+                        Lifecycle.Event.ON_RESUME -> viewModel.onAppForegroundedForVoice()
+                        else -> {}
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             // Handle cold-start and singleTop onNewIntent notification clicks once ViewModel is ready
             LaunchedEffect(pendingNotifClick) {
@@ -272,6 +298,7 @@ class MainActivity : ComponentActivity() {
                                 onSignInFromGuest = { viewModel.startSignIn() },
                                 onLogout = { viewModel.logout() },
                                 onOpenConcierge = { prompt -> viewModel.openConcierge(prompt) },
+                                onOpenVoiceConcierge = { viewModel.openConcierge(startListeningImmediately = true) },
                                 conciergeHasHistory = conciergeMessages.isNotEmpty()
                             )
                         }
@@ -476,6 +503,25 @@ class MainActivity : ComponentActivity() {
                             isConfirming = conciergeConfirmBusy,
                             actionsEnabled = conciergeActionsEnabled,
                             errorText = conciergeError,
+                            voiceState = voiceState,
+                            voiceLanguageMode = voiceLanguageMode,
+                            voiceCapabilities = voiceCapabilities,
+                            voicePartialTranscript = voicePartialTranscript,
+                            voiceEditableTranscript = voiceEditableTranscript,
+                            voiceRmsLevel = voiceRmsLevel,
+                            voiceContinuousMode = voiceContinuousMode,
+                            voiceMuted = voiceMuted,
+                            voiceError = voiceError,
+                            voiceLatency = voiceLatency,
+                            onStartVoiceListening = { autoSend -> viewModel.onStartVoiceListening(autoSend) },
+                            onStopVoiceListening = { viewModel.onStopVoiceListening() },
+                            onVoiceLanguageSelected = { mode -> viewModel.onVoiceLanguageSelected(mode) },
+                            onToggleVoiceContinuous = { viewModel.onToggleVoiceContinuous() },
+                            onToggleVoiceMute = { viewModel.onToggleVoiceMute() },
+                            onInterruptVoicePlayback = { viewModel.onInterruptVoicePlayback() },
+                            onUpdateVoiceTranscript = { txt -> viewModel.onUpdateVoiceTranscript(txt) },
+                            onSubmitVoiceTranscript = { viewModel.onSubmitVoiceTranscript() },
+                            onNavigateFromHint = { hint -> viewModel.navigateFromConciergeHint(hint) },
                             onSendMessage = { text -> viewModel.sendConciergeMessage(text) },
                             onConfirmAction = { card -> viewModel.confirmConciergeAction(card) },
                             onOpenDraftInVisitPlan = { draft -> viewModel.openConciergeDraftInVisitPlan(draft) },

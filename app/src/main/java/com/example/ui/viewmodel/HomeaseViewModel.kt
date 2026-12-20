@@ -22,7 +22,13 @@ import com.example.data.remote.ConciergeConfirmationCard
 import com.example.data.remote.ConciergeDraftPlan
 import com.example.data.remote.ConciergeGateway
 import com.example.data.remote.ConciergeMessage
+import com.example.data.remote.ConciergeNavigationHint
 import com.example.data.remote.ConciergeRemoteService
+import com.example.voice.VoiceCapabilities
+import com.example.voice.VoiceConciergeController
+import com.example.voice.VoiceInteractionState
+import com.example.voice.VoiceLanguageMode
+import com.example.voice.VoiceLatencyMetrics
 import com.example.data.remote.FirebasePhoneAuthService
 import com.example.data.remote.HomEaseSupabaseClient
 import com.example.data.remote.OtpRemoteService
@@ -163,6 +169,36 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     private val _conciergeActionsEnabled = MutableStateFlow(true)
     val conciergeActionsEnabled: StateFlow<Boolean> = _conciergeActionsEnabled.asStateFlow()
+
+    @Volatile
+    private var appInForeground: Boolean = true
+    @Volatile
+    private var lastTurnWasVoice: Boolean = false
+
+    private val voiceController: VoiceConciergeController by lazy {
+        VoiceConciergeController(
+            context = application,
+            isAgoraCallActive = { agoraVoiceManager.callState.value !is CallState.Idle && agoraVoiceManager.callState.value !is CallState.Ended },
+            isAppForeground = { appInForeground },
+            onTranscriptReadyForSend = { transcript, _ ->
+                sendConciergeMessage(transcript, fromVoice = true)
+            },
+            onConfirmationSpokenAccepted = { card ->
+                confirmConciergeAction(card)
+            }
+        )
+    }
+
+    val voiceState: StateFlow<VoiceInteractionState> by lazy { voiceController.state }
+    val voiceLanguageMode: StateFlow<VoiceLanguageMode> by lazy { voiceController.languageMode }
+    val voiceCapabilities: StateFlow<VoiceCapabilities> by lazy { voiceController.capabilities }
+    val voicePartialTranscript: StateFlow<String> by lazy { voiceController.partialTranscript }
+    val voiceEditableTranscript: StateFlow<String> by lazy { voiceController.finalEditableTranscript }
+    val voiceRmsLevel: StateFlow<Float> by lazy { voiceController.rmsLevel }
+    val voiceContinuousMode: StateFlow<Boolean> by lazy { voiceController.continuousMode }
+    val voiceMuted: StateFlow<Boolean> by lazy { voiceController.isMuted }
+    val voiceError: StateFlow<String?> by lazy { voiceController.voiceError }
+    val voiceLatency: StateFlow<VoiceLatencyMetrics> by lazy { voiceController.latency }
 
     // Dynamic Remote Theming State
     private val _currentTheme = MutableStateFlow<MobileAppTheme>(
@@ -767,6 +803,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleRole() {
+        voiceController.stopAll()
         val newRole = if (_activeRole.value == UserRole.CUSTOMER) UserRole.PROVIDER else UserRole.CUSTOMER
         _activeRole.value = newRole
         val phone = _currentPhoneNumber.value
@@ -1337,6 +1374,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun confirmSessionExpiredSignIn() {
+        voiceController.stopAll()
         val tokenSnapshot = _fcmToken.value
         val jwtSnapshot = supabaseClient.getSession()?.accessToken
         authAttemptSeq.incrementAndGet()
@@ -1366,6 +1404,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun logout() {
+        voiceController.stopAll()
         val tokenSnapshot = _fcmToken.value
         val jwtSnapshot = supabaseClient.getSession()?.accessToken
         val wasProvider = _activeRole.value == UserRole.PROVIDER
@@ -1415,7 +1454,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             ?.trim()
     }
 
-    fun openConcierge(initialPrompt: String? = null) {
+    fun openConcierge(initialPrompt: String? = null, startListeningImmediately: Boolean = false) {
         if (_isGuestMode.value || !supabaseClient.isAuthenticated()) {
             _isGuestMode.value = false
             _isSignInMode.value = true
@@ -1425,17 +1464,48 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
         _conciergeError.value = null
         _isConciergeOpen.value = true
+        voiceController.setSessionActive(true, _language.value)
         viewModelScope.launch {
             restoreConciergeHistory()
             val trimmed = initialPrompt?.trim()
             if (!trimmed.isNullOrBlank()) {
-                sendConciergeMessage(trimmed)
+                sendConciergeMessage(trimmed, fromVoice = false)
+            } else if (startListeningImmediately && voiceController.hasMicPermission()) {
+                voiceController.startListening(autoSendFinal = true)
             }
         }
     }
 
     fun closeConcierge() {
+        voiceController.stopAll()
+        voiceController.setSessionActive(false, _language.value)
         _isConciergeOpen.value = false
+    }
+
+    fun onStartVoiceListening(autoSendFinal: Boolean = true) {
+        voiceController.setSessionActive(true, _language.value)
+        voiceController.startListening(autoSendFinal = autoSendFinal)
+    }
+
+    fun onStopVoiceListening() = voiceController.stopListening()
+    fun onVoiceLanguageSelected(mode: VoiceLanguageMode) = voiceController.setLanguageMode(mode)
+    fun onToggleVoiceContinuous() = voiceController.toggleContinuousMode(!voiceController.continuousMode.value)
+    fun onToggleVoiceMute() = voiceController.toggleMute()
+    fun onInterruptVoicePlayback() = voiceController.interruptPlayback()
+    fun onUpdateVoiceTranscript(text: String) = voiceController.updateEditableTranscript(text)
+    fun onSubmitVoiceTranscript() = voiceController.submitEditedTranscript()
+    fun onRefreshVoiceCapabilities() = voiceController.refreshCapabilities()
+
+    fun onAppBackgroundedForVoice() {
+        appInForeground = false
+        voiceController.onAppBackgrounded()
+    }
+
+    fun onAppForegroundedForVoice() {
+        appInForeground = true
+        if (_isConciergeOpen.value) {
+            voiceController.setSessionActive(true, _language.value)
+        }
     }
 
     fun restoreConciergeHistory() {
@@ -1455,9 +1525,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun sendConciergeMessage(text: String) {
+    fun sendConciergeMessage(text: String, fromVoice: Boolean = false) {
         val clean = text.trim().take(700)
         if (clean.length < 2 || _conciergeBusy.value) return
+        lastTurnWasVoice = fromVoice
         val localMsg = ConciergeMessage(
             id = "local_${UUID.randomUUID()}",
             role = "user",
@@ -1468,6 +1539,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _conciergeError.value = null
         _conciergeStreamingText.value = ""
         _conciergeStatusText.value = null
+        voiceController.onBackendRequestStarted(isVoiceTurn = fromVoice)
         val user = _currentUser.value
         val idempKey = UUID.randomUUID().toString()
 
@@ -1481,8 +1553,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 lng = user?.lng,
                 language = _language.value.code,
                 idempotencyKey = idempKey,
+                inputModality = if (fromVoice) "voice" else "text",
                 accessTokenProvider = { getBearerTokenOrNull() },
-                onStatusUpdate = { status -> _conciergeStatusText.value = status },
+                onStatusUpdate = { status ->
+                    _conciergeStatusText.value = status
+                    voiceController.onBackendStatusEvent(status)
+                },
                 onStreamDelta = { partial -> _conciergeStreamingText.value = partial }
             )
             _conciergeBusy.value = false
@@ -1490,7 +1566,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             _conciergeStatusText.value = null
 
             if (!res.success) {
-                _conciergeError.value = res.error ?: "Assistant unavailable right now."
+                val errMsg = res.error ?: "Assistant unavailable right now."
+                _conciergeError.value = errMsg
+                voiceController.onBackendResponseReceived(null, null, _conciergeActionsEnabled.value, fromVoice, errMsg)
                 return@launch
             }
             if (!res.conversationId.isNullOrBlank()) {
@@ -1503,6 +1581,13 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             if (res.draft != null) _conciergeDraft.value = res.draft
             _conciergePendingConfirmation.value = res.pendingConfirmation
             _conciergeActionsEnabled.value = res.actionsEnabled
+            voiceController.onBackendResponseReceived(
+                assistantText = res.assistantMessage?.content,
+                pendingConfirmation = res.pendingConfirmation,
+                actionsEnabled = res.actionsEnabled,
+                wasVoiceTurn = fromVoice,
+                fallbackError = null
+            )
         }
     }
 
@@ -1510,6 +1595,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         if (_conciergeConfirmBusy.value) return
         _conciergeConfirmBusy.value = true
         _conciergeError.value = null
+        voiceController.stopListening()
         val idempKey = "confirm_${confirmation.id}"
 
         viewModelScope.launch {
@@ -1521,6 +1607,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             _conciergePendingConfirmation.value = null
+            voiceController.clearConfirmationState()
             if (confirmation.actionName == "submit_service_request") {
                 _conciergeDraft.value = null
             }
@@ -1530,6 +1617,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     role = "assistant",
                     content = msgText
                 )
+                if (lastTurnWasVoice && !voiceController.isMuted.value) {
+                    voiceController.speakAssistantText(msgText)
+                }
             }
             val uid = supabaseClient.getSession()?.userId
             if (!uid.isNullOrBlank()) {
@@ -1549,6 +1639,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetConciergeConversation() {
+        voiceController.stopAll()
         viewModelScope.launch {
             conciergeService.resetConversation { getBearerTokenOrNull() }
             conciergePrefs.edit().remove("conv_id").apply()
@@ -1561,6 +1652,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openConciergeDraftInVisitPlan(draft: ConciergeDraftPlan) {
+        voiceController.stopAll()
         _isConciergeOpen.value = false
         startNewRequestFlow(
             categoryId = draft.categoryId,
@@ -1568,6 +1660,24 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             prefilledAsset = draft.assetName.orEmpty(),
             prefilledAiResult = draft.toDetectionResult()
         )
+    }
+
+    fun navigateFromConciergeHint(hint: ConciergeNavigationHint) {
+        closeConcierge()
+        val jobId = hint.jobId
+        viewModelScope.launch {
+            val match = if (!jobId.isNullOrBlank()) {
+                customerRequests.value.firstOrNull { it.remoteId == jobId || it.id.toString() == jobId }
+                    ?: repository.getRequestByRemoteId(jobId)
+            } else null
+            when (hint.destination) {
+                "tracking" -> if (match != null) openLiveTracking(match) else navigateToHome()
+                "offers" -> if (match != null) openRequestDetails(match.id) else navigateToHome()
+                "quote_review", "activity" -> if (match != null) openRequestDetails(match.id) else navigateToHome()
+                "visit_plan" -> _conciergeDraft.value?.let { openConciergeDraftInVisitPlan(it) } ?: navigateToHome()
+                else -> navigateToHome()
+            }
+        }
     }
 
     suspend fun detectCategory(
@@ -1749,6 +1859,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val endedCallSessionIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun startVoiceCall(job: ServiceRequestEntity) {
+        voiceController.abortInteractionToInterrupted("Voice assistant paused while customer-provider Agora call starts.")
         val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
         val isProvider = _activeRole.value == UserRole.PROVIDER
         val targetName = if (isProvider) job.customerName.ifBlank { "Customer" } else (job.selectedProviderName ?: "Service Provider")
@@ -1784,6 +1895,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun acceptIncomingCall(info: IncomingCallInfo) {
+        voiceController.abortInteractionToInterrupted("Voice assistant paused for incoming Agora call.")
         val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
         activeCallSessionId = info.callSessionId
         _incomingCall.value = null
@@ -3749,5 +3861,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         } else {
             AppNavDestination.CUSTOMER_HOME
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceController.destroy()
     }
 }

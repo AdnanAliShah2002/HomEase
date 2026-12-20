@@ -163,6 +163,7 @@ fun CustomerHomeScreen(
     onSignInFromGuest: () -> Unit = {},
     onLogout: () -> Unit = {},
     onOpenConcierge: ((String?) -> Unit)? = null,
+    onOpenVoiceConcierge: (() -> Unit)? = null,
     conciergeHasHistory: Boolean = false
 ) {
     var currentNavTab by remember { mutableStateOf("home") }
@@ -411,6 +412,7 @@ fun CustomerHomeScreen(
                                     launchWithContext(result.categoryId, request, matchedAsset, result)
                                 },
                                 onOpenConcierge = onOpenConcierge,
+                                onOpenVoiceConcierge = onOpenVoiceConcierge,
                                 conciergeHasHistory = conciergeHasHistory
                             )
                         }

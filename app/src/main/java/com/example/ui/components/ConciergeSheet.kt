@@ -1,5 +1,17 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,7 +21,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,16 +40,25 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,17 +77,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.data.localization.AppLanguage
 import com.example.data.remote.ConciergeBookingSnapshot
 import com.example.data.remote.ConciergeConfirmationCard
 import com.example.data.remote.ConciergeDraftPlan
 import com.example.data.remote.ConciergeMessage
+import com.example.data.remote.ConciergeNavigationHint
 import com.example.data.remote.ConciergeOfferSnapshot
 import com.example.ui.theme.CedarAmber
 import com.example.ui.theme.CedarAmberContainer
@@ -81,6 +108,10 @@ import com.example.ui.theme.ConciergeQuiet
 import com.example.ui.theme.ConciergeTint
 import com.example.ui.theme.MadderClay
 import com.example.ui.theme.MadderClayContainer
+import com.example.voice.VoiceCapabilities
+import com.example.voice.VoiceInteractionState
+import com.example.voice.VoiceLanguageMode
+import com.example.voice.VoiceLatencyMetrics
 
 @Composable
 fun ConciergeSheet(
@@ -94,6 +125,25 @@ fun ConciergeSheet(
     isConfirming: Boolean,
     actionsEnabled: Boolean,
     errorText: String?,
+    voiceState: VoiceInteractionState = VoiceInteractionState.IDLE,
+    voiceLanguageMode: VoiceLanguageMode = VoiceLanguageMode.AUTO,
+    voiceCapabilities: VoiceCapabilities = VoiceCapabilities(recognitionAvailable = true, ttsReady = true),
+    voicePartialTranscript: String = "",
+    voiceEditableTranscript: String = "",
+    voiceRmsLevel: Float = 0f,
+    voiceContinuousMode: Boolean = false,
+    voiceMuted: Boolean = false,
+    voiceError: String? = null,
+    voiceLatency: VoiceLatencyMetrics = VoiceLatencyMetrics(),
+    onStartVoiceListening: (autoSendFinal: Boolean) -> Unit = {},
+    onStopVoiceListening: () -> Unit = {},
+    onVoiceLanguageSelected: (VoiceLanguageMode) -> Unit = {},
+    onToggleVoiceContinuous: () -> Unit = {},
+    onToggleVoiceMute: () -> Unit = {},
+    onInterruptVoicePlayback: () -> Unit = {},
+    onUpdateVoiceTranscript: (String) -> Unit = {},
+    onSubmitVoiceTranscript: () -> Unit = {},
+    onNavigateFromHint: (ConciergeNavigationHint) -> Unit = {},
     onSendMessage: (String) -> Unit,
     onConfirmAction: (ConciergeConfirmationCard) -> Unit,
     onOpenDraftInVisitPlan: (ConciergeDraftPlan) -> Unit,
@@ -103,8 +153,35 @@ fun ConciergeSheet(
 ) {
     val ur = language == AppLanguage.URDU
     fun copy(en: String, urText: String) = if (ur) urText else en
+    val context = LocalContext.current
+
     var inputText by remember { mutableStateOf("") }
+    var micPermissionDenied by remember { mutableStateOf(false) }
+    var reviewBeforeSending by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            micPermissionDenied = false
+            onStartVoiceListening(!reviewBeforeSending)
+        } else {
+            micPermissionDenied = true
+        }
+    }
+
+    fun triggerVoiceMic() {
+        val granted = runCatching {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        if (granted) {
+            micPermissionDenied = false
+            onStartVoiceListening(!reviewBeforeSending)
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     LaunchedEffect(messages.size, streamingText, pendingConfirmation?.id) {
         val total = messages.size + (if (streamingText.isNotEmpty()) 1 else 0) + (if (pendingConfirmation != null) 1 else 0)
@@ -131,7 +208,7 @@ fun ConciergeSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ConciergeCard)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -146,15 +223,26 @@ fun ConciergeSheet(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = copy("HomEase Concierge", "ہوم ایز کنسیئرج"),
+                        text = copy("HomEase Voice Concierge", "ہوم ایز وائس کنسیئرج"),
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = 15.5.sp,
                         color = ConciergeInk
                     )
                     Text(
-                        text = statusText ?: copy("English · اردو · Roman Urdu", "انگریزی · اردو · رومن اردو"),
+                        text = statusText ?: voiceStateLabel(voiceState, ur),
                         fontSize = 11.5.sp,
-                        color = ConciergeQuiet
+                        color = if (voiceState == VoiceInteractionState.LISTENING) ConciergePine else ConciergeQuiet,
+                        modifier = Modifier.testTag("voice_state_label")
+                    )
+                }
+                IconButton(
+                    onClick = onToggleVoiceMute,
+                    modifier = Modifier.testTag("voice_mute_btn")
+                ) {
+                    Icon(
+                        if (voiceMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        copy(if (voiceMuted) "Unmute voice" else "Mute voice", "آواز بند/چالو"),
+                        tint = if (voiceMuted) MadderClay else ConciergePine
                     )
                 }
                 IconButton(onClick = onResetConversation, enabled = !isBusy) {
@@ -166,13 +254,40 @@ fun ConciergeSheet(
             }
             HorizontalDivider(color = ConciergeHairline)
 
+            // Interactive Voice Orb & Controls Strip
+            VoiceOrbPanel(
+                language = language,
+                voiceState = voiceState,
+                voiceLanguageMode = voiceLanguageMode,
+                capabilities = voiceCapabilities,
+                rmsLevel = voiceRmsLevel,
+                continuousMode = voiceContinuousMode,
+                reviewBeforeSending = reviewBeforeSending,
+                latency = voiceLatency,
+                onTapMic = {
+                    when (voiceState) {
+                        VoiceInteractionState.LISTENING -> onStopVoiceListening()
+                        VoiceInteractionState.SPEAKING -> {
+                            onInterruptVoicePlayback()
+                            triggerVoiceMic()
+                        }
+                        else -> triggerVoiceMic()
+                    }
+                },
+                onInterruptSpeaking = onInterruptVoicePlayback,
+                onSelectLanguage = onVoiceLanguageSelected,
+                onToggleContinuous = onToggleVoiceContinuous,
+                onToggleReviewMode = { reviewBeforeSending = !reviewBeforeSending }
+            )
+            HorizontalDivider(color = ConciergeHairline)
+
             // Conversation list
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (messages.isEmpty() && streamingText.isEmpty()) {
@@ -189,6 +304,7 @@ fun ConciergeSheet(
                         msg = msg,
                         language = language,
                         onOpenDraftInVisitPlan = onOpenDraftInVisitPlan,
+                        onNavigateFromHint = onNavigateFromHint,
                         onAskFollowUp = { prompt -> onSendMessage(prompt) }
                     )
                 }
@@ -227,21 +343,83 @@ fun ConciergeSheet(
                 }
             }
 
-            if (!errorText.isNullOrBlank()) {
+            // Live partial or editable final transcription preview
+            AnimatedVisibility(visible = voicePartialTranscript.isNotBlank() || voiceEditableTranscript.isNotBlank()) {
+                Surface(
+                    color = ConciergeTint,
+                    border = BorderStroke(1.dp, ConciergePine.copy(alpha = 0.25f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("voice_transcript_editor")
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (voicePartialTranscript.isNotBlank() && voiceState == VoiceInteractionState.LISTENING) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.GraphicEq, null, tint = ConciergePine, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = voicePartialTranscript,
+                                    color = ConciergeInk,
+                                    fontSize = 13.5.sp,
+                                    modifier = Modifier.testTag("voice_partial_text")
+                                )
+                            }
+                        } else if (voiceEditableTranscript.isNotBlank()) {
+                            OutlinedTextField(
+                                value = voiceEditableTranscript,
+                                onValueChange = onUpdateVoiceTranscript,
+                                label = { Text(copy("Edit spoken request", "بولی گئی بات درست کریں"), fontSize = 11.5.sp) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_editable_field"),
+                                maxLines = 3
+                            )
+                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = { onUpdateVoiceTranscript("") }) {
+                                    Text(copy("Discard", "ختم کریں"), color = ConciergeQuiet)
+                                }
+                                Button(
+                                    onClick = onSubmitVoiceTranscript,
+                                    enabled = !isBusy && voiceEditableTranscript.trim().length >= 2,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ConciergePine),
+                                    modifier = Modifier.testTag("voice_send_edited_btn")
+                                ) {
+                                    Text(copy("Send", "بھیجیں"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Combined error / permission / service recovery banner
+            val activeErr = when {
+                micPermissionDenied -> copy(
+                    "Microphone permission denied. Enable mic in Settings or type / book manually below.",
+                    "مائیکروفون کی اجازت نہیں ملی۔ آپ نیچے ٹائپ کر کے یا دستی بکنگ کر سکتے ہیں۔"
+                )
+                !voiceError.isNullOrBlank() -> voiceError
+                !errorText.isNullOrBlank() -> errorText
+                else -> null
+            }
+            if (!activeErr.isNullOrBlank()) {
                 Surface(
                     color = MadderClayContainer,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("concierge_recovery_banner")
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.Warning, null, tint = MadderClay, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(errorText, color = MadderClay, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                        Text(activeErr, color = MadderClay, fontSize = 12.sp, modifier = Modifier.weight(1f))
                         TextButton(onClick = onFallbackManualBooking) {
                             Text(copy("Manual", "دستی بکنگ"), fontWeight = FontWeight.Bold, color = ConciergePine)
                         }
@@ -249,13 +427,13 @@ fun ConciergeSheet(
                 }
             }
 
-            // Input dock (voice-ready container for Phase 3)
+            // Seamless voice & text input dock
             HorizontalDivider(color = ConciergeHairline)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ConciergeCard)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
@@ -264,8 +442,8 @@ fun ConciergeSheet(
                     enabled = !isBusy && !isConfirming,
                     placeholder = {
                         Text(
-                            copy("Describe a repair, check offers, or update schedule…", "مسئلہ لکھیں، آفرز دیکھیں یا وقت تبدیل کریں…"),
-                            fontSize = 14.sp,
+                            copy("Type or tap Speak above…", "ٹائپ کریں یا مائیک استعمال کریں…"),
+                            fontSize = 13.5.sp,
                             color = ConciergeQuiet
                         )
                     },
@@ -289,36 +467,273 @@ fun ConciergeSheet(
                         unfocusedContainerColor = ConciergePaper
                     )
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 val canSend = inputText.trim().length >= 2 && !isBusy && !isConfirming
-                IconButton(
-                    onClick = {
-                        val trimmed = inputText.trim()
-                        if (trimmed.length >= 2) {
-                            inputText = ""
-                            onSendMessage(trimmed)
+                if (canSend || isBusy) {
+                    IconButton(
+                        onClick = {
+                            val trimmed = inputText.trim()
+                            if (trimmed.length >= 2) {
+                                inputText = ""
+                                onSendMessage(trimmed)
+                            }
+                        },
+                        enabled = canSend,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) ConciergePine else ConciergeTint)
+                            .testTag("concierge_chat_send")
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(Modifier.size(18.dp), color = ConciergePine, strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                copy("Send", "بھیجیں"),
+                                tint = Color.White
+                            )
                         }
-                    },
-                    enabled = canSend,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend) ConciergePine else ConciergeTint)
-                        .testTag("concierge_chat_send")
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(Modifier.size(20.dp), color = ConciergePine, strokeWidth = 2.dp)
-                    } else {
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            if (voiceState == VoiceInteractionState.LISTENING) onStopVoiceListening() else triggerVoiceMic()
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (voiceState == VoiceInteractionState.LISTENING) MadderClay else ConciergePine)
+                            .testTag("concierge_mic_dock_btn")
+                    ) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            copy("Send", "بھیجیں"),
-                            tint = if (canSend) Color.White else ConciergeQuiet
+                            if (voiceState == VoiceInteractionState.LISTENING) Icons.Default.Stop else Icons.Default.Mic,
+                            copy("Voice input", "آواز سے بولیں"),
+                            tint = Color.White
                         )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun VoiceOrbPanel(
+    language: AppLanguage,
+    voiceState: VoiceInteractionState,
+    voiceLanguageMode: VoiceLanguageMode,
+    capabilities: VoiceCapabilities,
+    rmsLevel: Float,
+    continuousMode: Boolean,
+    reviewBeforeSending: Boolean,
+    latency: VoiceLatencyMetrics,
+    onTapMic: () -> Unit,
+    onInterruptSpeaking: () -> Unit,
+    onSelectLanguage: (VoiceLanguageMode) -> Unit,
+    onToggleContinuous: () -> Unit,
+    onToggleReviewMode: () -> Unit
+) {
+    val ur = language == AppLanguage.URDU
+    val pulse = if (voiceState == VoiceInteractionState.SPEAKING) {
+        val infiniteTransition = rememberInfiniteTransition(label = "voice_orb")
+        val p by infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.14f,
+            animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "pulse"
+        )
+        p
+    } else {
+        1f
+    }
+    val dynamicScale by animateFloatAsState(
+        targetValue = when (voiceState) {
+            VoiceInteractionState.LISTENING -> 1f + (rmsLevel * 0.24f)
+            VoiceInteractionState.SPEAKING -> pulse
+            VoiceInteractionState.UNDERSTANDING, VoiceInteractionState.PREPARING_ACTION -> 1.06f
+            else -> 1f
+        },
+        label = "orb_scale"
+    )
+    val orbBrush = when (voiceState) {
+        VoiceInteractionState.LISTENING -> Brush.radialGradient(listOf(Color(0xFFFF9368), ConciergePine))
+        VoiceInteractionState.SPEAKING -> Brush.radialGradient(listOf(Color(0xFF2E6F5E), ConciergePine))
+        VoiceInteractionState.AWAITING_CONFIRMATION -> Brush.radialGradient(listOf(CedarAmber, ConciergePine))
+        VoiceInteractionState.INTERRUPTED, VoiceInteractionState.ERROR_RECOVERY -> Brush.radialGradient(listOf(MadderClay, ConciergeInk))
+        else -> Brush.radialGradient(listOf(ConciergePine, Color(0xFF0E2A21)))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ConciergeCard)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Interactive Voice Orb
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .scale(dynamicScale)
+                    .clip(CircleShape)
+                    .background(orbBrush)
+                    .clickable(onClick = onTapMic)
+                    .semantics { contentDescription = "Voice Concierge orb" }
+                    .testTag("voice_orb_btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when (voiceState) {
+                        VoiceInteractionState.LISTENING -> Icons.Default.GraphicEq
+                        VoiceInteractionState.SPEAKING -> Icons.AutoMirrored.Filled.VolumeUp
+                        VoiceInteractionState.ERROR_RECOVERY -> Icons.Default.MicOff
+                        else -> Icons.Default.Mic
+                    },
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = voiceOrbHeadline(voiceState, ur),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = ConciergeInk
+                )
+                val capabilitySummary = buildString {
+                    append(if (capabilities.recognitionAvailable) capabilities.activeRecognitionLocale else if (ur) "متن دستیاب" else "Speech unavailable (Text ready)")
+                    if (capabilities.requiresNetworkDisclosure && capabilities.recognitionAvailable) {
+                        append(if (ur) " · نیٹ ورک آواز" else " · Network speech")
+                    }
+                    if (!capabilities.urduTtsSupported && voiceLanguageMode == VoiceLanguageMode.URDU_PK) {
+                        append(if (ur) " · اردو آواز دستیاب نہیں" else " · Urdu TTS unavailable")
+                    }
+                }
+                Text(
+                    text = capabilitySummary,
+                    fontSize = 11.sp,
+                    color = ConciergeQuiet
+                )
+                if (latency.lastTranscriptionMs != null || latency.lastLlmResponseMs != null) {
+                    Text(
+                        text = listOfNotNull(
+                            latency.lastTranscriptionMs?.let { "STT ${it}ms" },
+                            latency.lastLlmResponseMs?.let { "AI ${it}ms" },
+                            latency.lastTtsStartMs?.let { "TTS ${it}ms" }
+                        ).joinToString(" · "),
+                        fontSize = 10.5.sp,
+                        color = ConciergePine
+                    )
+                }
+            }
+
+            if (voiceState == VoiceInteractionState.SPEAKING) {
+                OutlinedButton(
+                    onClick = onInterruptSpeaking,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("voice_interrupt_btn")
+                ) {
+                    Icon(Icons.Default.Stop, null, modifier = Modifier.size(14.dp), tint = MadderClay)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (ur) "روکیں" else "Stop", fontSize = 11.5.sp, color = MadderClay)
+                }
+            } else {
+                Button(
+                    onClick = onTapMic,
+                    enabled = capabilities.recognitionAvailable,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (voiceState == VoiceInteractionState.LISTENING) MadderClay else ConciergePineSoft,
+                        contentColor = if (voiceState == VoiceInteractionState.LISTENING) Color.White else ConciergePine
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("voice_listen_toggle_btn")
+                ) {
+                    Text(
+                        text = if (voiceState == VoiceInteractionState.LISTENING) {
+                            if (ur) "بند کریں" else "Done"
+                        } else {
+                            if (ur) "بولیں" else "Speak"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Language & Mode pills
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VoiceLanguageMode.entries.forEach { mode ->
+                val selected = voiceLanguageMode == mode
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectLanguage(mode) },
+                    label = { Text(if (ur) mode.labelUr else mode.labelEn, fontSize = 10.5.sp) },
+                    modifier = Modifier.height(28.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ConciergePineSoft,
+                        selectedLabelColor = ConciergePine
+                    )
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            FilterChip(
+                selected = continuousMode,
+                onClick = onToggleContinuous,
+                label = { Text(if (ur) "مسلسل" else "Continuous", fontSize = 10.5.sp) },
+                modifier = Modifier
+                    .height(28.dp)
+                    .testTag("voice_continuous_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Color(0xFFFFE5D9),
+                    selectedLabelColor = ConciergeInk
+                )
+            )
+            FilterChip(
+                selected = reviewBeforeSending,
+                onClick = onToggleReviewMode,
+                label = { Text(if (ur) "ترمیم" else "Review", fontSize = 10.5.sp) },
+                modifier = Modifier
+                    .height(28.dp)
+                    .testTag("voice_review_chip")
+            )
+        }
+    }
+}
+
+private fun voiceStateLabel(state: VoiceInteractionState, ur: Boolean): String = when (state) {
+    VoiceInteractionState.IDLE -> if (ur) "انگریزی · اردو · رومن اردو" else "English · اردو · Roman Urdu"
+    VoiceInteractionState.LISTENING -> if (ur) "سن رہا ہے (لائیو)…" else "Listening (live foreground mic)…"
+    VoiceInteractionState.TRANSCRIBING -> if (ur) "تحریر مکمل ہو رہی ہے…" else "Review or send spoken text…"
+    VoiceInteractionState.UNDERSTANDING -> if (ur) "آپ کی بات سمجھ رہا ہے…" else "Understanding your request…"
+    VoiceInteractionState.PREPARING_ACTION -> if (ur) "منصوبہ یا آفر تیار کر رہا ہے…" else "Preparing your plan…"
+    VoiceInteractionState.SPEAKING -> if (ur) "جواب سنا رہا ہے (روکنے کے لیے دبائیں)…" else "Speaking response (tap Stop to interrupt)…"
+    VoiceInteractionState.AWAITING_CONFIRMATION -> if (ur) "واضح تصدیق کا انتظار…" else "Awaiting your explicit confirmation"
+    VoiceInteractionState.INTERRUPTED -> if (ur) "آواز عارضی طور پر روک دی گئی" else "Voice session paused / interrupted"
+    VoiceInteractionState.ERROR_RECOVERY -> if (ur) "متبادل ٹیکسٹ یا دستی بکنگ تیار ہے" else "Voice unavailable — type or book manually"
+}
+
+private fun voiceOrbHeadline(state: VoiceInteractionState, ur: Boolean): String = when (state) {
+    VoiceInteractionState.IDLE -> if (ur) "بولنے کے لیے مائیک دبائیں" else "Tap the orb to talk"
+    VoiceInteractionState.LISTENING -> if (ur) "میں سن رہا ہوں…" else "Listening now…"
+    VoiceInteractionState.TRANSCRIBING -> if (ur) "متن چیک یا ترمیم کریں" else "Review transcript"
+    VoiceInteractionState.UNDERSTANDING -> if (ur) "تجزیہ جاری ہے…" else "Understanding…"
+    VoiceInteractionState.PREPARING_ACTION -> if (ur) "کارروائی تیار ہو رہی ہے…" else "Preparing action…"
+    VoiceInteractionState.SPEAKING -> if (ur) "بول رہا ہے…" else "Speaking…"
+    VoiceInteractionState.AWAITING_CONFIRMATION -> if (ur) "تصدیق کریں یا ترمیم کریں" else "Confirm details below"
+    VoiceInteractionState.INTERRUPTED -> if (ur) "آڈیو فوکس متاثر ہوا" else "Session interrupted"
+    VoiceInteractionState.ERROR_RECOVERY -> if (ur) "ٹیکسٹ یا دستی بکنگ استعمال کریں" else "Continue in text or manual"
 }
 
 @Composable
@@ -337,14 +752,14 @@ private fun ConciergeWelcomePrompts(
         listOf(
             "Mera AC cooling nahi kar raha, kal shaam technician bhej dein",
             "Show my current bookings and offers",
-            "Find me a plumber tomorrow morning under Rs 1500"
+            "Find an electrician near me tomorrow evening"
         )
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = if (ur) "آپ کس سلسلے میں مدد چاہتے ہیں؟" else "Ask anything about repairs, quotes, offers, or your home memory",
+            text = if (ur) "بولیں یا لکھیں — مرمت، آفرز یا پچھلی سروس پوچھیں" else "Speak or type about repairs, quotes, offers, or booking tracking",
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
             color = ConciergeInk
         )
         suggestions.forEach { sample ->
@@ -373,9 +788,11 @@ private fun ConciergeMessageRow(
     msg: ConciergeMessage,
     language: AppLanguage,
     onOpenDraftInVisitPlan: (ConciergeDraftPlan) -> Unit,
+    onNavigateFromHint: (ConciergeNavigationHint) -> Unit,
     onAskFollowUp: (String) -> Unit
 ) {
     val isUser = msg.role == "user"
+    val ur = language == AppLanguage.URDU
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
@@ -409,6 +826,25 @@ private fun ConciergeMessageRow(
             if (cards.offers.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 ConciergeOffersComparisonCard(cards.offers, language, onAskFollowUp)
+            }
+            cards.navigation?.let { nav ->
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { onNavigateFromHint(nav) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("concierge_nav_hint_btn")
+                ) {
+                    Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(14.dp), tint = ConciergePine)
+                    Spacer(Modifier.width(6.dp))
+                    val navLabel = when (nav.destination) {
+                        "tracking" -> if (ur) "لائیو ٹریکنگ کھولیں" else "Open Live Tracking"
+                        "offers" -> if (ur) "آفرز موازنہ دیکھیں" else "Open Offers Comparison"
+                        "quote_review" -> if (ur) "مرمت کوٹ دیکھیں" else "Review Repair Quote"
+                        "visit_plan" -> if (ur) "وزٹ پلان کھولیں" else "Open Visit Plan"
+                        else -> if (ur) "بکنگ کی تفصیل دیکھیں" else "Open Booking Details"
+                    }
+                    Text(navLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ interface ConciergeGateway {
         lng: Double?,
         language: String,
         idempotencyKey: String,
+        inputModality: String = "text",
         accessTokenProvider: suspend () -> String?,
         onStatusUpdate: ((String) -> Unit)? = null,
         onStreamDelta: ((String) -> Unit)? = null
@@ -125,6 +126,7 @@ class ConciergeRemoteService(
         lng: Double?,
         language: String,
         idempotencyKey: String,
+        inputModality: String,
         accessTokenProvider: suspend () -> String?,
         onStatusUpdate: ((String) -> Unit)?,
         onStreamDelta: ((String) -> Unit)?
@@ -142,6 +144,7 @@ class ConciergeRemoteService(
             put("mode", "turn")
             put("message", message.trim().take(700))
             put("language", language)
+            put("input_modality", inputModality)
             put("idempotency_key", idempotencyKey)
             put("stream", useStream)
             if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
@@ -351,12 +354,21 @@ class ConciergeRemoteService(
             }
         }
         val confirm = obj.optJSONObject("confirmation")?.let { parseConfirmation(it) }
+        val navObj = obj.optJSONObject("navigation")
+        val navHint = navObj?.optClean("destination")?.let { dest ->
+            ConciergeNavigationHint(
+                destination = dest,
+                jobId = navObj.optClean("job_id"),
+                serviceTitle = navObj.optClean("service_title")
+            )
+        }
         return ConciergeCards(
             draft = draft,
             bookings = bookings,
             offers = offers,
             offersJobId = offersObj?.optClean("job_id"),
-            confirmation = confirm
+            confirmation = confirm,
+            navigation = navHint
         )
     }
 
