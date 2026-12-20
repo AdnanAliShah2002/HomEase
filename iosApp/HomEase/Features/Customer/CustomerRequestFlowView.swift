@@ -116,7 +116,18 @@ struct CustomerRequestFlowView: View {
                                 Button {
                                     selectedCategoryId = cat.id
                                     bookingType = cat.defaultBookingType
-                                    if serviceTitle.isEmpty { serviceTitle = cat.popularServices.first ?? cat.localizedName(.english) }
+                                    dispatchMode = cat.defaultBookingType == .instant ? .fastestAvailable : .compareOffers
+                                    let isPreviousDefaultTitle = ServiceCatalog.allCategories.contains {
+                                        serviceTitle == $0.popularServices.first || serviceTitle == $0.localizedName(.english)
+                                    }
+                                    if serviceTitle.isEmpty || isPreviousDefaultTitle {
+                                        serviceTitle = cat.popularServices.first ?? cat.localizedName(.english)
+                                    }
+                                    if cat.defaultBookingType == .diagnostic {
+                                        budgetText = "\(max(cat.defaultDiagnosticFeeRs, 300))"
+                                    } else if (Int(budgetText.filter(\.isNumber)) ?? 0) < cat.priceMin {
+                                        budgetText = "\(max(cat.priceMin, 500))"
+                                    }
                                 } label: {
                                     HStack(spacing: 6) {
                                         CategoryVectorEmblem(
@@ -193,6 +204,12 @@ struct CustomerRequestFlowView: View {
                             .foregroundStyle(HomEaseColors.pine)
 
                         HStack(spacing: 8) {
+                            datePresetChip(offsetDays: 0, title: Strings.copy(en: "Today", ur: "آج", viewModel.language))
+                            datePresetChip(offsetDays: 1, title: Strings.copy(en: "Tomorrow", ur: "کل", viewModel.language))
+                            datePresetChip(offsetDays: 2, title: Strings.copy(en: "+2 Days", ur: "پرسوں", viewModel.language))
+                        }
+
+                        HStack(spacing: 8) {
                             urgencyChip("urgent", Strings.copy(en: "Urgent", ur: "فوری", viewModel.language))
                             urgencyChip("standard", Strings.copy(en: "Standard", ur: "معمول", viewModel.language))
                             urgencyChip("flexible", Strings.copy(en: "Flexible", ur: "لچکدار", viewModel.language))
@@ -247,7 +264,17 @@ struct CustomerRequestFlowView: View {
                         HStack(spacing: 8) {
                             ForEach(BookingType.allCases) { type in
                                 let sel = bookingType == type
-                                Button { bookingType = type } label: {
+                                Button {
+                                    bookingType = type
+                                    if type == .instant {
+                                        dispatchMode = .fastestAvailable
+                                    } else if type == .customQuote {
+                                        dispatchMode = .compareOffers
+                                    } else if type == .diagnostic {
+                                        dispatchMode = .compareOffers
+                                        budgetText = "\(max(currentCategory.defaultDiagnosticFeeRs, 300))"
+                                    }
+                                } label: {
                                     Text(type.title(language: viewModel.language))
                                         .font(HomEaseFont.ui(12, weight: .bold, language: viewModel.language))
                                         .foregroundStyle(sel ? .white : HomEaseColors.ink)
@@ -264,20 +291,50 @@ struct CustomerRequestFlowView: View {
                             .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
                             .foregroundStyle(HomEaseColors.quiet)
 
-                        HStack {
-                            Text(bookingType == .diagnostic
-                                 ? Strings.copy(en: "Inspection / Starting Budget (PKR)", ur: "معائنہ / ابتدائی بجٹ (روپے)", viewModel.language)
-                                 : Strings.copy(en: "Your Budget (PKR)", ur: "آپ کا بجٹ (روپے)", viewModel.language))
-                                .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
-                            Spacer()
-                            TextField("1500", text: $budgetText)
-                                .keyboardType(.numberPad)
-                                .font(HomEaseFont.ui(16, weight: .bold))
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 110)
-                                .padding(10)
-                                .background(HomEaseColors.paper)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        if bookingType == .diagnostic {
+                            HStack {
+                                Text(Strings.copy(en: "Standard Diagnostic Visit Fee", ur: "معیاری معائنہ فیس", viewModel.language))
+                                    .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
+                                Spacer()
+                                Text("Rs \(max(currentCategory.defaultDiagnosticFeeRs, 300))")
+                                    .font(HomEaseFont.ui(16, weight: .extrabold))
+                                    .foregroundStyle(HomEaseColors.pine)
+                            }
+                            .padding(10)
+                            .background(HomEaseColors.paper)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        } else {
+                            HStack {
+                                Text(Strings.copy(en: "Your Budget (PKR)", ur: "آپ کا بجٹ (روپے)", viewModel.language))
+                                    .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
+                                Spacer()
+                                TextField("1500", text: $budgetText)
+                                    .keyboardType(.numberPad)
+                                    .font(HomEaseFont.ui(16, weight: .bold))
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 110)
+                                    .padding(10)
+                                    .background(HomEaseColors.paper)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+
+                            HStack(spacing: 8) {
+                                ForEach([200, 500, 1000], id: \.self) { step in
+                                    Button {
+                                        let current = Int(budgetText.filter(\.isNumber)) ?? 500
+                                        budgetText = "\(current + step)"
+                                    } label: {
+                                        Text("+Rs \(step)")
+                                            .font(HomEaseFont.ui(12, weight: .bold))
+                                            .foregroundStyle(HomEaseColors.pine)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(HomEaseColors.pineSoft)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                Spacer()
+                            }
                         }
 
                         Divider()
@@ -372,15 +429,32 @@ struct CustomerRequestFlowView: View {
                 }
 
                 if ranked.isEmpty {
-                    ConciergeCard {
-                        HStack(spacing: 12) {
-                            ProgressView().tint(HomEaseColors.pine)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(Strings.copy(en: "Waiting for specialist responses…", ur: "ماہرین کے جواب کا انتظار…", viewModel.language))
+                    if viewModel.dispatchedEligibleProviders == 0 {
+                        ConciergeCard(background: HomEaseColors.cedarAmberContainer, borderColor: HomEaseColors.cedarAmber.opacity(0.35)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(Strings.copy(en: "No specialists currently online nearby", ur: "فی الحال قریب کوئی ماہر آن لائن نہیں ہے", viewModel.language))
                                     .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
-                                Text(Strings.copy(en: "Checking live every few seconds.", ur: "ہر چند سیکنڈ بعد اپڈیٹ ہو رہا ہے۔", viewModel.language))
+                                    .foregroundStyle(HomEaseColors.ink)
+                                Text(Strings.copy(en: "Your request remains open so eligible technicians coming online can still respond, or you can cancel and adjust your timing.", ur: "آپ کی درخواست کھلی ہے، کوئی ماہر آن لائن ہوتے ہی جواب دے سکے گا یا آپ وقت تبدیل کر سکتے ہیں۔", viewModel.language))
                                     .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
                                     .foregroundStyle(HomEaseColors.quiet)
+                            }
+                        }
+                    } else {
+                        ConciergeCard {
+                            HStack(spacing: 12) {
+                                ProgressView().tint(HomEaseColors.pine)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Strings.copy(en: "Waiting for specialist responses…", ur: "ماہرین کے جواب کا انتظار…", viewModel.language))
+                                        .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                                    Text(
+                                        viewModel.dispatchedEligibleProviders.map { count in
+                                            Strings.copy(en: "Notified \(count) nearby verified specialist\(count == 1 ? "" : "s"). Checking live every few seconds.", ur: "\(count) قریبی ماہرین کو اطلاع بھیجی گئی ہے۔", viewModel.language)
+                                        } ?? Strings.copy(en: "Checking live every few seconds.", ur: "ہر چند سیکنڈ بعد اپڈیٹ ہو رہا ہے۔", viewModel.language)
+                                    )
+                                    .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
+                                    .foregroundStyle(HomEaseColors.quiet)
+                                }
                             }
                         }
                     }
@@ -531,12 +605,16 @@ struct CustomerRequestFlowView: View {
 
             Spacer()
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 SecondaryPillButton(title: Strings.copy(en: "Chat", ur: "چیٹ", viewModel.language), language: viewModel.language) {
                     dismiss()
                     viewModel.openChat(for: job)
                 }
-                PrimaryCTAButton(title: Strings.copy(en: "Track Visit", ur: "لائیو ٹریکنگ", viewModel.language), language: viewModel.language) {
+                SecondaryPillButton(title: Strings.copy(en: "Call", ur: "کال", viewModel.language), language: viewModel.language) {
+                    dismiss()
+                    viewModel.initiateVoiceCall(for: job)
+                }
+                PrimaryCTAButton(title: Strings.copy(en: "Track", ur: "لائیو ٹریکنگ", viewModel.language), language: viewModel.language) {
                     dismiss()
                     viewModel.customerTab = .activity
                 }
@@ -545,9 +623,39 @@ struct CustomerRequestFlowView: View {
         .padding(24)
     }
 
+    private func datePresetChip(offsetDays: Int, title: String) -> some View {
+        let iso = Self.karachiDateIso(offsetDays: offsetDays)
+        let sel = (selectedDateIso == iso) || (selectedDateIso == nil && offsetDays == 0)
+        return Button {
+            selectedDateIso = iso
+        } label: {
+            Text(title)
+                .font(HomEaseFont.ui(12, weight: .semibold, language: viewModel.language))
+                .foregroundStyle(sel ? .white : HomEaseColors.ink)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(sel ? HomEaseColors.pine : HomEaseColors.paper)
+                .clipShape(Capsule())
+        }
+    }
+
+    private static func karachiDateIso(offsetDays: Int) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Karachi") ?? .current
+        let target = cal.date(byAdding: .day, value: offsetDays, to: Date()) ?? Date()
+        let f = DateFormatter()
+        f.calendar = cal
+        f.timeZone = cal.timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: target)
+    }
+
     private func urgencyChip(_ value: String, _ title: String) -> some View {
         let sel = urgency == value
-        return Button { urgency = value } label: {
+        return Button {
+            urgency = value
+            scheduleFlexibility = value == "flexible" ? "flexible" : (value == "urgent" ? "immediate" : "same_day")
+        } label: {
             Text(title)
                 .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
                 .foregroundStyle(sel ? .white : HomEaseColors.ink)

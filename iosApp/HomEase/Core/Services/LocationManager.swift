@@ -33,6 +33,8 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     func requestPermissionIfNeeded() {
         if authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
+        } else if authorizationStatus == .authorizedWhenInUse {
+            manager.requestAlwaysAuthorization()
         }
     }
 

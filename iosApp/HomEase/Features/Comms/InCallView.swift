@@ -128,6 +128,7 @@ struct InCallView: View {
         switch voice.callState {
         case .connecting(_, _, let n, _, _): return n
         case .connected(_, _, let n, _, _, _, _, _, _): return n
+        case .ended: return voice.lastTargetName
         default: return "Participant"
         }
     }
@@ -136,6 +137,7 @@ struct InCallView: View {
         switch voice.callState {
         case .connecting(_, _, _, let r, _): return r
         case .connected(_, _, _, let r, _, _, _, _, _): return r
+        case .ended: return voice.lastTargetRole
         default: return "HomEase Call"
         }
     }
@@ -144,6 +146,7 @@ struct InCallView: View {
         switch voice.callState {
         case .connecting(_, _, _, _, let p): return p
         case .connected(_, _, _, _, let p, _, _, _, _): return p
+        case .ended: return voice.lastTargetPhone
         default: return ""
         }
     }

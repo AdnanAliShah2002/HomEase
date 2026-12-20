@@ -223,7 +223,6 @@ struct RepairQuoteReviewSheet: View {
         NavigationStack {
             let quoted = job.quotedRepairPriceRs ?? 0
             let diag = job.diagnosticFeeRs
-            let total = quoted + diag
 
             VStack(alignment: .leading, spacing: 20) {
                 Text(Strings.copy(en: "Ready to go ahead?", ur: "کیا مرمت شروع کی جائے؟", viewModel.language))
@@ -237,25 +236,19 @@ struct RepairQuoteReviewSheet: View {
                 ConciergeCard {
                     VStack(spacing: 12) {
                         HStack {
-                            Text(Strings.copy(en: "Diagnostic fee", ur: "معائنہ فیس", viewModel.language))
+                            Text(Strings.copy(en: "Inspection visit fee (separate)", ur: "معائنہ وزٹ فیس (الگ)", viewModel.language))
                                 .foregroundStyle(HomEaseColors.quiet)
                             Spacer()
                             Text("Rs \(diag)")
-                                .font(HomEaseFont.ui(15, weight: .bold))
-                        }
-                        HStack {
-                            Text(Strings.copy(en: "Repair quote", ur: "مرمت کی قیمت", viewModel.language))
+                                .font(HomEaseFont.ui(14, weight: .semibold))
                                 .foregroundStyle(HomEaseColors.quiet)
-                            Spacer()
-                            Text("Rs \(quoted)")
-                                .font(HomEaseFont.ui(15, weight: .bold))
                         }
                         Divider()
                         HStack {
-                            Text(Strings.copy(en: "Total authorized", ur: "کل رقم", viewModel.language))
+                            Text(Strings.copy(en: "Approved repair quote", ur: "منظور شدہ مرمت کی قیمت", viewModel.language))
                                 .font(HomEaseFont.ui(16, weight: .bold))
                             Spacer()
-                            Text("Rs \(total)")
+                            Text("Rs \(quoted)")
                                 .font(HomEaseFont.display(20, weight: .extrabold))
                                 .foregroundStyle(HomEaseColors.pine)
                         }

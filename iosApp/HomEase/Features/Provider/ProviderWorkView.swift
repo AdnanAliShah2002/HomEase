@@ -8,6 +8,8 @@ struct ProviderWorkView: View {
     @State private var quoteAmountText: String = ""
     @State private var cancelTargetJob: ServiceRequest?
     @State private var cancelReason: String = "Schedule conflict"
+    @State private var disputeCategory: String = "Issue during visit"
+    @State private var disputeDetails: String = ""
 
     private var isApproved: Bool {
         viewModel.currentUser?.status.isApproved == true
@@ -144,23 +146,69 @@ struct ProviderWorkView: View {
             }
             Button(Strings.get("back", viewModel.language), role: .cancel) { cancelTargetJob = nil }
         }
+        .alert(Strings.get("report_an_issue", viewModel.language), isPresented: Binding(
+            get: { viewModel.providerDisputeTarget != nil },
+            set: { if !$0 { viewModel.providerDisputeTarget = nil } }
+        )) {
+            TextField("Issue category", text: $disputeCategory)
+            TextField("Describe the issue", text: $disputeDetails)
+            Button(Strings.get("confirm", viewModel.language)) {
+                if let job = viewModel.providerDisputeTarget,
+                   !disputeDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Task {
+                        let res = await viewModel.reportDispute(jobId: job.id, role: .provider, category: disputeCategory, description: disputeDetails)
+                        if case .success = res {
+                            viewModel.providerActionNotice = Strings.copy(en: "Issue report submitted to operations.", ur: "شکایت انتظامیہ کو بھیج دی گئی۔", viewModel.language)
+                        }
+                        disputeDetails = ""
+                    }
+                }
+                viewModel.providerDisputeTarget = nil
+            }
+            Button(Strings.get("cancel", viewModel.language), role: .cancel) { viewModel.providerDisputeTarget = nil }
+        }
     }
 
     private var verificationGateCard: some View {
-        ConciergeCard(background: HomEaseColors.cedarAmberContainer, borderColor: HomEaseColors.cedarAmber.opacity(0.35)) {
+        let status = viewModel.currentUser?.status ?? .pending
+        let isRejected = status == .rejected
+        let isSuspended = status == .suspended
+        let bg = isRejected || isSuspended ? HomEaseColors.madderClayContainer : HomEaseColors.cedarAmberContainer
+        let border = isRejected || isSuspended ? HomEaseColors.madderClay.opacity(0.35) : HomEaseColors.cedarAmber.opacity(0.35)
+        let icon = isSuspended ? "exclamationmark.octagon.fill" : (isRejected ? "xmark.octagon.fill" : "clock.badge.exclamationmark")
+        let iconColor = isRejected || isSuspended ? HomEaseColors.madderClay : HomEaseColors.cedarAmber
+
+        return ConciergeCard(background: bg, borderColor: border) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    Image(systemName: "clock.badge.exclamationmark")
+                    Image(systemName: icon)
                         .font(.system(size: 24))
-                        .foregroundStyle(HomEaseColors.cedarAmber)
-                    Text(Strings.get("verification_under_review", viewModel.language))
-                        .font(HomEaseFont.ui(16, weight: .bold, language: viewModel.language))
-                        .foregroundStyle(HomEaseColors.ink)
+                        .foregroundStyle(iconColor)
+                    Text(
+                        isSuspended
+                            ? Strings.copy(en: "Account suspended", ur: "اکاؤنٹ معطل ہے", viewModel.language)
+                            : isRejected
+                                ? Strings.copy(en: "Application needs revision", ur: "درخواست میں تبدیلی درکار ہے", viewModel.language)
+                                : Strings.get("verification_under_review", viewModel.language)
+                    )
+                    .font(HomEaseFont.ui(16, weight: .bold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.ink)
                 }
 
-                Text(Strings.get("verification_under_review_desc", viewModel.language))
+                if let reason = viewModel.providerRejectionReason ?? viewModel.currentUser?.rejectionReason,
+                   !reason.isEmpty, (isRejected || isSuspended) {
+                    Text(reason)
+                        .font(HomEaseFont.ui(13.5, weight: .semibold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                } else {
+                    Text(
+                        isSuspended
+                            ? Strings.copy(en: "Your technician account is currently suspended. You cannot accept or bid on jobs.", ur: "آپ کا اکاؤنٹ فی الحال معطل ہے، آپ کام قبول نہیں کر سکتے۔", viewModel.language)
+                            : Strings.get("verification_under_review_desc", viewModel.language)
+                    )
                     .font(HomEaseFont.ui(13.5, weight: .medium, language: viewModel.language))
                     .foregroundStyle(HomEaseColors.quiet)
+                }
 
                 if let msg = viewModel.statusCheckMessage {
                     Text(msg)
@@ -168,10 +216,18 @@ struct ProviderWorkView: View {
                         .foregroundStyle(HomEaseColors.pine)
                 }
 
-                PrimaryCTAButton(
+                if isRejected {
+                    PrimaryCTAButton(
+                        title: Strings.copy(en: "Edit & Resubmit Application", ur: "تفصیلات درست کر کے دوبارہ جمع کروائیں", viewModel.language),
+                        language: viewModel.language
+                    ) {
+                        viewModel.beginProviderResubmission()
+                    }
+                }
+
+                SecondaryPillButton(
                     title: Strings.copy(en: "Refresh Approval Status", ur: "منظوری چیک کریں", viewModel.language),
-                    language: viewModel.language,
-                    isLoading: viewModel.isRefreshingStatus
+                    language: viewModel.language
                 ) {
                     viewModel.refreshAccountStatus()
                 }
@@ -246,7 +302,7 @@ struct ProviderWorkView: View {
                 )
 
                 // Progression Action
-                if let next = nextAction(for: job.status) {
+                if let next = nextAction(for: job) {
                     PrimaryCTAButton(
                         title: next.label,
                         language: viewModel.language,
@@ -254,9 +310,21 @@ struct ProviderWorkView: View {
                     ) {
                         Task { _ = await viewModel.providerAdvanceStatus(job: job, to: next.status) }
                     }
+                } else if job.bookingType == .diagnostic && job.status == .arrived && job.quoteApprovedAt == nil {
+                    Text(
+                        job.quotedRepairPriceRs == nil
+                            ? Strings.copy(en: "Submit your diagnostic repair quote below before starting repair work.", ur: "مرمت شروع کرنے سے پہلے نیچے کوٹیشن بھیجیں۔", viewModel.language)
+                            : Strings.copy(en: "Waiting for customer approval on Rs \(job.quotedRepairPriceRs!) repair quote.", ur: "گاہک کی جانب سے Rs \(job.quotedRepairPriceRs!) کوٹیشن کی منظوری کا انتظار ہے۔", viewModel.language)
+                    )
+                    .font(HomEaseFont.ui(13, weight: .semibold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.cedarAmber)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(HomEaseColors.cedarAmberContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
 
-                if job.bookingType == .diagnostic && (job.status == .arrived || job.status == .inProgress) {
+                if job.bookingType == .diagnostic && job.status == .arrived && job.quoteApprovedAt == nil {
                     SecondaryPillButton(
                         title: job.quotedRepairPriceRs == nil
                             ? Strings.copy(en: "Submit Diagnostic Quote", ur: "مرمت کی قیمت بھیجیں", viewModel.language)
@@ -278,9 +346,17 @@ struct ProviderWorkView: View {
                     }
                 }
 
-                if job.status == .accepted || job.status == .onTheWay {
-                    Button(Strings.get("cancel", viewModel.language)) {
-                        cancelTargetJob = job
+                HStack {
+                    if job.status == .accepted || job.status == .onTheWay {
+                        Button(Strings.get("cancel", viewModel.language)) {
+                            cancelTargetJob = job
+                        }
+                        .font(HomEaseFont.ui(12.5, weight: .semibold))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                    }
+                    Spacer()
+                    Button(Strings.get("report_an_issue", viewModel.language)) {
+                        viewModel.providerDisputeTarget = job
                     }
                     .font(HomEaseFont.ui(12.5, weight: .semibold))
                     .foregroundStyle(HomEaseColors.madderClay)
@@ -289,13 +365,16 @@ struct ProviderWorkView: View {
         }
     }
 
-    private func nextAction(for status: RequestStatus) -> (status: RequestStatus, label: String)? {
-        switch status {
+    private func nextAction(for job: ServiceRequest) -> (status: RequestStatus, label: String)? {
+        switch job.status {
         case .accepted:
             return (.onTheWay, Strings.copy(en: "Start Heading to Customer", ur: "روانہ ہوں", viewModel.language))
         case .onTheWay:
             return (.arrived, Strings.copy(en: "Mark Arrived at Site", ur: "مقام پر پہنچ گیا", viewModel.language))
         case .arrived:
+            if job.bookingType == .diagnostic && job.quoteApprovedAt == nil {
+                return nil
+            }
             return (.inProgress, Strings.copy(en: "Start Repair Work", ur: "کام شروع کریں", viewModel.language))
         case .inProgress:
             return (.awaitingCustomerConfirmation, Strings.copy(en: "Confirm Completion", ur: "کام مکمل قرار دیں", viewModel.language))
@@ -356,15 +435,27 @@ struct ProviderWorkView: View {
 
                                 HStack {
                                     BookingModelBadge(bookingType: job.bookingType, language: viewModel.language)
-                                    Text(job.dispatchMode.title(language: viewModel.language))
-                                        .font(HomEaseFont.ui(11.5, weight: .semibold))
-                                        .foregroundStyle(HomEaseColors.pine)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(HomEaseColors.pineSoft)
-                                        .clipShape(Capsule())
+                                    if let existingOffer = viewModel.providerOfferForJob(job.id) {
+                                        Text(Strings.copy(en: "Offer sent: Rs \(existingOffer.effectivePriceRs)", ur: "آفر: Rs \(existingOffer.effectivePriceRs)", viewModel.language))
+                                            .font(HomEaseFont.ui(11.5, weight: .bold))
+                                            .foregroundStyle(HomEaseColors.mossJade)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(HomEaseColors.mossJadeContainer)
+                                            .clipShape(Capsule())
+                                    } else {
+                                        Text(job.dispatchMode.title(language: viewModel.language))
+                                            .font(HomEaseFont.ui(11.5, weight: .semibold))
+                                            .foregroundStyle(HomEaseColors.pine)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(HomEaseColors.pineSoft)
+                                            .clipShape(Capsule())
+                                    }
                                     Spacer()
-                                    Text(Strings.copy(en: "Respond →", ur: "جواب دیں ←", viewModel.language))
+                                    Text(viewModel.providerOfferForJob(job.id) != nil
+                                         ? Strings.copy(en: "Revise / Withdraw", ur: "ترمیم / واپسی", viewModel.language)
+                                         : Strings.copy(en: "Respond →", ur: "جواب دیں ←", viewModel.language))
                                         .font(HomEaseFont.ui(12.5, weight: .bold))
                                         .foregroundStyle(HomEaseColors.peachText)
                                 }
@@ -461,7 +552,9 @@ struct ProviderJobRespondSheet: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
                                 PrimaryCTAButton(
-                                    title: Strings.copy(en: "Send Offer", ur: "پیشکش بھیجیں", viewModel.language),
+                                    title: viewModel.providerOfferForJob(job.id) != nil
+                                        ? Strings.copy(en: "Revise Offer", ur: "پیشکش اپڈیٹ کریں", viewModel.language)
+                                        : Strings.copy(en: "Send Offer", ur: "پیشکش بھیجیں", viewModel.language),
                                     language: viewModel.language,
                                     isLoading: viewModel.providerActionLoading
                                 ) {
@@ -476,6 +569,22 @@ struct ProviderJobRespondSheet: View {
                                         switch res {
                                         case .success: dismiss()
                                         case .failure(let err): errorMsg = err.localizedDescription
+                                        }
+                                    }
+                                }
+
+                                if let existingOffer = viewModel.providerOfferForJob(job.id) {
+                                    SecondaryPillButton(
+                                        title: Strings.copy(en: "Withdraw Offer", ur: "پیشکش واپس لیں", viewModel.language),
+                                        language: viewModel.language,
+                                        tint: HomEaseColors.madderClay
+                                    ) {
+                                        Task {
+                                            let res = await viewModel.withdrawProviderOffer(existingOffer)
+                                            switch res {
+                                            case .success: dismiss()
+                                            case .failure(let err): errorMsg = err.localizedDescription
+                                            }
                                         }
                                     }
                                 }
@@ -498,7 +607,15 @@ struct ProviderJobRespondSheet: View {
                 }
             }
             .onAppear {
-                counterPriceText = "\(job.budgetRs)"
+                if let existing = viewModel.providerOfferForJob(job.id) {
+                    counterPriceText = "\(existing.effectivePriceRs)"
+                    offerNote = existing.offerNote ?? ""
+                    if let avail = existing.proposedAvailability, !avail.isEmpty {
+                        availabilityNote = avail
+                    }
+                } else {
+                    counterPriceText = "\(job.budgetRs)"
+                }
             }
         }
     }

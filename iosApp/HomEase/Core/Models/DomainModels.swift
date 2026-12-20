@@ -14,11 +14,13 @@ enum AccountStatus: String, Codable {
     case active = "ACTIVE"
     case approved = "APPROVED"
     case rejected = "REJECTED"
+    case suspended = "SUSPENDED"
 
     init(rawServerValue: String?) {
         switch rawServerValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "approved", "active": self = .approved
         case "rejected": self = .rejected
+        case "suspended": self = .suspended
         default: self = .pending
         }
     }
@@ -100,8 +102,8 @@ enum BookingType: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .instant:
             return Strings.copy(
-                en: "Standardized visit & rate. Nearby specialists accept directly or propose an adjusted fee.",
-                ur: "معیاری وزٹ اور ریٹ۔ قریبی ماہرین براہ راست قبول یا مناسب پیشکش بھیج سکتے ہیں۔",
+                en: "Standardized visit & rate. First nearby verified specialist claims immediately.",
+                ur: "معیاری وزٹ اور ریٹ۔ پہلا قریبی تصدیق شدہ ماہر فوری بکنگ قبول کرے گا۔",
                 language
             )
         case .diagnostic:
@@ -169,18 +171,26 @@ struct ServiceCategoryItem: Identifiable, Hashable {
     let isActive: Bool
     let defaultBookingType: BookingType
     let defaultDiagnosticFeeRs: Int
+    var displayTitle: String? = nil
+    var displayDescription: String? = nil
 
     func localizedName(_ language: AppLanguage) -> String {
-        Strings.get(nameKey, language)
+        if language == .english, let displayTitle, !displayTitle.isEmpty {
+            return displayTitle
+        }
+        return Strings.get(nameKey, language)
     }
 
     func localizedDesc(_ language: AppLanguage) -> String {
-        Strings.get(descKey, language)
+        if language == .english, let displayDescription, !displayDescription.isEmpty {
+            return displayDescription
+        }
+        return Strings.get(descKey, language)
     }
 }
 
 enum ServiceCatalog {
-    static let categories: [ServiceCategoryItem] = [
+    static let defaultCategories: [ServiceCategoryItem] = [
         ServiceCategoryItem(
             id: "plumbing",
             nameKey: "cat_plumbing",
@@ -234,6 +244,14 @@ enum ServiceCatalog {
             defaultDiagnosticFeeRs: 400
         )
     ]
+
+    static var categories: [ServiceCategoryItem] = defaultCategories
+
+    static func applyRemoteCategories(_ items: [ServiceCategoryItem]) {
+        let active = items.filter { $0.isActive }
+        guard !active.isEmpty else { return }
+        categories = active
+    }
 
     static let legacyCategories: [ServiceCategoryItem] = [
         ServiceCategoryItem(id: "dry_cleaning", nameKey: "cat_dry_cleaning", descKey: "cat_dry_cleaning", popularServices: [], priceMin: 40, priceMax: 150, priceBasis: "legacy", isEstimateOnly: false, isActive: false, defaultBookingType: .customQuote, defaultDiagnosticFeeRs: 0),
@@ -310,6 +328,7 @@ struct UserProfile: Codable, Equatable {
     var lng: Double?
     var availabilityWindow: String = "all_day"
     var notificationPreference: String = "whatsapp"
+    var rejectionReason: String? = nil
 }
 
 struct ServiceRequest: Identifiable, Codable, Equatable {
@@ -436,4 +455,45 @@ struct MobileAppTheme: Equatable {
     let accentHex: String
     let backgroundHex: String
     let textHex: String
+}
+
+struct NotificationDispatchResult: Equatable {
+    let eligibleProviders: Int
+    let dispatchedCount: Int
+    let deduplicated: Bool
+}
+
+enum ProviderValidationRules {
+    static func digitsOnly(_ input: String) -> String {
+        String(input.filter(\.isNumber))
+    }
+
+    static func formatCNIC(_ input: String) -> String {
+        let digits = String(digitsOnly(input).prefix(13))
+        var result = ""
+        for (idx, ch) in digits.enumerated() {
+            if idx == 5 || idx == 12 { result.append("-") }
+            result.append(ch)
+        }
+        return result
+    }
+
+    static func isValidCNIC(_ input: String) -> Bool {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.range(of: #"^\d{5}-\d{7}-\d$"#, options: .regularExpression) != nil
+    }
+
+    static func isAdultDOB(_ dob: Date, now: Date = Date()) -> Bool {
+        guard let age = Calendar(identifier: .gregorian).dateComponents([.year], from: dob, to: now).year else {
+            return false
+        }
+        return age >= 18
+    }
+
+    static func isValidPayoutAccount(method: String, account: String) -> Bool {
+        let normalized = method.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "cash" || normalized.isEmpty { return true }
+        let digits = digitsOnly(account)
+        return digits.count >= 10 && digits.count <= 13
+    }
 }

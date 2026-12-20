@@ -634,28 +634,29 @@ final class HomEaseSupabaseClient {
         }
     }
 
-    func uploadDocument(imageData: Data?, folder: String, phone: String) async -> String? {
-        guard let imageData, !imageData.isEmpty,
-              let userId = getSession()?.userId, UUID(uuidString: userId) != nil else {
-            return nil
+    func uploadDocument(imageData: Data?, folder: String, phone: String) async throws -> String {
+        guard let imageData, !imageData.isEmpty else {
+            throw HomEaseAPIError.validation("Missing document image for \(folder).")
+        }
+        guard let userId = getSession()?.userId, UUID(uuidString: userId) != nil else {
+            throw HomEaseAPIError.sessionExpired("Please sign in before uploading documents.")
         }
         let sanitized = phone.replacingOccurrences(of: "+", with: "").replacingOccurrences(of: " ", with: "")
         let fileName = "\(userId)/\(folder)/\(sanitized)_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(6)).jpg"
         let uploadURL = "\(HomEaseConfig.supabaseURL)/storage/v1/object/\(HomEaseConfig.providerDocumentsBucket)/\(fileName)"
-        do {
-            let (_, http) = try await executeAuthenticated(
-                method: "POST",
-                urlString: uploadURL,
-                body: imageData,
-                extraHeaders: ["Content-Type": "image/jpeg"]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: uploadURL,
+            body: imageData,
+            extraHeaders: ["Content-Type": "image/jpeg"]
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(
+                http.statusCode,
+                Self.parseErrorMessage(data: data, fallback: "Document upload failed for \(folder) (HTTP \(http.statusCode)).")
             )
-            if (200...299).contains(http.statusCode) {
-                return "\(HomEaseConfig.supabaseURL)/storage/v1/object/authenticated/\(HomEaseConfig.providerDocumentsBucket)/\(fileName)"
-            }
-            return nil
-        } catch {
-            return nil
         }
+        return "\(HomEaseConfig.supabaseURL)/storage/v1/object/authenticated/\(HomEaseConfig.providerDocumentsBucket)/\(fileName)"
     }
 
     func submitProviderRegistration(
@@ -668,13 +669,50 @@ final class HomEaseSupabaseClient {
         guard let userId = getSession()?.userId, UUID(uuidString: userId) != nil else {
             throw HomEaseAPIError.sessionExpired("Please sign in before submitting provider registration.")
         }
-        let formattedPhone = Self.normalizePhone(provider.phone)
-        let profileURL = await uploadDocument(imageData: profilePhotoData, folder: "avatars", phone: formattedPhone) ?? provider.profilePhotoURL ?? ""
-        let cnicFrontURL = await uploadDocument(imageData: cnicFrontData, folder: "cnic_front", phone: formattedPhone) ?? provider.cnicFrontURL ?? ""
-        let cnicBackURL = await uploadDocument(imageData: cnicBackData, folder: "cnic_back", phone: formattedPhone) ?? provider.cnicBackURL ?? ""
-        let businessURL = await uploadDocument(imageData: businessPhotoData, folder: "business", phone: formattedPhone) ?? provider.businessPhotoURL ?? ""
+        guard ProviderValidationRules.isValidCNIC(provider.cnicNumber) else {
+            throw HomEaseAPIError.validation("Enter a valid 13-digit CNIC (XXXXX-XXXXXXX-X).")
+        }
+        guard ProviderValidationRules.isValidPayoutAccount(method: provider.payoutMethod, account: provider.payoutAccountNumber) else {
+            throw HomEaseAPIError.validation("Enter a valid \(provider.payoutMethod) account number.")
+        }
 
-        let payload: [String: Any] = [
+        let formattedPhone = Self.normalizePhone(provider.phone)
+        let profileURL: String
+        if let profilePhotoData {
+            profileURL = try await uploadDocument(imageData: profilePhotoData, folder: "avatars", phone: formattedPhone)
+        } else if let existing = Self.cleanString(provider.profilePhotoURL), !existing.isEmpty {
+            profileURL = existing
+        } else {
+            throw HomEaseAPIError.validation("Profile photo is required.")
+        }
+
+        let cnicFrontURL: String
+        if let cnicFrontData {
+            cnicFrontURL = try await uploadDocument(imageData: cnicFrontData, folder: "cnic_front", phone: formattedPhone)
+        } else if let existing = Self.cleanString(provider.cnicFrontURL), !existing.isEmpty {
+            cnicFrontURL = existing
+        } else {
+            throw HomEaseAPIError.validation("CNIC front photo is required.")
+        }
+
+        let cnicBackURL: String
+        if let cnicBackData {
+            cnicBackURL = try await uploadDocument(imageData: cnicBackData, folder: "cnic_back", phone: formattedPhone)
+        } else if let existing = Self.cleanString(provider.cnicBackURL), !existing.isEmpty {
+            cnicBackURL = existing
+        } else {
+            throw HomEaseAPIError.validation("CNIC back photo is required.")
+        }
+
+        let businessURL: String
+        if let businessPhotoData {
+            businessURL = try await uploadDocument(imageData: businessPhotoData, folder: "business", phone: formattedPhone)
+        } else {
+            businessURL = Self.cleanString(provider.businessPhotoURL) ?? ""
+        }
+
+        let clampedRadius = min(max(provider.serviceRadiusKm, 2), 40)
+        var payload: [String: Any] = [
             "id": userId,
             "phone": formattedPhone,
             "full_name": provider.name,
@@ -688,7 +726,7 @@ final class HomEaseSupabaseClient {
             "service_categories": provider.categories,
             "years_of_experience": provider.yearsExperience,
             "service_area": provider.cityArea,
-            "service_radius_km": provider.serviceRadiusKm,
+            "service_radius_km": clampedRadius,
             "business_name": provider.shopName,
             "business_photo_url": businessURL,
             "bio": provider.bio,
@@ -700,6 +738,8 @@ final class HomEaseSupabaseClient {
             "is_online": false,
             "consent_agreed": provider.consentAgreed
         ]
+        if let lat = provider.lat, !lat.isNaN { payload["last_lat"] = lat }
+        if let lng = provider.lng, !lng.isNaN { payload["last_lng"] = lng }
 
         let (data, http) = try await executeAuthenticated(
             method: "POST",
@@ -715,6 +755,92 @@ final class HomEaseSupabaseClient {
         try? await upsertUser(UserProfile(id: userId, phone: formattedPhone, role: .provider, name: provider.name, cityArea: provider.cityArea))
     }
 
+    func resubmitProviderApplication(
+        provider: UserProfile,
+        profilePhotoData: Data? = nil,
+        cnicFrontData: Data? = nil,
+        cnicBackData: Data? = nil,
+        businessPhotoData: Data? = nil
+    ) async throws {
+        guard getSession()?.userId != nil else {
+            throw HomEaseAPIError.sessionExpired("Please sign in before resubmitting your application.")
+        }
+        guard ProviderValidationRules.isValidCNIC(provider.cnicNumber) else {
+            throw HomEaseAPIError.validation("Enter a valid 13-digit CNIC (XXXXX-XXXXXXX-X).")
+        }
+        guard ProviderValidationRules.isValidPayoutAccount(method: provider.payoutMethod, account: provider.payoutAccountNumber) else {
+            throw HomEaseAPIError.validation("Enter a valid \(provider.payoutMethod) account number.")
+        }
+
+        let formattedPhone = Self.normalizePhone(provider.phone)
+        let profileURL: String
+        if let profilePhotoData {
+            profileURL = try await uploadDocument(imageData: profilePhotoData, folder: "avatars", phone: formattedPhone)
+        } else if let existing = Self.cleanString(provider.profilePhotoURL), !existing.isEmpty {
+            profileURL = existing
+        } else {
+            throw HomEaseAPIError.validation("Profile photo is required.")
+        }
+
+        let cnicFrontURL: String
+        if let cnicFrontData {
+            cnicFrontURL = try await uploadDocument(imageData: cnicFrontData, folder: "cnic_front", phone: formattedPhone)
+        } else if let existing = Self.cleanString(provider.cnicFrontURL), !existing.isEmpty {
+            cnicFrontURL = existing
+        } else {
+            throw HomEaseAPIError.validation("CNIC front photo is required.")
+        }
+
+        let cnicBackURL: String
+        if let cnicBackData {
+            cnicBackURL = try await uploadDocument(imageData: cnicBackData, folder: "cnic_back", phone: formattedPhone)
+        } else if let existing = Self.cleanString(provider.cnicBackURL), !existing.isEmpty {
+            cnicBackURL = existing
+        } else {
+            throw HomEaseAPIError.validation("CNIC back photo is required.")
+        }
+
+        let businessURL: String
+        if let businessPhotoData {
+            businessURL = try await uploadDocument(imageData: businessPhotoData, folder: "business", phone: formattedPhone)
+        } else {
+            businessURL = Self.cleanString(provider.businessPhotoURL) ?? ""
+        }
+
+        let clampedRadius = min(max(provider.serviceRadiusKm, 2), 40)
+        let payload: [String: Any] = [
+            "p_full_name": provider.name,
+            "p_profile_photo_url": profileURL,
+            "p_cnic_number": provider.cnicNumber,
+            "p_cnic_front_url": cnicFrontURL,
+            "p_cnic_back_url": cnicBackURL,
+            "p_date_of_birth": provider.dateOfBirth,
+            "p_home_address": provider.homeAddress,
+            "p_city_area": provider.cityArea,
+            "p_service_categories": provider.categories,
+            "p_years_of_experience": provider.yearsExperience,
+            "p_service_radius_km": clampedRadius,
+            "p_business_name": provider.shopName,
+            "p_business_photo_url": businessURL,
+            "p_bio": provider.bio,
+            "p_reference_name": provider.referenceName,
+            "p_reference_phone": provider.referencePhone,
+            "p_payout_method": provider.payoutMethod,
+            "p_payout_account_number": provider.payoutAccountNumber,
+            "p_consent_agreed": provider.consentAgreed
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/resubmit_provider_application",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Self.cleanString(json["id"]) != nil else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to resubmit provider application."))
+        }
+    }
+
     func updateProviderRemoteProfile(
         phone: String,
         name: String,
@@ -727,15 +853,24 @@ final class HomEaseSupabaseClient {
         payoutMethod: String,
         payoutAccountNumber: String
     ) async throws {
+        guard ProviderValidationRules.isValidPayoutAccount(method: payoutMethod, account: payoutAccountNumber) else {
+            throw HomEaseAPIError.validation("Enter a valid \(payoutMethod) account number.")
+        }
+        let clampedRadius = min(max(serviceRadiusKm, 2), 40)
         let formattedPhone = Self.normalizePhone(phone)
-        let encoded = Self.encodeQuery(formattedPhone)
+        let filter: String
+        if let userId = getSession()?.userId, UUID(uuidString: userId) != nil {
+            filter = "id=eq.\(userId)"
+        } else {
+            filter = "phone=eq.\(Self.encodeQuery(formattedPhone))"
+        }
         let payload: [String: Any] = [
             "full_name": name,
             "city_area": cityArea,
             "service_area": cityArea,
             "service_categories": categories,
             "years_of_experience": yearsExperience,
-            "service_radius_km": serviceRadiusKm,
+            "service_radius_km": clampedRadius,
             "bio": bio,
             "business_name": shopName,
             "payout_method": payoutMethod,
@@ -744,10 +879,13 @@ final class HomEaseSupabaseClient {
         ]
         let (data, http) = try await executeAuthenticated(
             method: "PATCH",
-            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/service_providers?phone=eq.\(encoded)",
-            body: payload
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/service_providers?\(filter)",
+            body: payload,
+            extraHeaders: ["Prefer": "return=representation"]
         )
-        guard (200...299).contains(http.statusCode) else {
+        guard (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !arr.isEmpty else {
             throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to update provider profile."))
         }
     }
@@ -785,7 +923,30 @@ final class HomEaseSupabaseClient {
             throw HomEaseAPIError.httpError(http.statusCode, "Failed to load customer bookings (HTTP \(http.statusCode)).")
         }
         let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
-        return arr.compactMap(Self.parseJob)
+        var jobs = arr.compactMap(Self.parseJob)
+
+        if let (rData, rHttp) = try? await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_ratings?customer_id=eq.\(customerId)&select=job_id,rating,comment"
+        ), (200...299).contains(rHttp.statusCode),
+           let ratingsArr = try? JSONSerialization.jsonObject(with: rData) as? [[String: Any]] {
+            var ratingMap: [String: (Int, String?)] = [:]
+            for item in ratingsArr {
+                if let jid = Self.cleanString(item["job_id"]) {
+                    let stars = item["rating"] as? Int ?? Int((item["rating"] as? Double) ?? 0)
+                    if stars > 0 {
+                        ratingMap[jid] = (stars, Self.cleanString(item["comment"]))
+                    }
+                }
+            }
+            for idx in jobs.indices {
+                if let entry = ratingMap[jobs[idx].id] {
+                    jobs[idx].ratingGiven = entry.0
+                    jobs[idx].ratingComment = entry.1
+                }
+            }
+        }
+        return jobs
     }
 
     func getProviderAssignedJobs(providerId: String) async throws -> [ServiceRequest] {
@@ -979,6 +1140,77 @@ final class HomEaseSupabaseClient {
         return arr.compactMap(Self.parseOffer)
     }
 
+    func getProviderSubmittedOffers(providerId: String) async throws -> [JobOffer] {
+        guard UUID(uuidString: providerId) != nil else { return [] }
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_offers?provider_id=eq.\(providerId)&select=*&order=created_at.desc"
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, "Failed to load submitted offers.")
+        }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.compactMap(Self.parseOffer)
+    }
+
+    func fetchServiceCategories() async throws -> [ServiceCategoryItem] {
+        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/rest/v1/service_categories?is_active=eq.true&select=*&order=display_order.asc") else {
+            return ServiceCatalog.defaultCategories
+        }
+        let (data, http) = try await performRequest(
+            method: "GET",
+            url: url,
+            token: HomEaseConfig.supabaseAnonKey,
+            body: nil,
+            extraHeaders: [:],
+            timeoutInterval: 8.0
+        )
+        guard (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return ServiceCatalog.defaultCategories
+        }
+        let mapped: [ServiceCategoryItem] = arr.compactMap { row in
+            guard let id = Self.cleanString(row["id"]) else { return nil }
+            let template = ServiceCatalog.findCategory(id)
+            return ServiceCategoryItem(
+                id: id,
+                nameKey: template?.nameKey ?? id,
+                descKey: template?.descKey ?? id,
+                popularServices: template?.popularServices ?? [],
+                priceMin: row["base_price_min_rs"] as? Int ?? template?.priceMin ?? 300,
+                priceMax: row["base_price_max_rs"] as? Int ?? template?.priceMax ?? 2000,
+                priceBasis: Self.cleanString(row["price_unit"]) ?? template?.priceBasis ?? "per visit",
+                isEstimateOnly: row["is_estimate_only"] as? Bool ?? template?.isEstimateOnly ?? true,
+                isActive: row["is_active"] as? Bool ?? true,
+                defaultBookingType: BookingType(wireValue: Self.cleanString(row["default_booking_type"])),
+                defaultDiagnosticFeeRs: row["default_diagnostic_fee_rs"] as? Int ?? template?.defaultDiagnosticFeeRs ?? 300,
+                displayTitle: Self.cleanString(row["title_en"]),
+                displayDescription: Self.cleanString(row["description"])
+            )
+        }
+        return mapped.isEmpty ? ServiceCatalog.defaultCategories : mapped
+    }
+
+    func dispatchNotificationEvent(jobId: String, event: String, targetUserId: String? = nil) async -> NotificationDispatchResult? {
+        var payload: [String: Any] = ["jobId": jobId, "event": event]
+        if let targetUserId, !targetUserId.isEmpty {
+            payload["targetUserId"] = targetUserId
+        }
+        guard let (data, http) = try? await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/functions/v1/notify-job-event",
+            body: payload
+        ), (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return NotificationDispatchResult(
+            eligibleProviders: json["eligibleProviders"] as? Int ?? 0,
+            dispatchedCount: json["dispatched"] as? Int ?? 0,
+            deduplicated: json["deduplicated"] as? Bool ?? false
+        )
+    }
+
     func acceptJobOffer(
         jobId: String,
         offer: JobOffer
@@ -1039,9 +1271,12 @@ final class HomEaseSupabaseClient {
         let (data, http) = try await executeAuthenticated(
             method: "PATCH",
             urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?id=eq.\(jobId)",
-            body: payload
+            body: payload,
+            extraHeaders: ["Prefer": "return=representation"]
         )
-        guard (200...299).contains(http.statusCode) else {
+        guard (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !arr.isEmpty else {
             throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to update job status."))
         }
     }
@@ -1058,9 +1293,12 @@ final class HomEaseSupabaseClient {
         let (data, http) = try await executeAuthenticated(
             method: "PATCH",
             urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?id=eq.\(jobId)",
-            body: payload
+            body: payload,
+            extraHeaders: ["Prefer": "return=representation"]
         )
-        guard (200...299).contains(http.statusCode) else {
+        guard (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !arr.isEmpty else {
             throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to cancel job."))
         }
     }

@@ -48,6 +48,10 @@ final class AgoraVoiceManager: NSObject, ObservableObject {
     private var isIncomingSession = false
     private var remoteUserAccepted = false
 
+    @Published private(set) var lastTargetName: String = "Participant"
+    @Published private(set) var lastTargetRole: String = "HomEase Call"
+    @Published private(set) var lastTargetPhone: String = ""
+
     private override init() {
         super.init()
     }
@@ -82,6 +86,9 @@ final class AgoraVoiceManager: NSObject, ObservableObject {
         isIncomingSession = isIncoming
         remoteUserAccepted = false
         callStartDate = Date()
+        lastTargetName = targetName
+        lastTargetRole = targetRole
+        lastTargetPhone = targetPhone
 
         callState = .connecting(
             jobId: jobId,
@@ -318,6 +325,7 @@ extension AgoraVoiceManager: AgoraRtcEngineDelegate {
 
     nonisolated func rtcEngine(_ engine: AgoraRtcEngineKit, didJoinedOfUid uid: UInt, elapsed: Int) {
         Task { @MainActor in
+            self.remoteUserAccepted = true
             self.connectionTimeoutTask?.cancel()
             self.ringingTimeoutTask?.cancel()
             if case .connected(let j, let c, let n, let r, let p, _, let m, let s, false) = self.callState {

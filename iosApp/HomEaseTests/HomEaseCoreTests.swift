@@ -195,4 +195,48 @@ final class HomEaseCoreTests: XCTestCase {
         XCTAssertEqual(reused.category, .validation)
         XCTAssertFalse(reused.localizedMessage(.english).localizedCaseInsensitiveContains("otpcom"))
     }
+
+    func testProviderOnboardingValidationRules() {
+        XCTAssertEqual(ProviderValidationRules.formatCNIC("3520212345671"), "35202-1234567-1")
+        XCTAssertTrue(ProviderValidationRules.isValidCNIC("35202-1234567-1"))
+        XCTAssertFalse(ProviderValidationRules.isValidCNIC("35202-12345-1"))
+
+        let minorDob = Calendar(identifier: .gregorian).date(byAdding: .year, value: -16, to: Date())!
+        let adultDob = Calendar(identifier: .gregorian).date(byAdding: .year, value: -24, to: Date())!
+        XCTAssertFalse(ProviderValidationRules.isAdultDOB(minorDob))
+        XCTAssertTrue(ProviderValidationRules.isAdultDOB(adultDob))
+
+        XCTAssertTrue(ProviderValidationRules.isValidPayoutAccount(method: "Cash", account: ""))
+        XCTAssertFalse(ProviderValidationRules.isValidPayoutAccount(method: "JazzCash", account: "03001"))
+        XCTAssertTrue(ProviderValidationRules.isValidPayoutAccount(method: "JazzCash", account: "03001234567"))
+        XCTAssertTrue(ProviderValidationRules.isValidPayoutAccount(method: "EasyPaisa", account: "0345-1234567"))
+    }
+
+    func testAccountStatusSuspendedAndRemoteCatalogApplication() {
+        XCTAssertEqual(AccountStatus(rawServerValue: "suspended"), .suspended)
+        XCTAssertFalse(AccountStatus.suspended.isApproved)
+        XCTAssertTrue(AccountStatus(rawServerValue: "approved").isApproved)
+        XCTAssertTrue(AccountStatus(rawServerValue: "active").isApproved)
+
+        let customCat = ServiceCategoryItem(
+            id: "plumbing",
+            nameKey: "cat_plumbing",
+            descKey: "cat_plumbing_desc",
+            popularServices: ["Leak Fix"],
+            priceMin: 350,
+            priceMax: 2200,
+            priceBasis: "per visit",
+            isEstimateOnly: true,
+            isActive: true,
+            defaultBookingType: .customQuote,
+            defaultDiagnosticFeeRs: 350,
+            displayTitle: "Plumbing & Water"
+        )
+        ServiceCatalog.applyRemoteCategories([customCat])
+        XCTAssertEqual(ServiceCatalog.categories.count, 1)
+        XCTAssertEqual(ServiceCatalog.categories.first?.priceMin, 350)
+        // Restore defaults for other tests
+        ServiceCatalog.applyRemoteCategories(ServiceCatalog.defaultCategories)
+        XCTAssertEqual(ServiceCatalog.categories.count, 4)
+    }
 }

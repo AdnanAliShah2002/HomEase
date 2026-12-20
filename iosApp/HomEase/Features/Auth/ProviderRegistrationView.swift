@@ -7,9 +7,12 @@ struct ProviderRegistrationView: View {
     @State private var step: Int = 0
     @State private var fullName: String = ""
     @State private var cnicNumber: String = ""
-    @State private var dateOfBirth: String = ""
+    @State private var dobDate: Date = Calendar(identifier: .gregorian).date(byAdding: .year, value: -25, to: Date()) ?? Date()
     @State private var homeAddress: String = ""
     @State private var cityArea: String = "Lahore - Gulberg"
+    @State private var homeLat: Double?
+    @State private var homeLng: Double?
+    @State private var isShowingLocationPicker: Bool = false
 
     @State private var selectedCategories: Set<String> = ["plumbing"]
     @State private var yearsExperience: String = "3"
@@ -27,12 +30,15 @@ struct ProviderRegistrationView: View {
     @State private var cnicFrontItem: PhotosPickerItem?
     @State private var cnicBackItem: PhotosPickerItem?
     @State private var profilePhotoItem: PhotosPickerItem?
+    @State private var businessPhotoItem: PhotosPickerItem?
     @State private var cnicFrontData: Data?
     @State private var cnicBackData: Data?
     @State private var profilePhotoData: Data?
+    @State private var businessPhotoData: Data?
 
     @State private var isSubmitting: Bool = false
     @State private var errorMsg: String?
+    @State private var didPrefill: Bool = false
 
     private let areas = [
         "Lahore - Gulberg", "Lahore - DHA", "Lahore - Model Town",
@@ -65,6 +71,18 @@ struct ProviderRegistrationView: View {
                 Text(Strings.get("provider_reg_title", viewModel.language))
                     .font(HomEaseFont.display(22, weight: .extrabold, language: viewModel.language))
                     .foregroundStyle(HomEaseColors.ink)
+
+                if viewModel.isProviderResubmission || viewModel.currentUser?.status == .rejected,
+                   let reason = viewModel.providerRejectionReason ?? viewModel.currentUser?.rejectionReason,
+                   !reason.isEmpty {
+                    Text(Strings.copy(en: "Revision requested: \(reason)", ur: "درخواست میں تبدیلی: \(reason)", viewModel.language))
+                        .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HomEaseColors.madderClayContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
 
                 ConciergeHorizontalProgress(currentStep: step, totalSteps: 4)
             }
@@ -111,7 +129,7 @@ struct ProviderRegistrationView: View {
                         title: Strings.get("submit_verification", viewModel.language),
                         language: viewModel.language,
                         isLoading: isSubmitting,
-                        isDisabled: !consentAgreed
+                        isDisabled: !canAdvanceCurrentStep || !consentAgreed
                     ) {
                         submit()
                     }
@@ -121,6 +139,21 @@ struct ProviderRegistrationView: View {
             .background(HomEaseColors.card)
         }
         .background(HomEaseColors.paper.ignoresSafeArea())
+        .onAppear(perform: prefillExistingIfNeeded)
+        .sheet(isPresented: $isShowingLocationPicker) {
+            LocationPickerSheet(
+                language: viewModel.language,
+                initialAddress: homeAddress,
+                initialArea: cityArea,
+                initialLat: homeLat,
+                initialLng: homeLng
+            ) { area, address, lat, lng in
+                cityArea = area
+                homeAddress = address
+                homeLat = lat
+                homeLng = lng
+            }
+        }
         .onChange(of: cnicFrontItem) { _, item in
             Task { cnicFrontData = try? await item?.loadTransferable(type: Data.self) }
         }
@@ -130,18 +163,77 @@ struct ProviderRegistrationView: View {
         .onChange(of: profilePhotoItem) { _, item in
             Task { profilePhotoData = try? await item?.loadTransferable(type: Data.self) }
         }
+        .onChange(of: businessPhotoItem) { _, item in
+            Task { businessPhotoData = try? await item?.loadTransferable(type: Data.self) }
+        }
+    }
+
+    private var hasProfilePhoto: Bool {
+        profilePhotoData != nil || !(viewModel.currentUser?.profilePhotoURL ?? "").isEmpty
+    }
+
+    private var hasCnicFront: Bool {
+        cnicFrontData != nil || !(viewModel.currentUser?.cnicFrontURL ?? "").isEmpty
+    }
+
+    private var hasCnicBack: Bool {
+        cnicBackData != nil || !(viewModel.currentUser?.cnicBackURL ?? "").isEmpty
+    }
+
+    private var hasBusinessPhoto: Bool {
+        businessPhotoData != nil || !(viewModel.currentUser?.businessPhotoURL ?? "").isEmpty
     }
 
     private var canAdvanceCurrentStep: Bool {
         switch step {
         case 0:
             return fullName.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 &&
-                cnicNumber.filter(\.isNumber).count >= 13
+                ProviderValidationRules.isValidCNIC(cnicNumber) &&
+                ProviderValidationRules.isAdultDOB(dobDate) &&
+                homeAddress.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
         case 1:
-            return !selectedCategories.isEmpty
+            let expNum = Int(yearsExperience.trimmingCharacters(in: .whitespacesAndNewlines))
+            return !selectedCategories.isEmpty && (expNum ?? -1) >= 0 && (2...40).contains(Int(serviceRadiusKm))
+        case 2:
+            return hasProfilePhoto && hasCnicFront && hasCnicBack
         default:
-            return true
+            return ProviderValidationRules.isValidPayoutAccount(method: payoutMethod, account: payoutAccountNumber) && consentAgreed
         }
+    }
+
+    private var formattedDobString: String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: dobDate)
+    }
+
+    private func prefillExistingIfNeeded() {
+        guard !didPrefill else { return }
+        didPrefill = true
+        guard let existing = viewModel.currentUser, viewModel.isProviderResubmission || existing.status == .rejected else { return }
+        if !existing.name.isEmpty { fullName = existing.name }
+        if !existing.cnicNumber.isEmpty { cnicNumber = ProviderValidationRules.formatCNIC(existing.cnicNumber) }
+        if !existing.dateOfBirth.isEmpty {
+            let f = DateFormatter()
+            f.calendar = Calendar(identifier: .gregorian)
+            f.dateFormat = "yyyy-MM-dd"
+            if let parsed = f.date(from: existing.dateOfBirth) { dobDate = parsed }
+        }
+        if !existing.cityArea.isEmpty { cityArea = existing.cityArea }
+        if !existing.homeAddress.isEmpty { homeAddress = existing.homeAddress }
+        if !existing.categories.isEmpty { selectedCategories = Set(existing.categories) }
+        if !existing.yearsExperience.isEmpty { yearsExperience = existing.yearsExperience }
+        serviceRadiusKm = Double(min(max(existing.serviceRadiusKm, 2), 40))
+        shopName = existing.shopName
+        bio = existing.bio
+        referenceName = existing.referenceName
+        referencePhone = existing.referencePhone
+        if !existing.payoutMethod.isEmpty { payoutMethod = existing.payoutMethod }
+        payoutAccountNumber = existing.payoutAccountNumber
+        consentAgreed = existing.consentAgreed
+        homeLat = existing.lat
+        homeLng = existing.lng
     }
 
     private var stepPersonal: some View {
@@ -151,8 +243,39 @@ struct ProviderRegistrationView: View {
                 .foregroundStyle(HomEaseColors.pine)
 
             fieldBlock(Strings.get("full_name", viewModel.language) + " *", text: $fullName, placeholder: "Muhammad Usman")
-            fieldBlock(Strings.get("cnic_number", viewModel.language) + " *", text: $cnicNumber, placeholder: Strings.get("cnic_hint", viewModel.language))
-            fieldBlock(Strings.get("date_of_birth", viewModel.language), text: $dateOfBirth, placeholder: Strings.get("date_of_birth_hint", viewModel.language))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Strings.get("cnic_number", viewModel.language) + " *")
+                    .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.ink)
+                TextField(Strings.get("cnic_hint", viewModel.language), text: Binding(
+                    get: { cnicNumber },
+                    set: { cnicNumber = ProviderValidationRules.formatCNIC($0) }
+                ))
+                .keyboardType(.numberPad)
+                .font(HomEaseFont.ui(15, weight: .medium, language: viewModel.language))
+                .padding(13)
+                .background(HomEaseColors.card)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Strings.get("date_of_birth", viewModel.language) + " * (18+)")
+                    .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.ink)
+                DatePicker(
+                    "",
+                    selection: $dobDate,
+                    in: ...Date(),
+                    displayedComponents: .date
+                )
+                .labelsHidden()
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HomEaseColors.card)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(Strings.get("city_area", viewModel.language))
@@ -172,7 +295,25 @@ struct ProviderRegistrationView: View {
                 }
             }
 
-            fieldBlock(Strings.get("home_address", viewModel.language), text: $homeAddress, placeholder: Strings.get("home_address_hint", viewModel.language))
+            fieldBlock(Strings.get("home_address", viewModel.language) + " *", text: $homeAddress, placeholder: Strings.get("home_address_hint", viewModel.language))
+
+            Button {
+                isShowingLocationPicker = true
+            } label: {
+                HStack {
+                    Image(systemName: "mappin.and.ellipse")
+                        .foregroundStyle(HomEaseColors.peachText)
+                    Text(homeLat != nil
+                         ? Strings.copy(en: "Home coordinates pinned", ur: "گھر کی لوکیشن پن ہو گئی", viewModel.language)
+                         : Strings.copy(en: "Pin Home Address on Map (Recommended)", ur: "نقشے پر گھر کی لوکیشن پن کریں", viewModel.language))
+                        .font(HomEaseFont.ui(13, weight: .semibold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.pine)
+                    Spacer()
+                }
+                .padding(12)
+                .background(HomEaseColors.pineSoft.opacity(0.4))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
         }
     }
 
@@ -213,7 +354,7 @@ struct ProviderRegistrationView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(Strings.get("service_radius_label", viewModel.language)): \(Int(serviceRadiusKm)) km")
                     .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
-                Slider(value: $serviceRadiusKm, in: 3...35, step: 1)
+                Slider(value: $serviceRadiusKm, in: 2...40, step: 1)
                     .tint(HomEaseColors.pine)
             }
 
@@ -228,9 +369,10 @@ struct ProviderRegistrationView: View {
                 .font(HomEaseFont.ui(16, weight: .bold, language: viewModel.language))
                 .foregroundStyle(HomEaseColors.pine)
 
-            photoPickerCard(title: Strings.get("profile_photo", viewModel.language), hasData: profilePhotoData != nil, selection: $profilePhotoItem)
-            photoPickerCard(title: Strings.get("cnic_front_photo", viewModel.language), hasData: cnicFrontData != nil, selection: $cnicFrontItem)
-            photoPickerCard(title: Strings.get("cnic_back_photo", viewModel.language), hasData: cnicBackData != nil, selection: $cnicBackItem)
+            photoPickerCard(title: Strings.get("profile_photo", viewModel.language) + " *", hasData: hasProfilePhoto, selection: $profilePhotoItem)
+            photoPickerCard(title: Strings.get("cnic_front_photo", viewModel.language) + " *", hasData: hasCnicFront, selection: $cnicFrontItem)
+            photoPickerCard(title: Strings.get("cnic_back_photo", viewModel.language) + " *", hasData: hasCnicBack, selection: $cnicBackItem)
+            photoPickerCard(title: Strings.copy(en: "Workshop / Tool Photo (Optional)", ur: "ورکشاپ / اوزار کی تصویر (اختیاری)", viewModel.language), hasData: hasBusinessPhoto, selection: $businessPhotoItem)
 
             Text(Strings.get("verification_section_sub", viewModel.language))
                 .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
@@ -322,14 +464,18 @@ struct ProviderRegistrationView: View {
             phone: viewModel.currentPhoneNumber,
             role: .provider,
             name: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
+            profilePhotoURL: viewModel.currentUser?.profilePhotoURL,
             cityArea: cityArea,
-            homeAddress: homeAddress,
+            homeAddress: homeAddress.trimmingCharacters(in: .whitespacesAndNewlines),
             categories: Array(selectedCategories),
-            yearsExperience: yearsExperience,
-            serviceRadiusKm: Int(serviceRadiusKm),
+            yearsExperience: yearsExperience.filter(\.isNumber),
+            serviceRadiusKm: min(max(Int(serviceRadiusKm), 2), 40),
             cnicNumber: cnicNumber,
-            dateOfBirth: dateOfBirth,
+            cnicFrontURL: viewModel.currentUser?.cnicFrontURL,
+            cnicBackURL: viewModel.currentUser?.cnicBackURL,
+            dateOfBirth: formattedDobString,
             shopName: shopName,
+            businessPhotoURL: viewModel.currentUser?.businessPhotoURL,
             bio: bio,
             referenceName: referenceName,
             referencePhone: referencePhone,
@@ -337,7 +483,9 @@ struct ProviderRegistrationView: View {
             payoutAccountNumber: payoutAccountNumber,
             consentAgreed: consentAgreed,
             status: .pending,
-            isOnline: false
+            isOnline: false,
+            lat: homeLat,
+            lng: homeLng
         )
         Task {
             let res = await viewModel.submitProviderRegistration(
@@ -345,7 +493,7 @@ struct ProviderRegistrationView: View {
                 profilePhotoData: profilePhotoData,
                 cnicFrontData: cnicFrontData,
                 cnicBackData: cnicBackData,
-                businessPhotoData: nil
+                businessPhotoData: businessPhotoData
             )
             isSubmitting = false
             if case .failure(let err) = res {

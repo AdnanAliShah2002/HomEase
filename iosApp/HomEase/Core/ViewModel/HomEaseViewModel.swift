@@ -80,21 +80,27 @@ final class HomEaseViewModel: ObservableObject {
     @Published var isSubmittingRequest: Bool = false
     @Published var requestSubmissionError: String?
     @Published var isOfflineBannerVisible: Bool = false
+    @Published var dispatchedEligibleProviders: Int? = nil
 
     // Customer Modals
     @Published var trackingJob: ServiceRequest?
     @Published var trackingProviderLocation: ProviderLocation?
     @Published var activeChatJob: ServiceRequest?
     @Published var chatMessages: [JobMessage] = []
+    @Published var customerDisputeTarget: ServiceRequest?
 
     // Provider State
     @Published var availableJobs: [ServiceRequest] = []
     @Published var providerAssignedJobs: [ServiceRequest] = []
+    @Published var providerSubmittedOffers: [JobOffer] = []
     @Published var providerActionLoading: Bool = false
     @Published var providerActionError: String?
     @Published var providerActionNotice: String?
     @Published var isRefreshingStatus: Bool = false
     @Published var statusCheckMessage: String?
+    @Published var isProviderResubmission: Bool = false
+    @Published var providerRejectionReason: String?
+    @Published var providerDisputeTarget: ServiceRequest?
 
     // Comms & Notifications
     @Published var incomingCall: IncomingCallInfo?
@@ -185,6 +191,10 @@ final class HomEaseViewModel: ObservableObject {
 
             let themeResult = await client.fetchActiveThemeStatus()
             guard !Task.isCancelled else { return }
+
+            if let remoteCats = try? await client.fetchServiceCategories(), !remoteCats.isEmpty {
+                ServiceCatalog.applyRemoteCategories(remoteCats)
+            }
 
             switch themeResult {
             case .success(let remoteTheme):
@@ -340,6 +350,9 @@ final class HomEaseViewModel: ObservableObject {
             promptSignIn()
             return
         }
+        if target != .provider {
+            LocationManager.shared.stopContinuousUpdates()
+        }
         selectRole(target)
         Task {
             await refreshAllData()
@@ -365,6 +378,11 @@ final class HomEaseViewModel: ObservableObject {
         authAttemptToken += 1
         stopRealtimeAndSyncLoops()
         LocationManager.shared.stopContinuousUpdates()
+        if currentUser?.isOnline == true {
+            Task {
+                _ = try? await HomEaseSupabaseClient.shared.updateProviderPresence(isOnline: false)
+            }
+        }
         client.clearSession()
         defaults.removeObject(forKey: PrefKeys.cachedProfile)
         defaults.removeObject(forKey: PrefKeys.cachedCustomerJobs)
@@ -376,12 +394,16 @@ final class HomEaseViewModel: ObservableObject {
         currentPhoneNumber = ""
         customerRequests = []
         providerAssignedJobs = []
+        providerSubmittedOffers = []
         availableJobs = []
         activeLiveRequest = nil
         incomingOffers = []
+        dispatchedEligibleProviders = nil
         trackingJob = nil
         activeChatJob = nil
         chatMessages = []
+        providerRejectionReason = nil
+        isProviderResubmission = false
         activeRole = .customer
         defaults.set(UserRole.customer.rawValue, forKey: PrefKeys.role)
         destination = .authChoice
@@ -549,26 +571,53 @@ final class HomEaseViewModel: ObservableObject {
                 profile.name = pname
             }
             profile.status = AccountStatus(rawServerValue: HomEaseSupabaseClient.cleanString(provObj["status"]))
-            profile.isOnline = provObj["is_online"] as? Bool ?? false
+            profile.isOnline = (provObj["is_online"] as? Bool ?? false) && profile.status.isApproved
             profile.avgRating = provObj["avg_rating"] as? Double ?? 5.0
             profile.totalJobs = provObj["total_jobs"] as? Int ?? 0
             profile.cityArea = HomEaseSupabaseClient.cleanString(provObj["city_area"]) ?? profile.cityArea
-            profile.serviceRadiusKm = provObj["service_radius_km"] as? Int ?? 10
+            profile.homeAddress = HomEaseSupabaseClient.cleanString(provObj["home_address"]) ?? profile.homeAddress
+            profile.serviceRadiusKm = min(max(provObj["service_radius_km"] as? Int ?? 10, 2), 40)
             profile.yearsExperience = HomEaseSupabaseClient.cleanString(provObj["years_of_experience"]) ?? ""
             profile.shopName = HomEaseSupabaseClient.cleanString(provObj["business_name"]) ?? ""
             profile.bio = HomEaseSupabaseClient.cleanString(provObj["bio"]) ?? ""
+            profile.cnicNumber = HomEaseSupabaseClient.cleanString(provObj["cnic_number"]) ?? ""
+            profile.cnicFrontURL = HomEaseSupabaseClient.cleanString(provObj["cnic_front_url"])
+            profile.cnicBackURL = HomEaseSupabaseClient.cleanString(provObj["cnic_back_url"])
+            profile.profilePhotoURL = HomEaseSupabaseClient.cleanString(provObj["profile_photo_url"])
+            profile.businessPhotoURL = HomEaseSupabaseClient.cleanString(provObj["business_photo_url"])
+            profile.dateOfBirth = HomEaseSupabaseClient.cleanString(provObj["date_of_birth"]) ?? ""
+            profile.referenceName = HomEaseSupabaseClient.cleanString(provObj["reference_name"]) ?? ""
+            profile.referencePhone = HomEaseSupabaseClient.cleanString(provObj["reference_phone"]) ?? ""
+            profile.consentAgreed = provObj["consent_agreed"] as? Bool ?? true
+            profile.lat = provObj["last_lat"] as? Double
+            profile.lng = provObj["last_lng"] as? Double
             profile.payoutMethod = HomEaseSupabaseClient.cleanString(provObj["payout_method"]) ?? "Cash"
             profile.payoutAccountNumber = HomEaseSupabaseClient.cleanString(provObj["payout_account_number"]) ?? ""
             profile.availabilityWindow = HomEaseSupabaseClient.cleanString(provObj["availability_window"]) ?? "all_day"
+            profile.rejectionReason = HomEaseSupabaseClient.cleanString(provObj["rejection_reason"])
+            self.providerRejectionReason = profile.rejectionReason
             if let cats = provObj["service_categories"] as? [String] {
                 profile.categories = cats
             }
+        } else {
+            self.providerRejectionReason = nil
         }
 
         profile.role = activeRole
         self.currentUser = profile
         cacheProfile(profile)
         await refreshAllData()
+
+        if activeRole == .customer,
+           let searchingJob = customerRequests.first(where: { $0.status == .searching }) {
+            if activeLiveRequest == nil {
+                activeLiveRequest = searchingJob
+            }
+            startWatchingOffers(for: searchingJob.id)
+        }
+        if activeRole == .provider, providerActiveJob?.status == .onTheWay {
+            startStreamingProviderLocationIfNeeded()
+        }
     }
 
     func completeCustomerRegistration(
@@ -640,6 +689,11 @@ final class HomEaseViewModel: ObservableObject {
         }
     }
 
+    func beginProviderResubmission() {
+        isProviderResubmission = true
+        destination = .providerRegistration
+    }
+
     func submitProviderRegistration(
         profile: UserProfile,
         profilePhotoData: Data?,
@@ -648,16 +702,30 @@ final class HomEaseViewModel: ObservableObject {
         businessPhotoData: Data?
     ) async -> Result<Void, Error> {
         do {
-            try await client.submitProviderRegistration(
-                provider: profile,
-                profilePhotoData: profilePhotoData,
-                cnicFrontData: cnicFrontData,
-                cnicBackData: cnicBackData,
-                businessPhotoData: businessPhotoData
-            )
+            if isProviderResubmission || currentUser?.status == .rejected {
+                try await client.resubmitProviderApplication(
+                    provider: profile,
+                    profilePhotoData: profilePhotoData,
+                    cnicFrontData: cnicFrontData,
+                    cnicBackData: cnicBackData,
+                    businessPhotoData: businessPhotoData
+                )
+            } else {
+                try await client.submitProviderRegistration(
+                    provider: profile,
+                    profilePhotoData: profilePhotoData,
+                    cnicFrontData: cnicFrontData,
+                    cnicBackData: cnicBackData,
+                    businessPhotoData: businessPhotoData
+                )
+            }
             var updated = profile
             updated.role = .provider
             updated.status = .pending
+            updated.isOnline = false
+            updated.rejectionReason = nil
+            self.isProviderResubmission = false
+            self.providerRejectionReason = nil
             self.currentUser = updated
             self.activeRole = .provider
             cacheProfile(updated)
@@ -679,8 +747,20 @@ final class HomEaseViewModel: ObservableObject {
             self.isRefreshingStatus = false
             if self.currentUser?.status.isApproved == true {
                 self.statusCheckMessage = Strings.copy(en: "Your provider account is verified and approved!", ur: "آپ کا اکاؤنٹ منظور ہو چکا ہے!", self.language)
+            } else if self.currentUser?.status == .suspended {
+                let reason = self.providerRejectionReason ?? self.currentUser?.rejectionReason
+                self.statusCheckMessage = Strings.copy(
+                    en: reason?.isEmpty == false ? "Account suspended: \(reason!)" : "Account suspended by operations. Please contact support.",
+                    ur: "اکاؤنٹ عارضی طور پر معطل ہے۔ سپورٹ سے رابطہ کریں۔",
+                    self.language
+                )
             } else if self.currentUser?.status == .rejected {
-                self.statusCheckMessage = Strings.copy(en: "Application was not approved. Please contact support.", ur: "درخواست منظور نہیں ہوئی۔ سپورٹ سے رابطہ کریں۔", self.language)
+                let reason = self.providerRejectionReason ?? self.currentUser?.rejectionReason
+                self.statusCheckMessage = Strings.copy(
+                    en: reason?.isEmpty == false ? "Rejected: \(reason!)" : "Application needs revision. Update your details and resubmit.",
+                    ur: "درخواست مسترد ہوئی۔ تفصیلات درست کر کے دوبارہ جمع کروائیں۔",
+                    self.language
+                )
             } else {
                 self.statusCheckMessage = Strings.copy(en: "Still under review by operations.", ur: "ابھی جانچ جاری ہے۔", self.language)
             }
@@ -806,8 +886,15 @@ final class HomEaseViewModel: ObservableObject {
             )
             customerRequests.insert(created, at: 0)
             activeLiveRequest = created
+            dispatchedEligibleProviders = nil
             cacheCustomerJobs(customerRequests)
             startWatchingOffers(for: jobId)
+            Task {
+                let res = await client.dispatchNotificationEvent(jobId: jobId, event: "job_created")
+                if let res {
+                    self.dispatchedEligibleProviders = res.eligibleProviders
+                }
+            }
             return created
         } catch {
             requestSubmissionError = error.localizedDescription
@@ -905,7 +992,7 @@ final class HomEaseViewModel: ObservableObject {
                 try await client.updateJobStatus(jobId: job.id, status: .completed)
             }
             if let customerId = client.getSession()?.userId, let providerId = job.selectedProviderId {
-                try? await client.submitJobRating(jobId: job.id, customerId: customerId, providerId: providerId, rating: rating, comment: comment)
+                try await client.submitJobRating(jobId: job.id, customerId: customerId, providerId: providerId, rating: rating, comment: comment)
             }
             if let idx = customerRequests.firstIndex(where: { $0.id == job.id }) {
                 customerRequests[idx].status = .completed
@@ -917,6 +1004,7 @@ final class HomEaseViewModel: ObservableObject {
             await refreshAllData()
             return .success(())
         } catch {
+            await refreshAllData()
             return .failure(error)
         }
     }
@@ -1021,6 +1109,34 @@ final class HomEaseViewModel: ObservableObject {
         if let jobs = try? await client.getOpenJobs(category: category) {
             self.availableJobs = jobs
         }
+        if let userId = client.getSession()?.userId,
+           let offers = try? await client.getProviderSubmittedOffers(providerId: userId) {
+            self.providerSubmittedOffers = offers
+        }
+    }
+
+    func providerOfferForJob(_ jobId: String) -> JobOffer? {
+        providerSubmittedOffers.first(where: { $0.jobId == jobId && $0.status == "pending" })
+    }
+
+    func withdrawProviderOffer(_ offer: JobOffer) async -> Result<Void, Error> {
+        providerActionLoading = true
+        providerActionError = nil
+        defer { providerActionLoading = false }
+        do {
+            let ok = try await client.withdrawJobOffer(offerId: offer.id)
+            if ok {
+                providerActionNotice = Strings.copy(en: "Offer withdrawn.", ur: "پیشکش واپس لے لی گئی۔", language)
+                await refreshOpenJobs()
+                return .success(())
+            }
+            let err = HomEaseAPIError.validation("Unable to withdraw offer (it may already have been accepted or closed).")
+            providerActionError = err.localizedDescription
+            return .failure(err)
+        } catch {
+            providerActionError = error.localizedDescription
+            return .failure(error)
+        }
     }
 
     func providerAcceptDirectly(_ job: ServiceRequest) async -> Result<Void, Error> {
@@ -1056,6 +1172,7 @@ final class HomEaseViewModel: ObservableObject {
                 proposedAvailability: proposedAvailability
             )
             providerActionNotice = Strings.copy(en: "Offer sent to customer (Rs \(priceRs)).", ur: "پیشکش گاہک کو بھیج دی گئی۔", language)
+            await refreshOpenJobs()
             return .success(offerId)
         } catch {
             providerActionError = error.localizedDescription
@@ -1504,6 +1621,9 @@ final class HomEaseViewModel: ObservableObject {
                 let pJobs = try await client.getProviderAssignedJobs(providerId: userId)
                 self.providerAssignedJobs = pJobs
                 self.cacheProviderJobs(pJobs)
+                if let offers = try? await client.getProviderSubmittedOffers(providerId: userId) {
+                    self.providerSubmittedOffers = offers
+                }
                 if currentUser?.isOnline == true && currentUser?.status.isApproved == true {
                     await refreshOpenJobs()
                 }

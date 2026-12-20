@@ -26,9 +26,23 @@ struct ProviderAccountView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(user.name.isEmpty ? "Technician" : user.name)
                                         .font(HomEaseFont.ui(17, weight: .bold))
-                                    Text(user.status.isApproved ? Strings.get("status_verified_approved", viewModel.language) : Strings.get("status_pending_review", viewModel.language))
+                                    Text(
+                                        user.status.isApproved
+                                            ? Strings.get("status_verified_approved", viewModel.language)
+                                            : user.status == .suspended
+                                                ? Strings.copy(en: "Account suspended", ur: "اکاؤنٹ معطل ہے", viewModel.language)
+                                                : user.status == .rejected
+                                                    ? Strings.copy(en: "Application needs revision", ur: "درخواست مسترد ہوئی", viewModel.language)
+                                                    : Strings.get("status_pending_review", viewModel.language)
+                                    )
                                         .font(HomEaseFont.ui(12.5, weight: .bold))
-                                        .foregroundStyle(user.status.isApproved ? HomEaseColors.mossJade : HomEaseColors.cedarAmber)
+                                        .foregroundStyle(
+                                            user.status.isApproved
+                                                ? HomEaseColors.mossJade
+                                                : (user.status == .rejected || user.status == .suspended)
+                                                    ? HomEaseColors.madderClay
+                                                    : HomEaseColors.cedarAmber
+                                        )
                                     Text(String(format: "%.1f★ · %d km radius", user.avgRating, user.serviceRadiusKm))
                                         .font(HomEaseFont.ui(12.5, weight: .medium))
                                         .foregroundStyle(HomEaseColors.quiet)
@@ -63,7 +77,46 @@ struct ProviderAccountView: View {
                                 TextField("Years of Experience", text: $yearsExp).padding(10).background(HomEaseColors.paper).clipShape(RoundedRectangle(cornerRadius: 10))
                                 Text("Coverage radius: \(Int(radiusKm)) km")
                                     .font(HomEaseFont.ui(12.5, weight: .bold))
-                                Slider(value: $radiusKm, in: 3...35, step: 1).tint(HomEaseColors.pine)
+                                Slider(value: $radiusKm, in: 2...40, step: 1).tint(HomEaseColors.pine)
+                                Text(Strings.get("service_categories_sub", viewModel.language))
+                                    .font(HomEaseFont.ui(12.5, weight: .bold))
+                                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                                    ForEach(ServiceCatalog.categories) { cat in
+                                        let isSel = categories.contains(cat.id)
+                                        Button {
+                                            if isSel { categories.remove(cat.id) } else { categories.insert(cat.id) }
+                                        } label: {
+                                            Text(cat.localizedName(viewModel.language))
+                                                .font(HomEaseFont.ui(12, weight: .semibold, language: viewModel.language))
+                                                .foregroundStyle(isSel ? .white : HomEaseColors.ink)
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 8)
+                                                .background(isSel ? HomEaseColors.pine : HomEaseColors.paper)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        }
+                                    }
+                                }
+                                HStack(spacing: 8) {
+                                    ForEach(["Cash", "JazzCash", "EasyPaisa"], id: \.self) { m in
+                                        let sel = payoutMethod == m
+                                        Button { payoutMethod = m } label: {
+                                            Text(m)
+                                                .font(HomEaseFont.ui(12, weight: .semibold))
+                                                .foregroundStyle(sel ? .white : HomEaseColors.ink)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 6)
+                                                .background(sel ? HomEaseColors.pine : HomEaseColors.paper)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                }
+                                if payoutMethod != "Cash" {
+                                    TextField("Wallet Number", text: $payoutAccount)
+                                        .keyboardType(.phonePad)
+                                        .padding(10)
+                                        .background(HomEaseColors.paper)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
                                 TextField("Bio", text: $bio).padding(10).background(HomEaseColors.paper).clipShape(RoundedRectangle(cornerRadius: 10))
 
                                 PrimaryCTAButton(title: Strings.get("save", viewModel.language), language: viewModel.language) {
@@ -73,15 +126,18 @@ struct ProviderAccountView: View {
                                             cityArea: cityArea,
                                             categories: Array(categories),
                                             yearsExperience: yearsExp,
-                                            serviceRadiusKm: Int(radiusKm),
+                                            serviceRadiusKm: min(max(Int(radiusKm), 2), 40),
                                             bio: bio,
                                             shopName: shopName,
                                             payoutMethod: payoutMethod,
                                             payoutAccountNumber: payoutAccount
                                         )
-                                        if case .success = res {
+                                        switch res {
+                                        case .success:
                                             isEditing = false
                                             saveMessage = Strings.copy(en: "Profile updated", ur: "تبدیلیاں محفوظ ہو گئیں", viewModel.language)
+                                        case .failure(let err):
+                                            saveMessage = err.localizedDescription
                                         }
                                     }
                                 }

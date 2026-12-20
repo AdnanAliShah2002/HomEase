@@ -33,6 +33,33 @@ struct CustomerHomeView: View {
                     conciergeComposerSection
                 }
 
+                if let awaitingJob = viewModel.customerAwaitingRatingJob, viewModel.activeCustomerJob == nil {
+                    Button {
+                        viewModel.customerTab = .activity
+                    } label: {
+                        ConciergeCard(background: HomEaseColors.cedarAmberContainer, borderColor: HomEaseColors.cedarAmber.opacity(0.35)) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "star.bubble.fill")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(HomEaseColors.cedarAmber)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(awaitingJob.status == .awaitingCustomerConfirmation
+                                         ? Strings.copy(en: "Confirm completion & rate", ur: "کام مکمل ہونے کی تصدیق اور ریٹنگ", viewModel.language)
+                                         : Strings.copy(en: "Rate your completed visit", ur: "اپنے مکمل کام کو ریٹنگ دیں", viewModel.language))
+                                        .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                                        .foregroundStyle(HomEaseColors.ink)
+                                    Text(awaitingJob.serviceTitle)
+                                        .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
+                                        .foregroundStyle(HomEaseColors.quiet)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.forward")
+                                    .foregroundStyle(HomEaseColors.pine)
+                            }
+                        }
+                    }
+                }
+
                 if let latestDone = viewModel.latestCompletedCustomerJob, viewModel.activeCustomerJob == nil {
                     followUpBanner(latestDone)
                 }
