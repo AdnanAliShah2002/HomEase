@@ -81,5 +81,6 @@ struct RootContentView: View {
         } message: {
             Text(viewModel.sessionExpiredMessage ?? "")
         }
+        .preferredColorScheme(.light)
     }
 }

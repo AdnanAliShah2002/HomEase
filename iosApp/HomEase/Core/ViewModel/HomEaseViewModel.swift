@@ -129,6 +129,13 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     init() {
+        if CommandLine.arguments.contains("-UITestResetOnboarding") {
+            defaults.removeObject(forKey: PrefKeys.onboardingDone)
+            defaults.removeObject(forKey: PrefKeys.language)
+            defaults.removeObject(forKey: PrefKeys.role)
+            client.clearSession()
+        }
+
         if let rawLang = defaults.string(forKey: PrefKeys.language), let saved = AppLanguage(rawValue: rawLang) {
             self.language = saved
         }

@@ -7,7 +7,7 @@ final class HomEaseUITests: XCTestCase {
 
     func testGuestBrowsingVisitPlanAndTabsFlow() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-UITestResetOnboarding"]
         app.launch()
 
         // 1. Language Selection -> Continue

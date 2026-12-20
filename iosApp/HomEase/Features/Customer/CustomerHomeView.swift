@@ -73,10 +73,13 @@ struct CustomerHomeView: View {
     private var atmosphericConciergeHero: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
-                Image("he_room")
-                    .resizable()
-                    .scaledToFill()
+                Color.clear
                     .frame(height: 196)
+                    .overlay(
+                        Image("he_room")
+                            .resizable()
+                            .scaledToFill()
+                    )
                     .clipped()
 
                 LinearGradient(
@@ -153,6 +156,7 @@ struct CustomerHomeView: View {
                         HStack(spacing: 8) {
                             TextField(Strings.copy(en: "Reply briefly...", ur: "مختصر جواب دیں...", viewModel.language), text: $clarificationAnswer)
                                 .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.ink)
                                 .padding(10)
                                 .background(HomEaseColors.paper)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
