@@ -1,0 +1,147 @@
+import XCTest
+@testable import HomEase
+
+final class HomEaseCoreTests: XCTestCase {
+    func testPakistaniPhoneNormalizationAndValidation() {
+        XCTAssertEqual(HomEaseSupabaseClient.normalizePhone("03325973916"), "+923325973916")
+        XCTAssertEqual(HomEaseSupabaseClient.normalizePhone("9203325973916"), "+923325973916")
+        XCTAssertEqual(HomEaseSupabaseClient.normalizePhone("923325973916"), "+923325973916")
+        XCTAssertEqual(HomEaseSupabaseClient.normalizePhone("+92 332 5973916"), "+923325973916")
+        XCTAssertTrue(HomEaseSupabaseClient.isValidPakistanOrE164("+923325973916"))
+        XCTAssertFalse(HomEaseSupabaseClient.isValidPakistanOrE164("+92123"))
+    }
+
+    func testMultilingualIntakeFallbackAndBudgetExtraction() {
+        let romanUrdu = CategoryDetectionService.classifyLocally(
+            description: "Bedroom ka AC thanda nahi kar raha, kal subah aa sakte hain? Budget Rs 1800"
+        )
+        XCTAssertTrue(romanUrdu.supported)
+        XCTAssertEqual(romanUrdu.categoryId, "ac_repair")
+        XCTAssertEqual(romanUrdu.assetName, "Bedroom AC")
+        XCTAssertEqual(romanUrdu.preferredTimeWindow, "morning")
+        XCTAssertEqual(romanUrdu.explicitBudgetRs, 1800)
+
+        let urdu = CategoryDetectionService.classifyLocally(
+            description: "کچن کا نل لیک ہو رہا ہے فوری ٹھیک کر دیں"
+        )
+        XCTAssertTrue(urdu.supported)
+        XCTAssertEqual(urdu.categoryId, "plumbing")
+        XCTAssertEqual(urdu.aiUrgency, "urgent")
+        XCTAssertEqual(urdu.detectedLanguage, "ur")
+
+        // House number 412 should NOT be treated as budget without currency context
+        let houseNumOnly = CategoryDetectionService.extractExplicitBudgetCandidates(from: "House 412 Street 9 tap leaking")
+        XCTAssertTrue(houseNumOnly.isEmpty)
+    }
+
+    func testVettedHazardAdvisories() {
+        let res = CategoryDetectionService.classifyLocally(description: "Switchboard sparking and shock in kitchen")
+        XCTAssertTrue(res.isSafetySensitive)
+        XCTAssertEqual(res.hazardCategory, "electrical_arcing_or_shock")
+        XCTAssertTrue(res.safetyNotice?.contains("1122") == true)
+    }
+
+    func testHomeMemoryEnginePIIStrippingAndGrouping() {
+        let completed = ServiceRequest(
+            id: "11111111-1111-1111-1111-111111111111",
+            customerPhone: "+923325973916",
+            customerName: "Ayesha",
+            categoryId: "ac_repair",
+            categoryTitle: "AC & Climate",
+            serviceTitle: "AC Gas Refill",
+            description: "Low cooling",
+            cityArea: "Lahore - Gulberg",
+            fullAddress: "House 14 Block K",
+            budgetRs: 2200,
+            status: .completed,
+            completedAt: Date(),
+            assetName: "Bedroom AC"
+        )
+
+        let aiCtx = HomeMemoryEngine.buildMemoryContextForAI(history: [completed])
+        XCTAssertEqual(aiCtx.count, 1)
+        XCTAssertEqual(aiCtx.first?.assetName, "Bedroom AC")
+
+        let groups = HomeMemoryEngine.groupAssets(completedJobs: [completed])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups.first?.visits.count, 1)
+
+        let prior = HomeMemoryEngine.findRelatedPriorService(
+            history: [completed],
+            categoryId: "ac_repair",
+            assetName: nil,
+            description: "Bedroom AC not cooling again"
+        )
+        XCTAssertNotNil(prior)
+        XCTAssertFalse(prior!.factualSummary.contains("+923325973916"))
+    }
+
+    func testOfferRankerBalancesQualityAndPrice() {
+        let lowballDistant = JobOffer(
+            id: "1",
+            jobId: "j1",
+            providerPhone: "+923001111111",
+            providerName: "Distant Pro",
+            offerPriceRs: 500,
+            counterPriceRs: 500,
+            distanceKm: 18.0,
+            providerRating: 3.5,
+            status: "pending",
+            offerNote: nil,
+            createdAt: Date(),
+            proposedAvailability: nil,
+            isSamePrice: false,
+            proximitySource: "gps",
+            version: 1
+        )
+        let balancedClose = JobOffer(
+            id: "2",
+            jobId: "j1",
+            providerPhone: "+923002222222",
+            providerName: "Nearby Ustad",
+            offerPriceRs: 1500,
+            counterPriceRs: 1500,
+            distanceKm: 1.2,
+            providerRating: 4.9,
+            status: "pending",
+            offerNote: nil,
+            createdAt: Date(),
+            proposedAvailability: "Arriving in 25m",
+            isSamePrice: true,
+            proximitySource: "gps",
+            version: 1
+        )
+
+        let ranked = OfferRanker.rankOffers([lowballDistant, balancedClose], customerBudgetRs: 1500)
+        XCTAssertEqual(ranked.first?.offer.id, "2")
+        XCTAssertTrue(ranked.first?.isRecommended == true)
+    }
+
+    func testNullSafeJobParsingAndAgoraChannel() {
+        let raw: [String: Any] = [
+            "id": "4293e593-c7e9-4616-b1a6-5274b0f2e9ec",
+            "customer_phone": "",
+            "customer_name": "Customer",
+            "category": "Plumbing & Water",
+            "category_id": "plumbing",
+            "service_title": "Tap leak",
+            "description": "Kitchen sink leaking",
+            "city_area": "Gulberg",
+            "budget_rs": 1200,
+            "status": "searching",
+            "provider_name": NSNull(),
+            "preferred_schedule": "null",
+            "booking_type": "diagnostic",
+            "dispatch_mode": "compare_offers"
+        ]
+        let parsed = HomEaseSupabaseClient.parseJob(raw)
+        XCTAssertNotNil(parsed)
+        XCTAssertNil(parsed?.selectedProviderName)
+        XCTAssertEqual(parsed?.preferredSchedule, "")
+        XCTAssertEqual(parsed?.bookingType, .diagnostic)
+        XCTAssertEqual(
+            AgoraVoiceManager.expectedChannelName(jobId: "4293e593-c7e9-4616-b1a6-5274b0f2e9ec"),
+            "job_4293e593c7e94616"
+        )
+    }
+}

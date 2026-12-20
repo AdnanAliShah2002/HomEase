@@ -1,0 +1,1373 @@
+import Foundation
+import CoreLocation
+import SwiftUI
+
+enum AppDestination: Equatable {
+    case splash
+    case languageSelect
+    case roleSelect
+    case authChoice
+    case phoneEntry
+    case otpVerification
+    case customerRegistration
+    case providerRegistration
+    case customerHome
+    case providerHome
+}
+
+enum CustomerTab: Int, CaseIterable {
+    case home = 0
+    case activity = 1
+    case myHome = 2
+    case profile = 3
+}
+
+enum ProviderTab: Int, CaseIterable {
+    case work = 0
+    case jobs = 1
+    case account = 2
+}
+
+@MainActor
+final class HomEaseViewModel: ObservableObject {
+    // Navigation & Auth State
+    @Published var destination: AppDestination = .splash
+    @Published var customerTab: CustomerTab = .home
+    @Published var providerTab: ProviderTab = .work
+    @Published var language: AppLanguage = .english
+    @Published var activeRole: UserRole = .customer
+    @Published var isGuestMode: Bool = false
+    @Published var isSignInMode: Bool = true
+
+    @Published var currentPhoneNumber: String = ""
+    @Published var currentUser: UserProfile?
+    @Published var isAuthenticated: Bool = false
+    @Published var sessionExpiredMessage: String?
+
+    // OTP Flow
+    @Published var isSendingOtp: Bool = false
+    @Published var otpSendError: String?
+    @Published var isVerifyingOtp: Bool = false
+    @Published var otpVerifyError: String?
+    private var authAttemptToken: Int = 0
+
+    // Customer Intake & Request Flow
+    @Published var isShowingRequestFlow: Bool = false
+    @Published var draftCategoryId: String?
+    @Published var draftProblemText: String = ""
+    @Published var draftAssetName: String = ""
+    @Published var draftAiResult: CategoryDetectionResult?
+
+    @Published var customerRequests: [ServiceRequest] = []
+    @Published var activeLiveRequest: ServiceRequest?
+    @Published var incomingOffers: [JobOffer] = []
+    @Published var isSubmittingRequest: Bool = false
+    @Published var requestSubmissionError: String?
+    @Published var isOfflineBannerVisible: Bool = false
+
+    // Customer Modals
+    @Published var trackingJob: ServiceRequest?
+    @Published var trackingProviderLocation: ProviderLocation?
+    @Published var activeChatJob: ServiceRequest?
+    @Published var chatMessages: [JobMessage] = []
+
+    // Provider State
+    @Published var availableJobs: [ServiceRequest] = []
+    @Published var providerAssignedJobs: [ServiceRequest] = []
+    @Published var providerActionLoading: Bool = false
+    @Published var providerActionError: String?
+    @Published var providerActionNotice: String?
+    @Published var isRefreshingStatus: Bool = false
+    @Published var statusCheckMessage: String?
+
+    // Comms & Notifications
+    @Published var incomingCall: IncomingCallInfo?
+    @Published var isShowingInCallSheet: Bool = false
+    @Published var inAppBanner: InAppMessageBanner?
+    @Published var activeTheme: MobileAppTheme = MobileAppTheme(
+        name: "Concierge",
+        primaryHex: "#153C30",
+        accentHex: "#FF9368",
+        backgroundHex: "#FAF9F5",
+        textHex: "#192A24"
+    )
+
+    private let client = HomEaseSupabaseClient.shared
+    private let defaults = UserDefaults.standard
+    private var pendingAuthCompletion: (() -> Void)?
+
+    private var syncLoopTask: Task<Void, Never>?
+    private var offersPollTask: Task<Void, Never>?
+    private var trackingPollTask: Task<Void, Never>?
+    private var chatPollTask: Task<Void, Never>?
+    private var globalChatSub: SupabaseRealtimeSubscription?
+    private var jobChatSub: SupabaseRealtimeSubscription?
+    private var trackingSub: SupabaseRealtimeSubscription?
+    private var offersSub: SupabaseRealtimeSubscription?
+    private var openBroadcastSub: SupabaseRealtimeSubscription?
+    private var activeCallSessionId: String?
+
+    private enum PrefKeys {
+        static let language = "homease_language"
+        static let role = "homease_role"
+        static let onboardingDone = "homease_onboarding_done"
+        static let cachedProfile = "homease_cached_profile"
+        static let cachedCustomerJobs = "homease_cached_customer_jobs"
+        static let cachedProviderJobs = "homease_cached_provider_jobs"
+    }
+
+    init() {
+        if let rawLang = defaults.string(forKey: PrefKeys.language), let saved = AppLanguage(rawValue: rawLang) {
+            self.language = saved
+        }
+        if let rawRole = defaults.string(forKey: PrefKeys.role), let savedRole = UserRole(rawValue: rawRole) {
+            self.activeRole = savedRole
+        }
+
+        client.onSessionExpired = { [weak self] msg in
+            Task { @MainActor in
+                self?.handleSessionExpired(msg)
+            }
+        }
+
+        loadCachedOfflineState()
+        bootstrap()
+    }
+
+    // MARK: - Bootstrap & Persistence
+
+    private func bootstrap() {
+        Task {
+            if let remoteTheme = await client.fetchActiveThemeRemote() {
+                self.activeTheme = remoteTheme
+            }
+            try? await Task.sleep(nanoseconds: 650_000_000)
+
+            if let session = client.getSession() {
+                self.currentPhoneNumber = session.phone
+                self.isAuthenticated = true
+                self.isGuestMode = false
+                if let cached = currentUser {
+                    self.destination = (cached.role == .provider) ? .providerHome : .customerHome
+                } else {
+                    self.destination = (activeRole == .provider) ? .providerHome : .customerHome
+                }
+                await hydrateAuthenticatedSession(phone: session.phone, userId: session.userId)
+                startRealtimeAndSyncLoops()
+            } else if defaults.bool(forKey: PrefKeys.onboardingDone) {
+                self.isGuestMode = true
+                self.destination = .customerHome
+            } else {
+                self.destination = .languageSelect
+            }
+        }
+    }
+
+    private func loadCachedOfflineState() {
+        if let data = defaults.data(forKey: PrefKeys.cachedProfile),
+           let profile = try? JSONDecoder().decode(UserProfile.self, from: data) {
+            self.currentUser = profile
+        }
+        if let data = defaults.data(forKey: PrefKeys.cachedCustomerJobs),
+           let jobs = try? JSONDecoder().decode([ServiceRequest].self, from: data) {
+            self.customerRequests = jobs
+        }
+        if let data = defaults.data(forKey: PrefKeys.cachedProviderJobs),
+           let jobs = try? JSONDecoder().decode([ServiceRequest].self, from: data) {
+            self.providerAssignedJobs = jobs
+        }
+    }
+
+    private func cacheProfile(_ profile: UserProfile) {
+        if let data = try? JSONEncoder().encode(profile) {
+            defaults.set(data, forKey: PrefKeys.cachedProfile)
+        }
+    }
+
+    private func cacheCustomerJobs(_ jobs: [ServiceRequest]) {
+        if let data = try? JSONEncoder().encode(jobs) {
+            defaults.set(data, forKey: PrefKeys.cachedCustomerJobs)
+        }
+    }
+
+    private func cacheProviderJobs(_ jobs: [ServiceRequest]) {
+        if let data = try? JSONEncoder().encode(jobs) {
+            defaults.set(data, forKey: PrefKeys.cachedProviderJobs)
+        }
+    }
+
+    // MARK: - Language & Role Controls
+
+    func setLanguage(_ newLanguage: AppLanguage) {
+        language = newLanguage
+        defaults.set(newLanguage.rawValue, forKey: PrefKeys.language)
+    }
+
+    func toggleLanguage() {
+        setLanguage(language == .english ? .urdu : .english)
+    }
+
+    func selectRole(_ role: UserRole) {
+        activeRole = role
+        defaults.set(role.rawValue, forKey: PrefKeys.role)
+    }
+
+    func enterGuestMode() {
+        isGuestMode = true
+        isAuthenticated = false
+        activeRole = .customer
+        defaults.set(true, forKey: PrefKeys.onboardingDone)
+        defaults.set(UserRole.customer.rawValue, forKey: PrefKeys.role)
+        customerTab = .home
+        destination = .customerHome
+    }
+
+    func promptSignIn(then action: (() -> Void)? = nil) {
+        pendingAuthCompletion = action
+        isSignInMode = true
+        otpSendError = nil
+        otpVerifyError = nil
+        destination = .phoneEntry
+    }
+
+    func switchRole(_ target: UserRole) {
+        if isGuestMode && target == .provider {
+            activeRole = .provider
+            promptSignIn()
+            return
+        }
+        selectRole(target)
+        Task {
+            await refreshAllData()
+            if target == .provider {
+                let phone = currentPhoneNumber
+                let userId = client.getSession()?.userId ?? ""
+                let prov = try? await client.getProviderOwnProfile(providerId: userId)
+                if prov == nil {
+                    destination = .providerRegistration
+                } else {
+                    await hydrateAuthenticatedSession(phone: phone, userId: userId)
+                    providerTab = .work
+                    destination = .providerHome
+                }
+            } else {
+                customerTab = .home
+                destination = .customerHome
+            }
+        }
+    }
+
+    func signOut() {
+        authAttemptToken += 1
+        stopRealtimeAndSyncLoops()
+        LocationManager.shared.stopContinuousUpdates()
+        client.clearSession()
+        defaults.removeObject(forKey: PrefKeys.cachedProfile)
+        defaults.removeObject(forKey: PrefKeys.cachedCustomerJobs)
+        defaults.removeObject(forKey: PrefKeys.cachedProviderJobs)
+
+        isAuthenticated = false
+        isGuestMode = true
+        currentUser = nil
+        currentPhoneNumber = ""
+        customerRequests = []
+        providerAssignedJobs = []
+        availableJobs = []
+        activeLiveRequest = nil
+        incomingOffers = []
+        trackingJob = nil
+        activeChatJob = nil
+        chatMessages = []
+        activeRole = .customer
+        defaults.set(UserRole.customer.rawValue, forKey: PrefKeys.role)
+        destination = .authChoice
+    }
+
+    private func handleSessionExpired(_ message: String) {
+        sessionExpiredMessage = message
+    }
+
+    func confirmSessionExpiredSignIn() {
+        sessionExpiredMessage = nil
+        signOut()
+        destination = .phoneEntry
+    }
+
+    // MARK: - WhatsApp OTP Flow
+
+    func sendOtp(phoneInput: String) {
+        authAttemptToken += 1
+        let attempt = authAttemptToken
+        let e164 = HomEaseSupabaseClient.normalizePhone(phoneInput)
+        currentPhoneNumber = e164
+        otpSendError = nil
+        otpVerifyError = nil
+        isSendingOtp = true
+
+        Task {
+            let result = await client.sendWhatsAppOtp(phone: e164)
+            guard attempt == self.authAttemptToken else { return }
+            self.isSendingOtp = false
+            switch result {
+            case .success:
+                self.destination = .otpVerification
+            case .failure(let err):
+                self.otpSendError = err.localizedDescription
+            }
+        }
+    }
+
+    func verifyOtp(code: String) {
+        authAttemptToken += 1
+        let attempt = authAttemptToken
+        otpVerifyError = nil
+        isVerifyingOtp = true
+
+        Task {
+            let result = await client.verifyWhatsAppOtp(phone: currentPhoneNumber, code: code)
+            guard attempt == self.authAttemptToken else { return }
+            self.isVerifyingOtp = false
+            switch result {
+            case .success(let verified):
+                self.isAuthenticated = true
+                self.isGuestMode = false
+                self.currentPhoneNumber = verified.phone
+                self.defaults.set(true, forKey: PrefKeys.onboardingDone)
+
+                await self.hydrateAuthenticatedSession(phone: verified.phone, userId: verified.userId)
+                self.startRealtimeAndSyncLoops()
+                LocalNotificationManager.shared.requestAuthorizationIfNeeded()
+
+                if verified.isNewUser {
+                    self.destination = (self.activeRole == .provider) ? .providerRegistration : .customerRegistration
+                } else if self.activeRole == .provider {
+                    let hasProvider = (try? await self.client.getProviderOwnProfile(providerId: verified.userId)) != nil
+                    self.destination = hasProvider ? .providerHome : .providerRegistration
+                } else {
+                    self.destination = .customerHome
+                    if let action = self.pendingAuthCompletion {
+                        self.pendingAuthCompletion = nil
+                        action()
+                    }
+                }
+            case .failure(let err):
+                self.otpVerifyError = err.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Profile Hydration & Registration
+
+    func hydrateAuthenticatedSession(phone: String, userId: String) async {
+        let userObj = try? await client.getUserByPhone(phone)
+        let provById = try? await client.getProviderOwnProfile(providerId: userId)
+        let provObj: [String: Any]?
+        if let provById {
+            provObj = provById
+        } else {
+            provObj = try? await client.getProviderByPhone(phone)
+        }
+
+        var profile = currentUser ?? UserProfile(
+            id: userId,
+            phone: phone,
+            role: activeRole,
+            name: ""
+        )
+        profile.id = userId
+        profile.phone = phone
+
+        if let userObj {
+            if let name = HomEaseSupabaseClient.cleanString(userObj["full_name"]) { profile.name = name }
+            if let city = HomEaseSupabaseClient.cleanString(userObj["city"]) { profile.cityArea = city }
+            if let pref = HomEaseSupabaseClient.cleanString(userObj["notification_preference"]) { profile.notificationPreference = pref }
+        }
+
+        if let provObj {
+            if profile.name.isEmpty, let pname = HomEaseSupabaseClient.cleanString(provObj["full_name"]) {
+                profile.name = pname
+            }
+            profile.status = AccountStatus(rawServerValue: HomEaseSupabaseClient.cleanString(provObj["status"]))
+            profile.isOnline = provObj["is_online"] as? Bool ?? false
+            profile.avgRating = provObj["avg_rating"] as? Double ?? 5.0
+            profile.totalJobs = provObj["total_jobs"] as? Int ?? 0
+            profile.cityArea = HomEaseSupabaseClient.cleanString(provObj["city_area"]) ?? profile.cityArea
+            profile.serviceRadiusKm = provObj["service_radius_km"] as? Int ?? 10
+            profile.yearsExperience = HomEaseSupabaseClient.cleanString(provObj["years_of_experience"]) ?? ""
+            profile.shopName = HomEaseSupabaseClient.cleanString(provObj["business_name"]) ?? ""
+            profile.bio = HomEaseSupabaseClient.cleanString(provObj["bio"]) ?? ""
+            profile.payoutMethod = HomEaseSupabaseClient.cleanString(provObj["payout_method"]) ?? "Cash"
+            profile.payoutAccountNumber = HomEaseSupabaseClient.cleanString(provObj["payout_account_number"]) ?? ""
+            profile.availabilityWindow = HomEaseSupabaseClient.cleanString(provObj["availability_window"]) ?? "all_day"
+            if let cats = provObj["service_categories"] as? [String] {
+                profile.categories = cats
+            }
+        }
+
+        profile.role = activeRole
+        self.currentUser = profile
+        cacheProfile(profile)
+        await refreshAllData()
+    }
+
+    func completeCustomerRegistration(
+        name: String,
+        cityArea: String,
+        homeAddress: String,
+        notificationPreference: String
+    ) async -> Result<Void, Error> {
+        let userId = client.getSession()?.userId ?? ""
+        var savedAddresses = currentUser?.savedAddresses ?? []
+        if !homeAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !savedAddresses.contains(homeAddress) {
+            savedAddresses.insert(homeAddress, at: 0)
+        }
+        let profile = UserProfile(
+            id: userId,
+            phone: currentPhoneNumber,
+            role: .customer,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            cityArea: cityArea,
+            homeAddress: homeAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+            status: currentUser?.status ?? .pending,
+            savedAddresses: savedAddresses,
+            notificationPreference: notificationPreference
+        )
+        do {
+            try await client.upsertUser(profile)
+            self.currentUser = profile
+            cacheProfile(profile)
+            self.activeRole = .customer
+            self.destination = .customerHome
+            if let action = self.pendingAuthCompletion {
+                self.pendingAuthCompletion = nil
+                action()
+            }
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func saveCustomerProfileUpdates(name: String, cityArea: String, homeAddress: String, notificationPreference: String) async -> Result<Void, Error> {
+        guard var profile = currentUser else {
+            return .failure(HomEaseAPIError.sessionExpired("Please sign in first."))
+        }
+        profile.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        profile.cityArea = cityArea
+        profile.homeAddress = homeAddress
+        profile.notificationPreference = notificationPreference
+        if !homeAddress.isEmpty && !profile.savedAddresses.contains(homeAddress) {
+            profile.savedAddresses.insert(homeAddress, at: 0)
+        }
+        do {
+            try await client.upsertUser(profile)
+            self.currentUser = profile
+            cacheProfile(profile)
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func addSavedAddress(_ address: String) {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var profile = currentUser else { return }
+        if !profile.savedAddresses.contains(trimmed) {
+            profile.savedAddresses.insert(trimmed, at: 0)
+            currentUser = profile
+            cacheProfile(profile)
+        }
+    }
+
+    func submitProviderRegistration(
+        profile: UserProfile,
+        profilePhotoData: Data?,
+        cnicFrontData: Data?,
+        cnicBackData: Data?,
+        businessPhotoData: Data?
+    ) async -> Result<Void, Error> {
+        do {
+            try await client.submitProviderRegistration(
+                provider: profile,
+                profilePhotoData: profilePhotoData,
+                cnicFrontData: cnicFrontData,
+                cnicBackData: cnicBackData,
+                businessPhotoData: businessPhotoData
+            )
+            var updated = profile
+            updated.role = .provider
+            updated.status = .pending
+            self.currentUser = updated
+            self.activeRole = .provider
+            cacheProfile(updated)
+            await refreshAllData()
+            self.providerTab = .work
+            self.destination = .providerHome
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func refreshAccountStatus() {
+        guard let userId = client.getSession()?.userId else { return }
+        isRefreshingStatus = true
+        statusCheckMessage = nil
+        Task {
+            await hydrateAuthenticatedSession(phone: currentPhoneNumber, userId: userId)
+            self.isRefreshingStatus = false
+            if self.currentUser?.status.isApproved == true {
+                self.statusCheckMessage = Strings.copy(en: "Your provider account is verified and approved!", ur: "آپ کا اکاؤنٹ منظور ہو چکا ہے!", self.language)
+            } else if self.currentUser?.status == .rejected {
+                self.statusCheckMessage = Strings.copy(en: "Application was not approved. Please contact support.", ur: "درخواست منظور نہیں ہوئی۔ سپورٹ سے رابطہ کریں۔", self.language)
+            } else {
+                self.statusCheckMessage = Strings.copy(en: "Still under review by operations.", ur: "ابھی جانچ جاری ہے۔", self.language)
+            }
+        }
+    }
+
+    // MARK: - Customer Flows
+
+    var activeCustomerJob: ServiceRequest? {
+        customerRequests.first { $0.status.isActiveForCustomer }
+    }
+
+    var latestCompletedCustomerJob: ServiceRequest? {
+        customerRequests
+            .filter { $0.status == .completed }
+            .sorted { ($0.completedAt ?? $0.createdAt) > ($1.completedAt ?? $1.createdAt) }
+            .first
+    }
+
+    var customerAwaitingRatingJob: ServiceRequest? {
+        customerRequests.first { $0.status == .awaitingCustomerConfirmation || ($0.status == .completed && $0.ratingGiven == nil) }
+    }
+
+    func openRequestFlow(
+        categoryId: String? = nil,
+        problemDraft: String = "",
+        assetDraft: String = "",
+        aiResult: CategoryDetectionResult? = nil
+    ) {
+        if isGuestMode || !isAuthenticated {
+            promptSignIn { [weak self] in
+                self?.openRequestFlow(categoryId: categoryId, problemDraft: problemDraft, assetDraft: assetDraft, aiResult: aiResult)
+            }
+            return
+        }
+        draftCategoryId = categoryId ?? aiResult?.categoryId ?? "plumbing"
+        draftProblemText = problemDraft
+        draftAssetName = assetDraft.isEmpty ? (aiResult?.assetName ?? "") : assetDraft
+        draftAiResult = aiResult
+        requestSubmissionError = nil
+        isShowingRequestFlow = true
+    }
+
+    func submitCustomerRequest(
+        categoryId: String,
+        serviceTitle: String,
+        description: String,
+        cityArea: String,
+        fullAddress: String,
+        budgetRs: Int,
+        lat: Double?,
+        lng: Double?,
+        bookingType: BookingType,
+        diagnosticFeeRs: Int,
+        urgency: String,
+        preferredSchedule: String,
+        assetName: String,
+        dispatchMode: DispatchMode,
+        requestedDateIso: String?,
+        preferredTimeWindow: String?,
+        scheduleFlexibility: String?,
+        isSafetySensitive: Bool,
+        relatedPriorJobId: String?,
+        priorServiceContext: String?
+    ) async -> ServiceRequest? {
+        guard let user = currentUser else { return nil }
+        isSubmittingRequest = true
+        requestSubmissionError = nil
+        defer { isSubmittingRequest = false }
+
+        let catItem = ServiceCatalog.findCategory(categoryId)
+        let categoryTitle = catItem?.localizedName(.english) ?? "Plumbing & Water"
+
+        do {
+            let jobId = try await client.createJob(
+                customerPhone: user.phone,
+                customerName: user.name.isEmpty ? "Customer" : user.name,
+                category: categoryTitle,
+                categoryId: categoryId,
+                serviceTitle: serviceTitle,
+                description: description,
+                cityArea: cityArea,
+                fullAddress: fullAddress,
+                budgetRs: budgetRs,
+                lat: lat,
+                lng: lng,
+                bookingType: bookingType,
+                diagnosticFeeRs: diagnosticFeeRs,
+                urgency: urgency,
+                preferredSchedule: preferredSchedule,
+                assetName: assetName,
+                dispatchMode: dispatchMode,
+                requestedDateIso: requestedDateIso,
+                preferredTimeWindow: preferredTimeWindow,
+                scheduleFlexibility: scheduleFlexibility,
+                isSafetySensitive: isSafetySensitive,
+                relatedPriorJobId: relatedPriorJobId,
+                priorServiceContext: priorServiceContext
+            )
+
+            let created = ServiceRequest(
+                id: jobId,
+                customerId: user.id,
+                customerPhone: user.phone,
+                customerName: user.name.isEmpty ? "Customer" : user.name,
+                categoryId: categoryId,
+                categoryTitle: categoryTitle,
+                serviceTitle: serviceTitle,
+                description: description,
+                cityArea: cityArea,
+                fullAddress: fullAddress,
+                budgetRs: budgetRs,
+                status: .searching,
+                createdAt: Date(),
+                lat: lat,
+                lng: lng,
+                bookingType: bookingType,
+                diagnosticFeeRs: diagnosticFeeRs,
+                urgencyLevel: urgency,
+                preferredSchedule: preferredSchedule,
+                assetName: assetName,
+                dispatchMode: dispatchMode,
+                requestedDateIso: requestedDateIso,
+                preferredTimeWindow: preferredTimeWindow,
+                scheduleFlexibility: scheduleFlexibility,
+                isSafetySensitive: isSafetySensitive,
+                relatedPriorJobId: relatedPriorJobId,
+                priorServiceContext: priorServiceContext
+            )
+            customerRequests.insert(created, at: 0)
+            activeLiveRequest = created
+            cacheCustomerJobs(customerRequests)
+            startWatchingOffers(for: jobId)
+            return created
+        } catch {
+            requestSubmissionError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func startWatchingOffers(for jobId: String) {
+        offersPollTask?.cancel()
+        offersSub?.disconnect()
+
+        let sub = SupabaseRealtimeSubscription(
+            topic: "job-offers-\(jobId)",
+            table: "job_offers",
+            filter: "job_id=eq.\(jobId)",
+            accessTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+        )
+        sub.onPostgresChange = { [weak self] _ in
+            Task { @MainActor in
+                await self?.refreshOffersAndActiveJob(jobId: jobId)
+            }
+        }
+        sub.connect()
+        offersSub = sub
+
+        offersPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshOffersAndActiveJob(jobId: jobId)
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
+    }
+
+    func stopWatchingOffers() {
+        offersPollTask?.cancel()
+        offersSub?.disconnect()
+        offersSub = nil
+    }
+
+    func refreshOffersAndActiveJob(jobId: String) async {
+        if let updated = try? await client.getJobById(jobId) {
+            if activeLiveRequest?.id == jobId {
+                activeLiveRequest = updated
+            }
+            upsertLocalCustomerJob(updated)
+            if updated.status != .searching {
+                stopWatchingOffers()
+            }
+        }
+        if let offers = try? await client.getOffersForJob(jobId) {
+            let prevIds = Set(incomingOffers.map(\.id))
+            incomingOffers = offers
+            if let newest = offers.first(where: { $0.status == "pending" && !prevIds.contains($0.id) }) {
+                LocalNotificationManager.shared.post(
+                    title: "New technician offer",
+                    body: "\(newest.providerName) proposed Rs \(newest.effectivePriceRs)",
+                    identifier: "offer-\(newest.id)"
+                )
+            }
+        }
+    }
+
+    func acceptOffer(_ offer: JobOffer, on jobId: String) async -> Result<Void, Error> {
+        do {
+            try await client.acceptJobOffer(jobId: jobId, offer: offer)
+            await refreshOffersAndActiveJob(jobId: jobId)
+            return .success(())
+        } catch {
+            await refreshOffersAndActiveJob(jobId: jobId)
+            return .failure(error)
+        }
+    }
+
+    func rejectOffer(_ offer: JobOffer, on jobId: String) async {
+        _ = try? await client.rejectJobOffer(offerId: offer.id)
+        await refreshOffersAndActiveJob(jobId: jobId)
+    }
+
+    func approveDiagnosticQuote(job: ServiceRequest) async -> Result<Void, Error> {
+        guard let quoted = job.quotedRepairPriceRs else {
+            return .failure(HomEaseAPIError.validation("No quote amount available."))
+        }
+        do {
+            try await client.approveJobQuote(jobId: job.id, expectedQuotedPriceRs: quoted)
+            await refreshAllData()
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func confirmCustomerCompletionAndRate(job: ServiceRequest, rating: Int, comment: String) async -> Result<Void, Error> {
+        do {
+            if job.status != .completed {
+                try await client.updateJobStatus(jobId: job.id, status: .completed)
+            }
+            if let customerId = client.getSession()?.userId, let providerId = job.selectedProviderId {
+                try? await client.submitJobRating(jobId: job.id, customerId: customerId, providerId: providerId, rating: rating, comment: comment)
+            }
+            if let idx = customerRequests.firstIndex(where: { $0.id == job.id }) {
+                customerRequests[idx].status = .completed
+                customerRequests[idx].completedAt = Date()
+                customerRequests[idx].ratingGiven = rating
+                customerRequests[idx].ratingComment = comment
+                cacheCustomerJobs(customerRequests)
+            }
+            await refreshAllData()
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func cancelJob(_ job: ServiceRequest, by role: UserRole, reason: String) async -> Result<Void, Error> {
+        do {
+            try await client.cancelJob(jobId: job.id, cancelledBy: role.wireValue, reason: reason)
+            if activeLiveRequest?.id == job.id {
+                activeLiveRequest = nil
+                stopWatchingOffers()
+            }
+            await refreshAllData()
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func reportDispute(jobId: String, role: UserRole, category: String, description: String) async -> Result<Void, Error> {
+        do {
+            try await client.reportJobDispute(jobId: jobId, reporterRole: role.wireValue, category: category, description: description)
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func updateJobAsset(jobId: String, assetName: String) async -> Result<Void, Error> {
+        do {
+            let ok = try await client.updateJobAssetName(jobId: jobId, assetName: assetName)
+            if ok {
+                if let idx = customerRequests.firstIndex(where: { $0.id == jobId }) {
+                    customerRequests[idx].assetName = assetName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    cacheCustomerJobs(customerRequests)
+                }
+                return .success(())
+            }
+            return .failure(HomEaseAPIError.validation("Could not update asset tag."))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    // MARK: - Provider Flows
+
+    var providerActiveJob: ServiceRequest? {
+        providerAssignedJobs.first {
+            $0.status == .accepted || $0.status == .onTheWay || $0.status == .arrived || $0.status == .inProgress
+        }
+    }
+
+    var providerPastJobs: [ServiceRequest] {
+        providerAssignedJobs.filter {
+            $0.status == .awaitingCustomerConfirmation || $0.status == .completed || $0.status == .cancelled
+        }
+    }
+
+    var providerTotalEarnedRs: Int {
+        providerAssignedJobs
+            .filter { $0.status == .completed }
+            .reduce(0) { $0 + ($1.agreedPriceRs > 0 ? $1.agreedPriceRs : $1.budgetRs) }
+    }
+
+    func toggleProviderOnline(_ isOnline: Bool) {
+        guard currentUser?.status.isApproved == true else {
+            providerActionError = Strings.copy(en: "Verification must be approved before going online.", ur: "آن لائن ہونے سے پہلے اکاؤنٹ کی منظوری ضروری ہے۔", language)
+            return
+        }
+        providerActionLoading = true
+        providerActionError = nil
+        Task {
+            let loc = await LocationManager.shared.requestCurrentLocation()
+            do {
+                let ok = try await client.updateProviderPresence(
+                    isOnline: isOnline,
+                    lat: loc?.coordinate.latitude,
+                    lng: loc?.coordinate.longitude,
+                    availabilityWindow: currentUser?.availabilityWindow ?? "all_day"
+                )
+                if ok {
+                    self.currentUser?.isOnline = isOnline
+                    if let loc {
+                        self.currentUser?.lat = loc.coordinate.latitude
+                        self.currentUser?.lng = loc.coordinate.longitude
+                    }
+                    if let u = self.currentUser { self.cacheProfile(u) }
+                    if isOnline {
+                        await self.refreshOpenJobs()
+                    } else {
+                        self.availableJobs = []
+                    }
+                }
+            } catch {
+                self.providerActionError = error.localizedDescription
+            }
+            self.providerActionLoading = false
+        }
+    }
+
+    func refreshOpenJobs(category: String? = nil) async {
+        guard activeRole == .provider, currentUser?.status.isApproved == true else { return }
+        if let jobs = try? await client.getOpenJobs(category: category) {
+            self.availableJobs = jobs
+        }
+    }
+
+    func providerAcceptDirectly(_ job: ServiceRequest) async -> Result<Void, Error> {
+        providerActionLoading = true
+        providerActionError = nil
+        defer { providerActionLoading = false }
+        do {
+            try await client.acceptJobDirectly(jobId: job.id)
+            providerActionNotice = Strings.copy(en: "Job accepted! Customer address unlocked.", ur: "کام قبول ہو گیا! گاہک کا پتہ کھل گیا ہے۔", language)
+            await refreshAllData()
+            startStreamingProviderLocationIfNeeded()
+            return .success(())
+        } catch {
+            providerActionError = error.localizedDescription
+            return .failure(error)
+        }
+    }
+
+    func providerSubmitOffer(
+        job: ServiceRequest,
+        priceRs: Int,
+        note: String?,
+        proposedAvailability: String?
+    ) async -> Result<String, Error> {
+        providerActionLoading = true
+        providerActionError = nil
+        defer { providerActionLoading = false }
+        do {
+            let offerId = try await client.submitJobOffer(
+                jobId: job.id,
+                priceRs: priceRs,
+                offerNote: note,
+                proposedAvailability: proposedAvailability
+            )
+            providerActionNotice = Strings.copy(en: "Offer sent to customer (Rs \(priceRs)).", ur: "پیشکش گاہک کو بھیج دی گئی۔", language)
+            return .success(offerId)
+        } catch {
+            providerActionError = error.localizedDescription
+            return .failure(error)
+        }
+    }
+
+    func providerAdvanceStatus(job: ServiceRequest, to nextStatus: RequestStatus) async -> Result<Void, Error> {
+        providerActionLoading = true
+        providerActionError = nil
+        defer { providerActionLoading = false }
+        do {
+            try await client.updateJobStatus(jobId: job.id, status: nextStatus)
+            await refreshAllData()
+            if nextStatus == .onTheWay {
+                startStreamingProviderLocationIfNeeded()
+            } else if !nextStatus.isInField {
+                LocationManager.shared.stopContinuousUpdates()
+            }
+            return .success(())
+        } catch {
+            providerActionError = error.localizedDescription
+            return .failure(error)
+        }
+    }
+
+    func providerSubmitDiagnosticQuote(job: ServiceRequest, repairPriceRs: Int) async -> Result<Void, Error> {
+        providerActionLoading = true
+        providerActionError = nil
+        defer { providerActionLoading = false }
+        do {
+            try await client.submitJobQuote(jobId: job.id, quotedRepairPriceRs: repairPriceRs)
+            providerActionNotice = Strings.copy(en: "Diagnostic quote (Rs \(repairPriceRs)) sent for customer approval.", ur: "مرمت کی قیمت منظوری کے لیے بھیج دی گئی۔", language)
+            await refreshAllData()
+            return .success(())
+        } catch {
+            providerActionError = error.localizedDescription
+            return .failure(error)
+        }
+    }
+
+    func updateProviderProfile(
+        name: String,
+        cityArea: String,
+        categories: [String],
+        yearsExperience: String,
+        serviceRadiusKm: Int,
+        bio: String,
+        shopName: String,
+        payoutMethod: String,
+        payoutAccountNumber: String
+    ) async -> Result<Void, Error> {
+        guard var profile = currentUser else {
+            return .failure(HomEaseAPIError.sessionExpired("Please sign in first."))
+        }
+        do {
+            try await client.updateProviderRemoteProfile(
+                phone: profile.phone,
+                name: name,
+                cityArea: cityArea,
+                categories: categories,
+                yearsExperience: yearsExperience,
+                serviceRadiusKm: serviceRadiusKm,
+                bio: bio,
+                shopName: shopName,
+                payoutMethod: payoutMethod,
+                payoutAccountNumber: payoutAccountNumber
+            )
+            profile.name = name
+            profile.cityArea = cityArea
+            profile.categories = categories
+            profile.yearsExperience = yearsExperience
+            profile.serviceRadiusKm = serviceRadiusKm
+            profile.bio = bio
+            profile.shopName = shopName
+            profile.payoutMethod = payoutMethod
+            profile.payoutAccountNumber = payoutAccountNumber
+            self.currentUser = profile
+            cacheProfile(profile)
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func startStreamingProviderLocationIfNeeded() {
+        guard activeRole == .provider, let active = providerActiveJob else {
+            LocationManager.shared.stopContinuousUpdates()
+            return
+        }
+        let providerId = client.getSession()?.userId ?? active.selectedProviderId ?? ""
+        LocationManager.shared.startContinuousUpdates { [weak self] location in
+            Task {
+                await self?.client.upsertProviderLocation(
+                    jobId: active.id,
+                    providerId: providerId,
+                    lat: location.coordinate.latitude,
+                    lng: location.coordinate.longitude,
+                    heading: location.course >= 0 ? location.course : nil
+                )
+            }
+        }
+    }
+
+    // MARK: - Live Tracking, Chat & Agora Voice Signaling
+
+    func openTracking(for job: ServiceRequest) {
+        trackingJob = job
+        trackingPollTask?.cancel()
+        trackingSub?.disconnect()
+
+        let sub = SupabaseRealtimeSubscription(
+            topic: "tracking-\(job.id)",
+            table: "provider_locations",
+            filter: "job_id=eq.\(job.id)",
+            accessTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+        )
+        sub.onPostgresChange = { [weak self] ev in
+            guard let lat = ev.record["lat"] as? Double, let lng = ev.record["lng"] as? Double else { return }
+            let loc = ProviderLocation(
+                jobId: job.id,
+                providerId: (ev.record["provider_id"] as? String) ?? "",
+                lat: lat,
+                lng: lng,
+                heading: ev.record["heading"] as? Double,
+                updatedAt: ev.record["updated_at"] as? String
+            )
+            Task { @MainActor in
+                self?.trackingProviderLocation = loc
+            }
+        }
+        sub.connect()
+        trackingSub = sub
+
+        trackingPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let loc = await self?.client.getProviderLocation(jobId: job.id) {
+                    self?.trackingProviderLocation = loc
+                }
+                if let updated = try? await self?.client.getJobById(job.id) {
+                    self?.trackingJob = updated
+                    self?.upsertLocalCustomerJob(updated)
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+
+    func closeTracking() {
+        trackingPollTask?.cancel()
+        trackingSub?.disconnect()
+        trackingSub = nil
+        trackingJob = nil
+        trackingProviderLocation = nil
+    }
+
+    func openChat(for job: ServiceRequest) {
+        activeChatJob = job
+        chatPollTask?.cancel()
+        jobChatSub?.disconnect()
+
+        let sub = SupabaseRealtimeSubscription(
+            topic: "job-chat-\(job.id)",
+            table: "job_messages",
+            filter: "job_id=eq.\(job.id)",
+            accessTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+        )
+        sub.onBroadcast = { [weak self] event in
+            if event.event == "call_signal" {
+                if let text = event.payload["message"] as? String {
+                    Task { @MainActor in self?.handleIncomingCallSignal(text: text, jobId: job.id) }
+                }
+            } else if event.event == "chat_message", let msg = HomEaseSupabaseClient.parseMessage(event.payload) {
+                Task { @MainActor in self?.appendChatMessageIfNew(msg) }
+            }
+        }
+        sub.onPostgresChange = { [weak self] ev in
+            if let msg = HomEaseSupabaseClient.parseMessage(ev.record) {
+                Task { @MainActor in
+                    if msg.isCallSignal {
+                        self?.handleIncomingCallSignal(text: msg.message, jobId: job.id)
+                    } else {
+                        self?.appendChatMessageIfNew(msg)
+                    }
+                }
+            }
+        }
+        sub.connect()
+        jobChatSub = sub
+
+        chatPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let msgs = await self?.client.getJobMessages(jobId: job.id) ?? []
+                self?.chatMessages = msgs.filter { !$0.isCallSignal }
+                if let readerId = self?.client.getSession()?.userId {
+                    await self?.client.markMessagesAsRead(jobId: job.id, readerId: readerId)
+                }
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
+    }
+
+    func closeChat() {
+        chatPollTask?.cancel()
+        jobChatSub?.disconnect()
+        jobChatSub = nil
+        activeChatJob = nil
+        chatMessages = []
+    }
+
+    func sendChatMessage(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let job = activeChatJob else { return }
+        let senderId = client.getSession()?.userId ?? ""
+        let senderType = activeRole.wireValue
+
+        Task {
+            let sent = await client.sendJobMessage(jobId: job.id, senderId: senderId, senderType: senderType, messageText: trimmed)
+            appendChatMessageIfNew(sent)
+            jobChatSub?.sendBroadcast(event: "chat_message", payload: [
+                "id": sent.id,
+                "job_id": sent.jobId,
+                "sender_id": sent.senderId,
+                "sender_type": sent.senderType,
+                "message": sent.message,
+                "created_at": sent.createdAt
+            ])
+        }
+    }
+
+    private func appendChatMessageIfNew(_ msg: JobMessage) {
+        guard !msg.isCallSignal else { return }
+        if !chatMessages.contains(where: { $0.id == msg.id }) {
+            chatMessages.append(msg)
+        }
+    }
+
+    func initiateVoiceCall(for job: ServiceRequest) {
+        let callerId = client.getSession()?.userId ?? ""
+        let callerName = currentUser?.name ?? (activeRole == .provider ? "Technician" : "Customer")
+        let targetName = activeRole == .provider ? job.customerName : (job.selectedProviderName ?? "Technician")
+        let targetRole = activeRole == .provider ? "Customer" : "Service Provider"
+        let targetPhone = activeRole == .provider ? job.customerPhone : (job.selectedProviderPhone ?? "")
+
+        let channelName = AgoraVoiceManager.expectedChannelName(jobId: job.id)
+        let sessionId = String(UUID().uuidString.prefix(8))
+        activeCallSessionId = sessionId
+
+        AgoraVoiceManager.shared.startCall(
+            jobId: job.id,
+            targetName: targetName,
+            targetRole: targetRole,
+            targetPhone: targetPhone,
+            callerId: callerId,
+            isIncoming: false
+        )
+        isShowingInCallSheet = true
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let signal = "[[CALL_SIGNAL:START:\(channelName):\(callerName):\(currentPhoneNumber):\(targetPhone):\(sessionId):\(nowMs)]]"
+        sendCallSignal(jobId: job.id, signal: signal)
+    }
+
+    func acceptIncomingCall(_ info: IncomingCallInfo) {
+        incomingCall = nil
+        activeCallSessionId = info.callSessionId
+        let callerId = client.getSession()?.userId ?? ""
+        AgoraVoiceManager.shared.startCall(
+            jobId: info.jobId,
+            targetName: info.callerName,
+            targetRole: info.callerRole,
+            targetPhone: info.callerPhone,
+            callerId: callerId,
+            isIncoming: true
+        )
+        isShowingInCallSheet = true
+        let signal = "[[CALL_SIGNAL:ACCEPT:\(info.channelName):\(currentPhoneNumber):\(info.callSessionId)]]"
+        sendCallSignal(jobId: info.jobId, signal: signal)
+    }
+
+    func declineIncomingCall(_ info: IncomingCallInfo) {
+        incomingCall = nil
+        let signal = "[[CALL_SIGNAL:DECLINE:\(info.channelName):\(currentPhoneNumber):\(info.callSessionId)]]"
+        sendCallSignal(jobId: info.jobId, signal: signal)
+    }
+
+    func endActiveVoiceCall() {
+        let currentState = AgoraVoiceManager.shared.callState
+        AgoraVoiceManager.shared.endCall()
+        if let sid = activeCallSessionId {
+            activeCallSessionId = nil
+            let jobId: String? = switch currentState {
+            case .connecting(let j, _, _, _, _): j
+            case .connected(let j, _, _, _, _, _, _, _, _): j
+            default: nil
+            }
+            if let jobId {
+                let channel = AgoraVoiceManager.expectedChannelName(jobId: jobId)
+                let signal = "[[CALL_SIGNAL:END:\(channel):\(currentPhoneNumber):\(sid)]]"
+                sendCallSignal(jobId: jobId, signal: signal)
+            }
+        }
+    }
+
+    private func sendCallSignal(jobId: String, signal: String) {
+        let senderId = client.getSession()?.userId ?? ""
+        let senderType = activeRole.wireValue
+        let payload: [String: Any] = [
+            "id": UUID().uuidString.lowercased(),
+            "job_id": jobId,
+            "sender_id": senderId,
+            "sender_type": senderType,
+            "message": signal,
+            "created_at": HomEaseSupabaseClient.isoTimestamp()
+        ]
+        globalChatSub?.sendBroadcast(event: "call_signal", payload: payload)
+        jobChatSub?.sendBroadcast(event: "call_signal", payload: payload)
+        Task {
+            _ = await client.sendJobMessage(jobId: jobId, senderId: senderId, senderType: senderType, messageText: signal)
+        }
+    }
+
+    func handleIncomingCallSignal(text: String, jobId: String) {
+        guard text.hasPrefix("[[CALL_SIGNAL:"), text.hasSuffix("]]") else { return }
+        let inner = String(text.dropFirst("[[CALL_SIGNAL:".count).dropLast(2))
+        let parts = inner.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2 else { return }
+        let action = parts[0]
+        let channel = parts[1]
+
+        switch action {
+        case "START":
+            guard parts.count >= 7 else { return }
+            let callerName = parts[2]
+            let callerPhone = parts[3]
+            let targetPhone = parts[4]
+            let sessionId = parts[5]
+            let myDigits = String(currentPhoneNumber.filter(\.isNumber).suffix(10))
+            let callerDigits = String(callerPhone.filter(\.isNumber).suffix(10))
+            let targetDigits = String(targetPhone.filter(\.isNumber).suffix(10))
+            guard !myDigits.isEmpty, callerDigits != myDigits, (targetDigits.isEmpty || targetDigits == myDigits) else { return }
+            incomingCall = IncomingCallInfo(
+                jobId: jobId,
+                channelName: channel,
+                callerName: callerName,
+                callerRole: activeRole == .provider ? "Customer" : "Service Provider",
+                callerPhone: callerPhone,
+                callSessionId: sessionId
+            )
+        case "ACCEPT":
+            AgoraVoiceManager.shared.markRemoteAccepted()
+        case "DECLINE":
+            AgoraVoiceManager.shared.endCall(reason: "Call declined")
+        case "END":
+            if incomingCall?.channelName == channel {
+                incomingCall = nil
+            }
+            if case .connected = AgoraVoiceManager.shared.callState {
+                AgoraVoiceManager.shared.endCall(reason: "Call ended")
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: - Background Sync & Realtime Setup
+
+    func startRealtimeAndSyncLoops() {
+        syncLoopTask?.cancel()
+        globalChatSub?.disconnect()
+        openBroadcastSub?.disconnect()
+
+        let global = SupabaseRealtimeSubscription(
+            topic: "homease-global-chat",
+            accessTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+        )
+        global.onBroadcast = { [weak self] event in
+            guard let self else { return }
+            if event.event == "call_signal",
+               let text = event.payload["message"] as? String,
+               let jobId = event.payload["job_id"] as? String {
+                Task { @MainActor in self.handleIncomingCallSignal(text: text, jobId: jobId) }
+            } else if event.event == "chat_message", let msg = HomEaseSupabaseClient.parseMessage(event.payload) {
+                let myId = self.client.getSession()?.userId
+                if msg.senderId != myId && self.activeChatJob?.id != msg.jobId {
+                    Task { @MainActor in
+                        self.inAppBanner = InAppMessageBanner(
+                            jobId: msg.jobId,
+                            senderName: msg.senderType == "provider" ? "Technician" : "Customer",
+                            senderRole: msg.senderType,
+                            messageText: msg.message
+                        )
+                    }
+                }
+            }
+        }
+        global.connect()
+        globalChatSub = global
+
+        let broadcasts = SupabaseRealtimeSubscription(
+            topic: "open-job-broadcasts",
+            table: "open_job_broadcasts",
+            accessTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+        )
+        broadcasts.onPostgresChange = { [weak self] _ in
+            Task { @MainActor in
+                await self?.refreshOpenJobs()
+            }
+        }
+        broadcasts.connect()
+        openBroadcastSub = broadcasts
+
+        syncLoopTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshAllData()
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+    }
+
+    func stopRealtimeAndSyncLoops() {
+        syncLoopTask?.cancel()
+        offersPollTask?.cancel()
+        trackingPollTask?.cancel()
+        chatPollTask?.cancel()
+        globalChatSub?.disconnect()
+        jobChatSub?.disconnect()
+        trackingSub?.disconnect()
+        offersSub?.disconnect()
+        openBroadcastSub?.disconnect()
+    }
+
+    func refreshAllData() async {
+        guard isAuthenticated, let userId = client.getSession()?.userId else { return }
+        do {
+            let cJobs = try await client.getCustomerJobs(customerId: userId)
+            self.customerRequests = cJobs
+            self.cacheCustomerJobs(cJobs)
+            self.isOfflineBannerVisible = false
+
+            if let liveId = activeLiveRequest?.id, let updatedLive = cJobs.first(where: { $0.id == liveId }) {
+                self.activeLiveRequest = updatedLive
+            }
+
+            if activeRole == .provider || currentUser?.status.isApproved == true {
+                let pJobs = try await client.getProviderAssignedJobs(providerId: userId)
+                self.providerAssignedJobs = pJobs
+                self.cacheProviderJobs(pJobs)
+                if currentUser?.isOnline == true && currentUser?.status.isApproved == true {
+                    await refreshOpenJobs()
+                }
+            }
+        } catch {
+            if case HomEaseAPIError.sessionExpired = error {
+                // Handled by refresh coordinator
+            } else {
+                self.isOfflineBannerVisible = true
+            }
+        }
+    }
+
+    private func upsertLocalCustomerJob(_ job: ServiceRequest) {
+        if let idx = customerRequests.firstIndex(where: { $0.id == job.id }) {
+            customerRequests[idx] = job
+        } else {
+            customerRequests.insert(job, at: 0)
+        }
+        cacheCustomerJobs(customerRequests)
+    }
+}

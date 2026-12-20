@@ -1,0 +1,1221 @@
+import Foundation
+
+enum HomEaseAPIError: LocalizedError {
+    case sessionExpired(String)
+    case httpError(Int, String)
+    case validation(String)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .sessionExpired(let msg): return msg
+        case .httpError(_, let msg): return msg
+        case .validation(let msg): return msg
+        case .invalidResponse: return "Unexpected server response. Please try again."
+        }
+    }
+}
+
+struct OtpVerifyResult: Equatable {
+    let isNewUser: Bool
+    let userId: String
+    let accessToken: String
+    let refreshToken: String?
+    let phone: String
+}
+
+struct AgoraTokenResponse: Equatable {
+    let token: String
+    let channelName: String
+    let uid: Int
+    let expiresIn: Int
+    let appId: String
+}
+
+private actor RefreshCoordinator {
+    private var inFlight: Task<Result<SupabaseSession, Error>, Never>?
+
+    func refresh(
+        failedAccessToken: String?,
+        currentSession: () -> SupabaseSession?,
+        performRefresh: @escaping (SupabaseSession) async -> Result<SupabaseSession, Error>
+    ) async -> Result<SupabaseSession, Error> {
+        if let existing = inFlight {
+            return await existing.value
+        }
+
+        if let cur = currentSession(),
+           let failed = failedAccessToken,
+           cur.accessToken != failed,
+           HomEaseSupabaseClient.isTokenValid(cur.accessToken) {
+            return .success(cur)
+        }
+
+        guard let cur = currentSession() else {
+            return .failure(HomEaseAPIError.sessionExpired("Your session expired. Please sign in again."))
+        }
+
+        let task = Task {
+            await performRefresh(cur)
+        }
+        inFlight = task
+        let result = await task.value
+        inFlight = nil
+        return result
+    }
+}
+
+final class HomEaseSupabaseClient {
+    static let shared = HomEaseSupabaseClient()
+
+    private let refreshCoordinator = RefreshCoordinator()
+    private let sessionLock = NSLock()
+    private var cachedSession: SupabaseSession?
+
+    var onSessionExpired: ((String) -> Void)?
+
+    private init() {
+        cachedSession = KeychainSessionStore.shared.load()
+    }
+
+    // MARK: - Phone Normalization
+
+    static func normalizePhone(_ phone: String) -> String {
+        let digits = phone.filter { $0.isNumber }
+        guard !digits.isEmpty else { return "" }
+        let national: String
+        if digits.hasPrefix("920") {
+            national = String(digits.dropFirst(3))
+        } else if digits.hasPrefix("92") {
+            national = String(digits.dropFirst(2))
+        } else if digits.hasPrefix("0") {
+            national = String(digits.dropFirst(1))
+        } else {
+            national = digits
+        }
+        return "+92\(national)"
+    }
+
+    static func isValidPakistanOrE164(_ phoneE164: String) -> Bool {
+        phoneE164.range(of: #"^\+923\d{9}$"#, options: .regularExpression) != nil ||
+        phoneE164.range(of: #"^\+[1-9]\d{7,14}$"#, options: .regularExpression) != nil
+    }
+
+    // MARK: - Session & JWT Lifecycle
+
+    func getSession() -> SupabaseSession? {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        if cachedSession == nil {
+            cachedSession = KeychainSessionStore.shared.load()
+        }
+        return cachedSession
+    }
+
+    func setSession(_ session: SupabaseSession) {
+        sessionLock.lock()
+        cachedSession = session
+        sessionLock.unlock()
+        KeychainSessionStore.shared.save(session)
+    }
+
+    func clearSession() {
+        sessionLock.lock()
+        cachedSession = nil
+        sessionLock.unlock()
+        KeychainSessionStore.shared.clear()
+    }
+
+    var isAuthenticated: Bool {
+        guard let session = getSession() else { return false }
+        return Self.isTokenValid(session.accessToken) || !(session.refreshToken ?? "").isEmpty
+    }
+
+    static func isTokenValid(_ token: String?) -> Bool {
+        guard let token, !token.isEmpty, token != HomEaseConfig.supabaseAnonKey else { return false }
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return false }
+        var base64 = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = base64.count % 4
+        if rem > 0 { base64 += String(repeating: "=", count: 4 - rem) }
+        guard let data = Data(base64Encoded: base64),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let exp = json["exp"] as? TimeInterval else {
+            return false
+        }
+        return Date().timeIntervalSince1970 + 30 < exp
+    }
+
+    private func baseHeaders(bearer: String? = nil) -> [String: String] {
+        let token = bearer ?? HomEaseConfig.supabaseAnonKey
+        return [
+            "apikey": HomEaseConfig.supabaseAnonKey,
+            "Authorization": "Bearer \(token)",
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+        ]
+    }
+
+    func refreshSession(failedAccessToken: String? = nil) async -> Result<SupabaseSession, Error> {
+        await refreshCoordinator.refresh(
+            failedAccessToken: failedAccessToken,
+            currentSession: { [weak self] in self?.getSession() },
+            performRefresh: { [weak self] cur in
+                guard let self else {
+                    return .failure(HomEaseAPIError.sessionExpired("Session unavailable."))
+                }
+                guard let refresh = cur.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !refresh.isEmpty,
+                      let url = URL(string: "\(HomEaseConfig.supabaseURL)/auth/v1/token?grant_type=refresh_token") else {
+                    self.clearSession()
+                    let msg = "Your session expired. Please sign in again."
+                    self.onSessionExpired?(msg)
+                    return .failure(HomEaseAPIError.sessionExpired(msg))
+                }
+
+                var req = URLRequest(url: url, timeoutInterval: 15)
+                req.httpMethod = "POST"
+                self.baseHeaders().forEach { req.setValue($1, forHTTPHeaderField: $0) }
+                req.httpBody = try? JSONSerialization.data(withJSONObject: ["refresh_token": refresh])
+
+                do {
+                    let (data, response) = try await URLSession.shared.data(for: req)
+                    guard let http = response as? HTTPURLResponse else {
+                        return .failure(HomEaseAPIError.invalidResponse)
+                    }
+                    guard (200...299).contains(http.statusCode),
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let newAccess = Self.cleanString(json["access_token"]) else {
+                        if http.statusCode == 400 || http.statusCode == 401 || http.statusCode == 403 {
+                            self.clearSession()
+                            let msg = "Your session expired. Please sign in again."
+                            self.onSessionExpired?(msg)
+                            return .failure(HomEaseAPIError.sessionExpired(msg))
+                        }
+                        return .failure(HomEaseAPIError.httpError(http.statusCode, "Session refresh failed (HTTP \(http.statusCode))."))
+                    }
+
+                    let newRefresh = Self.cleanString(json["refresh_token"]) ?? refresh
+                    let userObj = json["user"] as? [String: Any]
+                    let userId = Self.cleanString(userObj?["id"]) ?? cur.userId
+                    let updated = SupabaseSession(
+                        userId: userId,
+                        phone: cur.phone,
+                        accessToken: newAccess,
+                        role: cur.role,
+                        refreshToken: newRefresh
+                    )
+                    self.setSession(updated)
+                    return .success(updated)
+                } catch {
+                    return .failure(error)
+                }
+            }
+        )
+    }
+
+    private func requireAccessToken() async throws -> String {
+        guard let session = getSession() else {
+            throw HomEaseAPIError.sessionExpired("Please sign in to continue.")
+        }
+        if Self.isTokenValid(session.accessToken) {
+            return session.accessToken
+        }
+        switch await refreshSession(failedAccessToken: session.accessToken) {
+        case .success(let refreshed):
+            return refreshed.accessToken
+        case .failure(let err):
+            throw err
+        }
+    }
+
+    private func executeAuthenticated(
+        method: String,
+        urlString: String,
+        body: Any? = nil,
+        extraHeaders: [String: String] = [:]
+    ) async throws -> (Data, HTTPURLResponse) {
+        guard let url = URL(string: urlString) else {
+            throw HomEaseAPIError.validation("Invalid URL: \(urlString)")
+        }
+        let token = try await requireAccessToken()
+        let (data, http) = try await performRequest(method: method, url: url, token: token, body: body, extraHeaders: extraHeaders)
+
+        if http.statusCode == 401 {
+            if case .success(let refreshed) = await refreshSession(failedAccessToken: token) {
+                return try await performRequest(method: method, url: url, token: refreshed.accessToken, body: body, extraHeaders: extraHeaders)
+            }
+        }
+        return (data, http)
+    }
+
+    private func performRequest(
+        method: String,
+        url: URL,
+        token: String,
+        body: Any?,
+        extraHeaders: [String: String]
+    ) async throws -> (Data, HTTPURLResponse) {
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.httpMethod = method
+        baseHeaders(bearer: token).forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        extraHeaders.forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        if let rawData = body as? Data {
+            req.httpBody = rawData
+        } else if let body {
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HomEaseAPIError.invalidResponse
+        }
+        return (data, http)
+    }
+
+    // MARK: - WhatsApp-First Auth
+
+    func sendWhatsAppOtp(phone: String) async -> Result<Bool, Error> {
+        let e164 = Self.normalizePhone(phone)
+        guard Self.isValidPakistanOrE164(e164) else {
+            return .failure(HomEaseAPIError.validation("Please enter a valid Pakistani mobile number (+92 3XX XXXXXXX)."))
+        }
+        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/auth/v1/otp") else {
+            return .failure(HomEaseAPIError.invalidResponse)
+        }
+        do {
+            let (data, http) = try await performRequest(
+                method: "POST",
+                url: url,
+                token: HomEaseConfig.supabaseAnonKey,
+                body: ["phone": e164, "create_user": true],
+                extraHeaders: [:]
+            )
+            if (200...299).contains(http.statusCode) {
+                return .success(true)
+            }
+            let fallback = http.statusCode == 429
+                ? "Please wait before requesting another WhatsApp verification code."
+                : "Could not send WhatsApp verification code (HTTP \(http.statusCode))."
+            let msg = Self.parseErrorMessage(data: data, fallback: fallback)
+            return .failure(HomEaseAPIError.httpError(http.statusCode, msg))
+        } catch {
+            return .failure(HomEaseAPIError.validation("Network error while sending WhatsApp code. Please try again."))
+        }
+    }
+
+    func verifyWhatsAppOtp(phone: String, code: String) async -> Result<OtpVerifyResult, Error> {
+        let e164 = Self.normalizePhone(phone)
+        let cleanCode = code.filter { $0.isNumber }
+        guard cleanCode.count == 6 else {
+            return .failure(HomEaseAPIError.validation("Please enter the 6-digit verification code."))
+        }
+        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/auth/v1/verify") else {
+            return .failure(HomEaseAPIError.invalidResponse)
+        }
+        do {
+            let (data, http) = try await performRequest(
+                method: "POST",
+                url: url,
+                token: HomEaseConfig.supabaseAnonKey,
+                body: ["phone": e164, "token": cleanCode, "type": "sms"],
+                extraHeaders: [:]
+            )
+            guard (200...299).contains(http.statusCode) else {
+                let raw = Self.parseErrorMessage(data: data, fallback: "Incorrect or expired verification code.")
+                let friendly: String
+                if raw.localizedCaseInsensitiveContains("expired") {
+                    friendly = "Verification code expired. Please tap Resend Code on WhatsApp."
+                } else if raw.localizedCaseInsensitiveContains("invalid") || http.statusCode == 401 || http.statusCode == 403 {
+                    friendly = "Incorrect 6-digit WhatsApp verification code. Please check and try again."
+                } else {
+                    friendly = raw
+                }
+                return .failure(HomEaseAPIError.httpError(http.statusCode, friendly))
+            }
+
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let accessToken = Self.cleanString(json["access_token"]),
+                  let userObj = json["user"] as? [String: Any],
+                  let userId = Self.cleanString(userObj["id"]) else {
+                return .failure(HomEaseAPIError.validation("Authentication succeeded but session was incomplete."))
+            }
+            let refreshToken = Self.cleanString(json["refresh_token"])
+            let existingRole = getSession()?.role ?? "customer"
+            setSession(SupabaseSession(userId: userId, phone: e164, accessToken: accessToken, role: existingRole, refreshToken: refreshToken))
+
+            let existingUser = try? await getUserByPhone(e164)
+            let providerByPhone = try? await getProviderByPhone(e164)
+            let existingProvider: [String: Any]?
+            if let providerByPhone {
+                existingProvider = providerByPhone
+            } else {
+                existingProvider = try? await getProviderOwnProfile(providerId: userId)
+            }
+            let isNewUser = existingUser == nil && existingProvider == nil
+
+            return .success(OtpVerifyResult(
+                isNewUser: isNewUser,
+                userId: userId,
+                accessToken: accessToken,
+                refreshToken: refreshToken,
+                phone: e164
+            ))
+        } catch {
+            return .failure(HomEaseAPIError.validation("Verification failed due to a network error. Please try again."))
+        }
+    }
+
+    // MARK: - Users & Providers
+
+    func getUserByPhone(_ phone: String) async throws -> [String: Any]? {
+        let encoded = Self.encodeQuery(phone)
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/users?phone=eq.\(encoded)&select=*&limit=1"
+        )
+        guard (200...299).contains(http.statusCode) else { return nil }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.first
+    }
+
+    func getProviderOwnProfile(providerId: String) async throws -> [String: Any]? {
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/service_providers?id=eq.\(providerId)&select=*&limit=1"
+        )
+        guard (200...299).contains(http.statusCode) else { return nil }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.first
+    }
+
+    func getProviderByPhone(_ phone: String) async throws -> [String: Any]? {
+        let encoded = Self.encodeQuery(phone)
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/service_providers?phone=eq.\(encoded)&select=*&limit=1"
+        )
+        guard (200...299).contains(http.statusCode) else { return nil }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.first
+    }
+
+    func upsertUser(_ user: UserProfile) async throws {
+        guard let userId = getSession()?.userId, UUID(uuidString: userId) != nil else {
+            throw HomEaseAPIError.sessionExpired("Please sign in to save your profile.")
+        }
+        let formattedPhone = Self.normalizePhone(user.phone)
+        let payload: [String: Any] = [
+            "id": userId,
+            "phone": formattedPhone,
+            "full_name": user.name,
+            "city": user.cityArea,
+            "role": user.role.wireValue,
+            "notification_preference": user.notificationPreference
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/users",
+            body: payload,
+            extraHeaders: ["Prefer": "resolution=merge-duplicates"]
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to save profile (HTTP \(http.statusCode))."))
+        }
+    }
+
+    func uploadDocument(imageData: Data?, folder: String, phone: String) async -> String? {
+        guard let imageData, !imageData.isEmpty,
+              let userId = getSession()?.userId, UUID(uuidString: userId) != nil else {
+            return nil
+        }
+        let sanitized = phone.replacingOccurrences(of: "+", with: "").replacingOccurrences(of: " ", with: "")
+        let fileName = "\(userId)/\(folder)/\(sanitized)_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(6)).jpg"
+        let uploadURL = "\(HomEaseConfig.supabaseURL)/storage/v1/object/\(HomEaseConfig.providerDocumentsBucket)/\(fileName)"
+        do {
+            let (_, http) = try await executeAuthenticated(
+                method: "POST",
+                urlString: uploadURL,
+                body: imageData,
+                extraHeaders: ["Content-Type": "image/jpeg"]
+            )
+            if (200...299).contains(http.statusCode) {
+                return "\(HomEaseConfig.supabaseURL)/storage/v1/object/authenticated/\(HomEaseConfig.providerDocumentsBucket)/\(fileName)"
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    func submitProviderRegistration(
+        provider: UserProfile,
+        profilePhotoData: Data? = nil,
+        cnicFrontData: Data? = nil,
+        cnicBackData: Data? = nil,
+        businessPhotoData: Data? = nil
+    ) async throws {
+        guard let userId = getSession()?.userId, UUID(uuidString: userId) != nil else {
+            throw HomEaseAPIError.sessionExpired("Please sign in before submitting provider registration.")
+        }
+        let formattedPhone = Self.normalizePhone(provider.phone)
+        let profileURL = await uploadDocument(imageData: profilePhotoData, folder: "avatars", phone: formattedPhone) ?? provider.profilePhotoURL ?? ""
+        let cnicFrontURL = await uploadDocument(imageData: cnicFrontData, folder: "cnic_front", phone: formattedPhone) ?? provider.cnicFrontURL ?? ""
+        let cnicBackURL = await uploadDocument(imageData: cnicBackData, folder: "cnic_back", phone: formattedPhone) ?? provider.cnicBackURL ?? ""
+        let businessURL = await uploadDocument(imageData: businessPhotoData, folder: "business", phone: formattedPhone) ?? provider.businessPhotoURL ?? ""
+
+        let payload: [String: Any] = [
+            "id": userId,
+            "phone": formattedPhone,
+            "full_name": provider.name,
+            "profile_photo_url": profileURL,
+            "cnic_number": provider.cnicNumber,
+            "cnic_front_url": cnicFrontURL,
+            "cnic_back_url": cnicBackURL,
+            "date_of_birth": provider.dateOfBirth,
+            "home_address": provider.homeAddress,
+            "city_area": provider.cityArea,
+            "service_categories": provider.categories,
+            "years_of_experience": provider.yearsExperience,
+            "service_area": provider.cityArea,
+            "service_radius_km": provider.serviceRadiusKm,
+            "business_name": provider.shopName,
+            "business_photo_url": businessURL,
+            "bio": provider.bio,
+            "reference_name": provider.referenceName,
+            "reference_phone": provider.referencePhone,
+            "payout_method": provider.payoutMethod,
+            "payout_account_number": provider.payoutAccountNumber,
+            "status": "pending",
+            "is_online": false,
+            "consent_agreed": provider.consentAgreed
+        ]
+
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/service_providers",
+            body: payload,
+            extraHeaders: ["Prefer": "resolution=merge-duplicates"]
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Provider registration failed (HTTP \(http.statusCode))."))
+        }
+
+        // Best-effort users table sync
+        try? await upsertUser(UserProfile(id: userId, phone: formattedPhone, role: .provider, name: provider.name, cityArea: provider.cityArea))
+    }
+
+    func updateProviderRemoteProfile(
+        phone: String,
+        name: String,
+        cityArea: String,
+        categories: [String],
+        yearsExperience: String,
+        serviceRadiusKm: Int,
+        bio: String,
+        shopName: String,
+        payoutMethod: String,
+        payoutAccountNumber: String
+    ) async throws {
+        let formattedPhone = Self.normalizePhone(phone)
+        let encoded = Self.encodeQuery(formattedPhone)
+        let payload: [String: Any] = [
+            "full_name": name,
+            "city_area": cityArea,
+            "service_area": cityArea,
+            "service_categories": categories,
+            "years_of_experience": yearsExperience,
+            "service_radius_km": serviceRadiusKm,
+            "bio": bio,
+            "business_name": shopName,
+            "payout_method": payoutMethod,
+            "payout_account_number": payoutAccountNumber,
+            "updated_at": Self.isoTimestamp()
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "PATCH",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/service_providers?phone=eq.\(encoded)",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to update provider profile."))
+        }
+    }
+
+    func updateProviderPresence(
+        isOnline: Bool,
+        lat: Double? = nil,
+        lng: Double? = nil,
+        availabilityWindow: String? = nil
+    ) async throws -> Bool {
+        var payload: [String: Any] = ["p_is_online": isOnline]
+        payload["p_lat"] = lat ?? NSNull()
+        payload["p_lng"] = lng ?? NSNull()
+        payload["p_availability_window"] = availabilityWindow ?? NSNull()
+
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/update_provider_presence",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to update availability."))
+        }
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+
+    // MARK: - Jobs & Dispatch RPCs
+
+    func getCustomerJobs(customerId: String) async throws -> [ServiceRequest] {
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?customer_id=eq.\(customerId)&select=*&order=created_at.desc"
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, "Failed to load customer bookings (HTTP \(http.statusCode)).")
+        }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.compactMap(Self.parseJob)
+    }
+
+    func getProviderAssignedJobs(providerId: String) async throws -> [ServiceRequest] {
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?provider_id=eq.\(providerId)&select=*&order=created_at.desc"
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, "Failed to load provider jobs (HTTP \(http.statusCode)).")
+        }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.compactMap(Self.parseJob)
+    }
+
+    func getOpenJobs(category: String? = nil) async throws -> [ServiceRequest] {
+        var payload: [String: Any] = [:]
+        if let cat = category, !cat.isEmpty, cat != "All" {
+            payload["p_category"] = cat
+        } else {
+            payload["p_category"] = NSNull()
+        }
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/get_eligible_jobs_for_provider",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to load eligible open jobs."))
+        }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.compactMap(Self.parseJob)
+    }
+
+    func getJobById(_ jobId: String) async throws -> ServiceRequest? {
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?id=eq.\(jobId)&select=*&limit=1"
+        )
+        guard (200...299).contains(http.statusCode) else { return nil }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.first.flatMap(Self.parseJob)
+    }
+
+    func createJob(
+        customerPhone: String,
+        customerName: String,
+        category: String,
+        categoryId: String,
+        serviceTitle: String,
+        description: String,
+        cityArea: String,
+        fullAddress: String,
+        budgetRs: Int,
+        lat: Double?,
+        lng: Double?,
+        bookingType: BookingType,
+        diagnosticFeeRs: Int,
+        urgency: String,
+        preferredSchedule: String?,
+        assetName: String?,
+        dispatchMode: DispatchMode,
+        requestedDateIso: String?,
+        preferredTimeWindow: String?,
+        scheduleFlexibility: String?,
+        isSafetySensitive: Bool,
+        relatedPriorJobId: String?,
+        priorServiceContext: String?
+    ) async throws -> String {
+        guard let customerId = getSession()?.userId else {
+            throw HomEaseAPIError.sessionExpired("Please sign in to submit a request.")
+        }
+
+        var payload: [String: Any] = [
+            "customer_id": customerId,
+            "customer_phone": Self.normalizePhone(customerPhone),
+            "customer_name": customerName,
+            "category": category,
+            "category_id": categoryId,
+            "service_title": serviceTitle,
+            "description": description,
+            "city_area": cityArea,
+            "full_address": fullAddress,
+            "budget_rs": budgetRs,
+            "status": "searching",
+            "booking_type": bookingType.rawValue,
+            "dispatch_mode": dispatchMode.rawValue,
+            "urgency": urgency.lowercased(),
+            "is_safety_sensitive": isSafetySensitive,
+            "client_request_id": UUID().uuidString.lowercased()
+        ]
+        if let preferredSchedule, !preferredSchedule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["preferred_schedule"] = preferredSchedule.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let requestedDateIso, !requestedDateIso.isEmpty {
+            payload["requested_date"] = requestedDateIso
+        }
+        if let preferredTimeWindow, !preferredTimeWindow.isEmpty {
+            payload["preferred_time_window"] = preferredTimeWindow.lowercased()
+        }
+        if let scheduleFlexibility, !scheduleFlexibility.isEmpty {
+            payload["schedule_flexibility"] = scheduleFlexibility.lowercased()
+        }
+        if let assetName, !assetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["asset_name"] = String(assetName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        }
+        if let relatedPriorJobId, UUID(uuidString: relatedPriorJobId) != nil {
+            payload["related_prior_job_id"] = relatedPriorJobId
+        }
+        if let priorServiceContext, !priorServiceContext.isEmpty {
+            payload["prior_service_context"] = String(priorServiceContext.prefix(240))
+        }
+        if diagnosticFeeRs > 0 {
+            payload["diagnostic_fee_rs"] = diagnosticFeeRs
+        }
+        if let lat, !lat.isNaN { payload["lat"] = lat }
+        if let lng, !lng.isNaN { payload["lng"] = lng }
+
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs",
+            body: payload,
+            extraHeaders: ["Prefer": "return=representation"]
+        )
+        guard (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let createdId = Self.cleanString(arr.first?["id"]) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to create service request."))
+        }
+        return createdId
+    }
+
+    // MARK: - Offers (Authoritative RPCs)
+
+    func submitJobOffer(
+        jobId: String,
+        priceRs: Int,
+        offerNote: String?,
+        proposedAvailability: String?
+    ) async throws -> String {
+        let payload: [String: Any] = [
+            "p_job_id": jobId,
+            "p_offer_price_rs": priceRs,
+            "p_offer_note": (offerNote?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? offerNote! : NSNull(),
+            "p_proposed_availability": (proposedAvailability?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? proposedAvailability! : NSNull()
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/submit_job_offer_atomic",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to submit offer."))
+        }
+        let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\" \n\r")) ?? ""
+        return UUID(uuidString: raw) != nil ? raw : UUID().uuidString.lowercased()
+    }
+
+    func withdrawJobOffer(offerId: String) async throws -> Bool {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/withdraw_job_offer_atomic",
+            body: ["p_offer_id": offerId]
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to withdraw offer."))
+        }
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+
+    func rejectJobOffer(offerId: String) async throws -> Bool {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/reject_job_offer_atomic",
+            body: ["p_offer_id": offerId]
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to decline offer."))
+        }
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+
+    func getOffersForJob(_ jobId: String) async throws -> [JobOffer] {
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_offers?job_id=eq.\(jobId)&select=*&order=created_at.desc"
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, "Failed to load offers.")
+        }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.compactMap(Self.parseOffer)
+    }
+
+    func acceptJobOffer(
+        jobId: String,
+        offer: JobOffer
+    ) async throws {
+        var payload: [String: Any] = [
+            "p_job_id": jobId,
+            "p_offer_id": offer.id,
+            "p_provider_phone": offer.providerPhone,
+            "p_provider_name": offer.providerName,
+            "p_agreed_price_rs": offer.effectivePriceRs,
+            "p_expected_version": offer.version
+        ]
+        if let pid = offer.providerId, UUID(uuidString: pid) != nil {
+            payload["p_provider_id"] = pid
+        } else {
+            payload["p_provider_id"] = NSNull()
+        }
+
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/accept_job_offer_atomic",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to accept offer."))
+        }
+        let ok = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+        if !ok {
+            throw HomEaseAPIError.validation("Offer changed or job was already claimed. Refreshing latest offers.")
+        }
+    }
+
+    func acceptJobDirectly(jobId: String) async throws {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/accept_job_direct_atomic",
+            body: ["p_job_id": jobId]
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to accept job."))
+        }
+        let ok = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+        if !ok {
+            throw HomEaseAPIError.validation("Job is no longer open or was already claimed.")
+        }
+    }
+
+    // MARK: - Job Lifecycle, Quotes, Asset Memory, Ratings & Disputes
+
+    func updateJobStatus(jobId: String, status: RequestStatus) async throws {
+        var payload: [String: Any] = [
+            "status": status.wireValue,
+            "status_updated_at": Self.isoTimestamp()
+        ]
+        if status == .completed {
+            payload["completed_at"] = Self.isoTimestamp()
+        }
+        let (data, http) = try await executeAuthenticated(
+            method: "PATCH",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?id=eq.\(jobId)",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to update job status."))
+        }
+    }
+
+    func cancelJob(jobId: String, cancelledBy: String, reason: String) async throws {
+        let now = Self.isoTimestamp()
+        let payload: [String: Any] = [
+            "status": "cancelled",
+            "status_updated_at": now,
+            "cancelled_by": cancelledBy,
+            "cancellation_reason": reason,
+            "cancelled_at": now
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "PATCH",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?id=eq.\(jobId)",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to cancel job."))
+        }
+    }
+
+    func submitJobQuote(jobId: String, quotedRepairPriceRs: Int) async throws {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/submit_job_quote_atomic",
+            body: ["p_job_id": jobId, "p_quoted_repair_price_rs": quotedRepairPriceRs]
+        )
+        guard (200...299).contains(http.statusCode),
+              String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true" else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to submit repair quote."))
+        }
+    }
+
+    func approveJobQuote(jobId: String, expectedQuotedPriceRs: Int) async throws {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/approve_job_quote_atomic",
+            body: ["p_job_id": jobId, "p_approved_price_rs": expectedQuotedPriceRs]
+        )
+        guard (200...299).contains(http.statusCode),
+              String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true" else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to approve repair quote."))
+        }
+    }
+
+    func updateJobAssetName(jobId: String, assetName: String) async throws -> Bool {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/update_job_asset_name",
+            body: ["p_job_id": jobId, "p_asset_name": String(assetName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))]
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to update asset label."))
+        }
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+
+    func submitJobRating(jobId: String, customerId: String, providerId: String, rating: Int, comment: String) async throws {
+        let payload: [String: Any] = [
+            "job_id": jobId,
+            "customer_id": customerId,
+            "provider_id": providerId,
+            "rating": rating,
+            "comment": comment
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_ratings",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to submit rating."))
+        }
+    }
+
+    func reportJobDispute(jobId: String, reporterRole: String, category: String, description: String) async throws {
+        guard let reporterId = getSession()?.userId else {
+            throw HomEaseAPIError.sessionExpired("Please sign in to report an issue.")
+        }
+        let payload: [String: Any] = [
+            "job_id": jobId,
+            "reporter_id": reporterId,
+            "reporter_role": reporterRole.lowercased(),
+            "category": category,
+            "description": description,
+            "status": "open"
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_disputes",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to submit issue report."))
+        }
+    }
+
+    // MARK: - Live Tracking, Chat, Call Logs & Agora Token
+
+    func upsertProviderLocation(jobId: String, providerId: String, lat: Double, lng: Double, heading: Double?) async {
+        let resolvedId = UUID(uuidString: providerId) != nil ? providerId : (getSession()?.userId ?? providerId)
+        var payload: [String: Any] = [
+            "job_id": jobId,
+            "provider_id": resolvedId,
+            "lat": lat,
+            "lng": lng,
+            "updated_at": Self.isoTimestamp()
+        ]
+        if let heading { payload["heading"] = heading }
+        _ = try? await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/provider_locations",
+            body: payload,
+            extraHeaders: ["Prefer": "resolution=merge-duplicates"]
+        )
+    }
+
+    func getProviderLocation(jobId: String) async -> ProviderLocation? {
+        guard let (data, http) = try? await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/provider_locations?job_id=eq.\(jobId)&select=*&limit=1"
+        ), (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let obj = arr.first else {
+            return nil
+        }
+        return ProviderLocation(
+            jobId: Self.cleanString(obj["job_id"]) ?? jobId,
+            providerId: Self.cleanString(obj["provider_id"]) ?? "",
+            lat: obj["lat"] as? Double ?? 0,
+            lng: obj["lng"] as? Double ?? 0,
+            heading: obj["heading"] as? Double,
+            updatedAt: Self.cleanString(obj["updated_at"])
+        )
+    }
+
+    func getJobMessages(jobId: String) async -> [JobMessage] {
+        guard let (data, http) = try? await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_messages?job_id=eq.\(jobId)&order=created_at.asc"
+        ), (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return arr.compactMap(Self.parseMessage)
+    }
+
+    func sendJobMessage(jobId: String, senderId: String, senderType: String, messageText: String) async -> JobMessage {
+        let id = UUID().uuidString.lowercased()
+        let iso = Self.isoTimestamp()
+        let resolvedSender = UUID(uuidString: senderId) != nil ? senderId : (getSession()?.userId ?? senderId)
+        let payload: [String: Any] = [
+            "id": id,
+            "job_id": jobId,
+            "sender_id": resolvedSender,
+            "sender_type": senderType,
+            "message": messageText,
+            "created_at": iso
+        ]
+        if let (data, http) = try? await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_messages",
+            body: payload,
+            extraHeaders: ["Prefer": "return=representation"]
+        ), (200...299).contains(http.statusCode),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+           let first = arr.first,
+           let parsed = Self.parseMessage(first) {
+            return parsed
+        }
+        return JobMessage(id: id, jobId: jobId, senderId: resolvedSender, senderType: senderType, message: messageText, createdAt: iso, readAt: nil)
+    }
+
+    func markMessagesAsRead(jobId: String, readerId: String) async {
+        let resolved = UUID(uuidString: readerId) != nil ? readerId : (getSession()?.userId ?? readerId)
+        _ = try? await executeAuthenticated(
+            method: "PATCH",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/job_messages?job_id=eq.\(jobId)&sender_id=neq.\(resolved)&read_at=is.null",
+            body: ["read_at": Self.isoTimestamp()]
+        )
+    }
+
+    func logCallStart(jobId: String, callerId: String) async -> String {
+        let id = UUID().uuidString.lowercased()
+        let resolved = UUID(uuidString: callerId) != nil ? callerId : (getSession()?.userId ?? callerId)
+        _ = try? await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/call_logs",
+            body: [
+                "id": id,
+                "job_id": jobId,
+                "caller_id": resolved,
+                "started_at": Self.isoTimestamp()
+            ]
+        )
+        return id
+    }
+
+    func logCallEnd(callId: String, durationSeconds: Int) async {
+        _ = try? await executeAuthenticated(
+            method: "PATCH",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/call_logs?id=eq.\(callId)",
+            body: [
+                "ended_at": Self.isoTimestamp(),
+                "duration_seconds": durationSeconds
+            ]
+        )
+    }
+
+    func fetchAgoraToken(channelName: String, jobId: String) async -> Result<AgoraTokenResponse, Error> {
+        do {
+            let (data, http) = try await executeAuthenticated(
+                method: "POST",
+                urlString: "\(HomEaseConfig.supabaseURL)/functions/v1/generate-agora-token",
+                body: ["channelName": channelName, "jobId": jobId]
+            )
+            guard (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = Self.cleanString(json["token"]) else {
+                let err = Self.parseErrorMessage(data: data, fallback: "Voice token service unavailable (HTTP \(http.statusCode)).")
+                return .failure(HomEaseAPIError.httpError(http.statusCode, err))
+            }
+            return .success(AgoraTokenResponse(
+                token: token,
+                channelName: Self.cleanString(json["channelName"]) ?? channelName,
+                uid: json["uid"] as? Int ?? 0,
+                expiresIn: json["expiresIn"] as? Int ?? 1800,
+                appId: Self.cleanString(json["appId"]) ?? ""
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func fetchActiveThemeRemote() async -> MobileAppTheme? {
+        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/rest/v1/app_themes?is_active=eq.true&select=*&limit=1") else { return nil }
+        do {
+            let (data, http) = try await performRequest(method: "GET", url: url, token: HomEaseConfig.supabaseAnonKey, body: nil, extraHeaders: [:])
+            guard (200...299).contains(http.statusCode),
+                  let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                  let obj = arr.first else { return nil }
+            return MobileAppTheme(
+                name: Self.cleanString(obj["name"]) ?? "Concierge",
+                primaryHex: Self.cleanString(obj["primary_color"]) ?? "#153C30",
+                accentHex: Self.cleanString(obj["accent_color"]) ?? "#FF9368",
+                backgroundHex: Self.cleanString(obj["background_color"]) ?? "#FAF9F5",
+                textHex: Self.cleanString(obj["text_color"]) ?? "#192A24"
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - JSON Parsing Helpers (Clean null-safe mapping)
+
+    static func cleanString(_ raw: Any?) -> String? {
+        guard let str = raw as? String else { return nil }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.caseInsensitiveCompare("null") == .orderedSame { return nil }
+        return trimmed
+    }
+
+    static func parseJob(_ obj: [String: Any]) -> ServiceRequest? {
+        guard let id = cleanString(obj["id"]) else { return nil }
+        let categoryTitle = cleanString(obj["category"]) ?? "Plumbing & Water"
+        let categoryId = cleanString(obj["category_id"]) ?? ServiceCatalog.normalizeCategoryId(categoryTitle)
+
+        return ServiceRequest(
+            id: id,
+            customerId: cleanString(obj["customer_id"]),
+            customerPhone: cleanString(obj["customer_phone"]) ?? "",
+            customerName: cleanString(obj["customer_name"]) ?? "Customer",
+            categoryId: categoryId,
+            categoryTitle: categoryTitle,
+            serviceTitle: cleanString(obj["service_title"]) ?? categoryTitle,
+            description: cleanString(obj["description"]) ?? "",
+            cityArea: cleanString(obj["city_area"]) ?? "Lahore",
+            fullAddress: cleanString(obj["full_address"]) ?? cleanString(obj["city_area"]) ?? "",
+            budgetRs: obj["budget_rs"] as? Int ?? Int((obj["budget_rs"] as? Double) ?? 0),
+            status: RequestStatus(wireValue: cleanString(obj["status"])),
+            selectedProviderId: cleanString(obj["provider_id"]),
+            selectedProviderPhone: cleanString(obj["provider_phone"]),
+            selectedProviderName: cleanString(obj["provider_name"]),
+            agreedPriceRs: obj["agreed_price_rs"] as? Int ?? 0,
+            createdAt: parseISODate(cleanString(obj["created_at"])) ?? Date(),
+            statusUpdatedAt: parseISODate(cleanString(obj["status_updated_at"])),
+            completedAt: parseISODate(cleanString(obj["completed_at"])),
+            lat: obj["lat"] as? Double,
+            lng: obj["lng"] as? Double,
+            cancelledBy: cleanString(obj["cancelled_by"]),
+            cancellationReason: cleanString(obj["cancellation_reason"]),
+            cancelledAt: parseISODate(cleanString(obj["cancelled_at"])),
+            bookingType: BookingType(wireValue: cleanString(obj["booking_type"])),
+            diagnosticFeeRs: obj["diagnostic_fee_rs"] as? Int ?? 0,
+            quotedRepairPriceRs: obj["quoted_repair_price_rs"] as? Int,
+            quoteApprovedAt: parseISODate(cleanString(obj["quote_approved_at"])),
+            urgencyLevel: cleanString(obj["urgency"]) ?? "standard",
+            preferredSchedule: cleanString(obj["preferred_schedule"]) ?? "",
+            assetName: cleanString(obj["asset_name"]) ?? "",
+            dispatchMode: DispatchMode(wireValue: cleanString(obj["dispatch_mode"])),
+            requestedDateIso: cleanString(obj["requested_date"]),
+            preferredTimeWindow: cleanString(obj["preferred_time_window"]),
+            scheduleFlexibility: cleanString(obj["schedule_flexibility"]),
+            isSafetySensitive: obj["is_safety_sensitive"] as? Bool ?? false,
+            relatedPriorJobId: cleanString(obj["related_prior_job_id"]),
+            priorServiceContext: cleanString(obj["prior_service_context"]),
+            distanceKm: obj["distance_km"] as? Double,
+            proximitySource: cleanString(obj["proximity_source"])
+        )
+    }
+
+    static func parseOffer(_ obj: [String: Any]) -> JobOffer? {
+        guard let id = cleanString(obj["id"]), let jobId = cleanString(obj["job_id"]) else { return nil }
+        let offerPrice = obj["offer_price_rs"] as? Int ?? 0
+        let counterPrice = obj["counter_price_rs"] as? Int ?? offerPrice
+        return JobOffer(
+            id: id,
+            jobId: jobId,
+            providerId: cleanString(obj["provider_id"]),
+            providerPhone: cleanString(obj["provider_phone"]) ?? "",
+            providerName: cleanString(obj["provider_name"]) ?? "Specialist",
+            offerPriceRs: offerPrice > 0 ? offerPrice : counterPrice,
+            counterPriceRs: counterPrice > 0 ? counterPrice : offerPrice,
+            distanceKm: obj["distance_km"] as? Double ?? 0,
+            providerRating: obj["provider_rating"] as? Double ?? 4.8,
+            status: (cleanString(obj["status"]) ?? "pending").lowercased(),
+            offerNote: cleanString(obj["offer_note"]),
+            createdAt: parseISODate(cleanString(obj["created_at"])) ?? Date(),
+            proposedAvailability: cleanString(obj["proposed_availability"]),
+            isSamePrice: obj["is_same_price"] as? Bool ?? false,
+            proximitySource: cleanString(obj["proximity_source"]),
+            version: obj["version"] as? Int ?? 1
+        )
+    }
+
+    static func parseMessage(_ obj: [String: Any]) -> JobMessage? {
+        guard let id = cleanString(obj["id"]) ?? Optional(UUID().uuidString.lowercased()),
+              let jobId = cleanString(obj["job_id"]) else { return nil }
+        return JobMessage(
+            id: id,
+            jobId: jobId,
+            senderId: cleanString(obj["sender_id"]) ?? "",
+            senderType: cleanString(obj["sender_type"]) ?? "customer",
+            message: cleanString(obj["message"]) ?? "",
+            createdAt: cleanString(obj["created_at"]) ?? isoTimestamp(),
+            readAt: cleanString(obj["read_at"])
+        )
+    }
+
+    private static let isoFormatterWithFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoFormatterBasic: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    static func isoTimestamp(_ date: Date = Date()) -> String {
+        isoFormatterWithFractional.string(from: date)
+    }
+
+    static func parseISODate(_ str: String?) -> Date? {
+        guard let str else { return nil }
+        return isoFormatterWithFractional.date(from: str) ?? isoFormatterBasic.date(from: str)
+    }
+
+    private static func encodeQuery(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    private static func parseErrorMessage(data: Data, fallback: String) -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return fallback }
+        for key in ["msg", "error_description", "message", "error", "details", "hint"] {
+            if let v = cleanString(json[key]) { return v }
+        }
+        return fallback
+    }
+}

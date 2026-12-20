@@ -1,0 +1,469 @@
+import SwiftUI
+
+struct ProviderWorkView: View {
+    @ObservedObject var viewModel: HomEaseViewModel
+
+    @State private var selectedOpenJob: ServiceRequest?
+    @State private var quoteTargetJob: ServiceRequest?
+    @State private var quoteAmountText: String = ""
+    @State private var cancelTargetJob: ServiceRequest?
+    @State private var cancelReason: String = "Schedule conflict"
+
+    private var isApproved: Bool {
+        viewModel.currentUser?.status.isApproved == true
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Strings.copy(en: "TECHNICIAN · WORK", ur: "ورک ڈسپیچ", viewModel.language))
+                            .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.peachText)
+                        Text(Strings.get("nav_work", viewModel.language))
+                            .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.ink)
+                    }
+                    Spacer()
+                    HomeaseLogoMark(size: 32)
+                }
+
+                if viewModel.isOfflineBannerVisible {
+                    OfflineStatusBanner(language: viewModel.language)
+                }
+
+                if let err = viewModel.providerActionError {
+                    Text(err)
+                        .font(HomEaseFont.ui(13, weight: .semibold))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HomEaseColors.madderClayContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+
+                if let notice = viewModel.providerActionNotice {
+                    HStack {
+                        Text(notice)
+                            .font(HomEaseFont.ui(13, weight: .semibold))
+                            .foregroundStyle(HomEaseColors.mossJade)
+                        Spacer()
+                        Button(Strings.get("close_btn", viewModel.language)) {
+                            viewModel.providerActionNotice = nil
+                        }
+                        .font(HomEaseFont.ui(12, weight: .bold))
+                    }
+                    .padding(12)
+                    .background(HomEaseColors.mossJadeContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+
+                if !isApproved {
+                    verificationGateCard
+                } else {
+                    onlineToggleCard
+
+                    if let active = viewModel.providerActiveJob {
+                        activeJobWorkspace(active)
+                    }
+
+                    openRequestsSection
+                }
+            }
+            .padding(18)
+        }
+        .background(HomEaseColors.paper.ignoresSafeArea())
+        .refreshable {
+            await viewModel.refreshAllData()
+        }
+        .sheet(item: $selectedOpenJob) { job in
+            ProviderJobRespondSheet(viewModel: viewModel, job: job)
+                .environment(\.layoutDirection, viewModel.language.layoutDirection)
+        }
+        .alert(Strings.copy(en: "Submit Diagnostic Repair Quote", ur: "مرمت کی قیمت بھیجیں", viewModel.language), isPresented: Binding(
+            get: { quoteTargetJob != nil },
+            set: { if !$0 { quoteTargetJob = nil } }
+        )) {
+            TextField("Amount in PKR (e.g. 2400)", text: $quoteAmountText)
+                .keyboardType(.numberPad)
+            Button(Strings.get("confirm", viewModel.language)) {
+                if let job = quoteTargetJob, let amount = Int(quoteAmountText.filter(\.isNumber)), amount > 0 {
+                    Task { _ = await viewModel.providerSubmitDiagnosticQuote(job: job, repairPriceRs: amount) }
+                }
+                quoteTargetJob = nil
+            }
+            Button(Strings.get("cancel", viewModel.language), role: .cancel) { quoteTargetJob = nil }
+        }
+        .alert(Strings.copy(en: "Cancel active job?", ur: "جاری کام منسوخ کریں؟", viewModel.language), isPresented: Binding(
+            get: { cancelTargetJob != nil },
+            set: { if !$0 { cancelTargetJob = nil } }
+        )) {
+            TextField("Reason", text: $cancelReason)
+            Button(Strings.get("confirm", viewModel.language), role: .destructive) {
+                if let job = cancelTargetJob {
+                    Task { _ = await viewModel.cancelJob(job, by: .provider, reason: cancelReason) }
+                }
+                cancelTargetJob = nil
+            }
+            Button(Strings.get("back", viewModel.language), role: .cancel) { cancelTargetJob = nil }
+        }
+    }
+
+    private var verificationGateCard: some View {
+        ConciergeCard(background: HomEaseColors.cedarAmberContainer, borderColor: HomEaseColors.cedarAmber.opacity(0.35)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .font(.system(size: 24))
+                        .foregroundStyle(HomEaseColors.cedarAmber)
+                    Text(Strings.get("verification_under_review", viewModel.language))
+                        .font(HomEaseFont.ui(16, weight: .bold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.ink)
+                }
+
+                Text(Strings.get("verification_under_review_desc", viewModel.language))
+                    .font(HomEaseFont.ui(13.5, weight: .medium, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.quiet)
+
+                if let msg = viewModel.statusCheckMessage {
+                    Text(msg)
+                        .font(HomEaseFont.ui(13, weight: .bold))
+                        .foregroundStyle(HomEaseColors.pine)
+                }
+
+                PrimaryCTAButton(
+                    title: Strings.copy(en: "Refresh Approval Status", ur: "منظوری چیک کریں", viewModel.language),
+                    language: viewModel.language,
+                    isLoading: viewModel.isRefreshingStatus
+                ) {
+                    viewModel.refreshAccountStatus()
+                }
+            }
+        }
+    }
+
+    private var onlineToggleCard: some View {
+        let isOnline = viewModel.currentUser?.isOnline == true
+        return ConciergeCard(background: isOnline ? HomEaseColors.pine : HomEaseColors.card) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isOnline ? Strings.get("ready_for_jobs", viewModel.language) : Strings.get("offline", viewModel.language))
+                        .font(HomEaseFont.ui(16, weight: .bold, language: viewModel.language))
+                        .foregroundStyle(isOnline ? .white : HomEaseColors.ink)
+                    Text(isOnline
+                         ? Strings.copy(en: "Live GPS presence active for nearby requests", ur: "قریبی درخواستوں کے لیے آپ کی لوکیشن فعال ہے", viewModel.language)
+                         : Strings.copy(en: "Turn online to receive eligible jobs nearby", ur: "قریبی کام دیکھنے کے لیے آن لائن ہوں", viewModel.language))
+                    .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
+                    .foregroundStyle(isOnline ? .white.opacity(0.84) : HomEaseColors.quiet)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { isOnline },
+                    set: { viewModel.toggleProviderOnline($0) }
+                ))
+                .labelsHidden()
+                .tint(HomEaseColors.peach)
+            }
+        }
+    }
+
+    private func activeJobWorkspace(_ job: ServiceRequest) -> some View {
+        ConciergeCard(background: HomEaseColors.card, borderColor: HomEaseColors.pine) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(Strings.copy(en: "ACTIVE JOB", ur: "جاری کام", viewModel.language))
+                        .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.pine)
+                    Spacer()
+                    BookingModelBadge(bookingType: job.bookingType, language: viewModel.language)
+                }
+
+                Text(job.serviceTitle)
+                    .font(HomEaseFont.display(20, weight: .extrabold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.ink)
+
+                Text("\(job.customerName) · \(job.customerPhone)")
+                    .font(HomEaseFont.ui(13.5, weight: .bold))
+                    .foregroundStyle(HomEaseColors.pine)
+
+                Text(job.fullAddress)
+                    .font(HomEaseFont.ui(13, weight: .medium))
+                    .foregroundStyle(HomEaseColors.quiet)
+
+                if !job.description.isEmpty {
+                    Text(job.description)
+                        .font(HomEaseFont.ui(13, weight: .medium))
+                        .foregroundStyle(HomEaseColors.ink)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HomEaseColors.tint)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
+                ServiceLifecycleTimeline(
+                    status: job.status,
+                    bookingType: job.bookingType,
+                    quotedRepairPriceRs: job.quotedRepairPriceRs,
+                    quoteApprovedAt: job.quoteApprovedAt,
+                    language: viewModel.language
+                )
+
+                // Progression Action
+                if let next = nextAction(for: job.status) {
+                    PrimaryCTAButton(
+                        title: next.label,
+                        language: viewModel.language,
+                        isLoading: viewModel.providerActionLoading
+                    ) {
+                        Task { _ = await viewModel.providerAdvanceStatus(job: job, to: next.status) }
+                    }
+                }
+
+                if job.bookingType == .diagnostic && (job.status == .arrived || job.status == .inProgress) {
+                    SecondaryPillButton(
+                        title: job.quotedRepairPriceRs == nil
+                            ? Strings.copy(en: "Submit Diagnostic Quote", ur: "مرمت کی قیمت بھیجیں", viewModel.language)
+                            : Strings.copy(en: "Update Quote (Rs \(job.quotedRepairPriceRs!))", ur: "قیمت اپڈیٹ کریں", viewModel.language),
+                        language: viewModel.language,
+                        tint: HomEaseColors.peachText
+                    ) {
+                        quoteAmountText = job.quotedRepairPriceRs.map(String.init) ?? ""
+                        quoteTargetJob = job
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    SecondaryPillButton(title: Strings.copy(en: "Chat", ur: "چیٹ", viewModel.language), language: viewModel.language) {
+                        viewModel.openChat(for: job)
+                    }
+                    SecondaryPillButton(title: Strings.copy(en: "Voice Call", ur: "وائس کال", viewModel.language), language: viewModel.language) {
+                        viewModel.initiateVoiceCall(for: job)
+                    }
+                }
+
+                if job.status == .accepted || job.status == .onTheWay {
+                    Button(Strings.get("cancel", viewModel.language)) {
+                        cancelTargetJob = job
+                    }
+                    .font(HomEaseFont.ui(12.5, weight: .semibold))
+                    .foregroundStyle(HomEaseColors.madderClay)
+                }
+            }
+        }
+    }
+
+    private func nextAction(for status: RequestStatus) -> (status: RequestStatus, label: String)? {
+        switch status {
+        case .accepted:
+            return (.onTheWay, Strings.copy(en: "Start Heading to Customer", ur: "روانہ ہوں", viewModel.language))
+        case .onTheWay:
+            return (.arrived, Strings.copy(en: "Mark Arrived at Site", ur: "مقام پر پہنچ گیا", viewModel.language))
+        case .arrived:
+            return (.inProgress, Strings.copy(en: "Start Repair Work", ur: "کام شروع کریں", viewModel.language))
+        case .inProgress:
+            return (.awaitingCustomerConfirmation, Strings.copy(en: "Confirm Completion", ur: "کام مکمل قرار دیں", viewModel.language))
+        default:
+            return nil
+        }
+    }
+
+    private var openRequestsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(Strings.copy(en: "Eligible Nearby Requests", ur: "قریبی دستیاب درخواستیں", viewModel.language))
+                .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                .foregroundStyle(HomEaseColors.quiet)
+
+            if viewModel.currentUser?.isOnline != true {
+                EmptyStateCard(
+                    systemImage: "moon.zzz",
+                    title: Strings.copy(en: "You are currently offline", ur: "آپ فی الحال آف لائن ہیں", viewModel.language),
+                    subtitle: Strings.copy(en: "Toggle online above to receive eligible requests within your coverage radius.", ur: "قریبی کام حاصل کرنے کے لیے آن لائن ہوں۔", viewModel.language),
+                    language: viewModel.language
+                )
+            } else if viewModel.availableJobs.isEmpty {
+                EmptyStateCard(
+                    systemImage: "radar",
+                    title: Strings.copy(en: "No open requests nearby", ur: "اس وقت کوئی نئی درخواست نہیں", viewModel.language),
+                    subtitle: Strings.copy(en: "Stay online — matching requests appear automatically.", ur: "آن لائن رہیں، نئے کام خودکار ظاہر ہوں گے۔", viewModel.language),
+                    language: viewModel.language
+                )
+            } else {
+                ForEach(viewModel.availableJobs) { job in
+                    Button {
+                        selectedOpenJob = job
+                    } label: {
+                        ConciergeCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    CategoryVectorEmblem(categoryId: job.categoryId, size: 28)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(job.serviceTitle)
+                                            .font(HomEaseFont.ui(15.5, weight: .bold, language: viewModel.language))
+                                            .foregroundStyle(HomEaseColors.ink)
+                                        Text(distanceLabel(job))
+                                            .font(HomEaseFont.ui(12.5, weight: .medium))
+                                            .foregroundStyle(HomEaseColors.quiet)
+                                    }
+                                    Spacer()
+                                    Text("Rs \(job.budgetRs)")
+                                        .font(HomEaseFont.display(17, weight: .extrabold))
+                                        .foregroundStyle(HomEaseColors.pine)
+                                }
+
+                                if !job.description.isEmpty {
+                                    Text(job.description)
+                                        .font(HomEaseFont.ui(13, weight: .medium))
+                                        .foregroundStyle(HomEaseColors.quiet)
+                                        .lineLimit(2)
+                                }
+
+                                HStack {
+                                    BookingModelBadge(bookingType: job.bookingType, language: viewModel.language)
+                                    Text(job.dispatchMode.title(language: viewModel.language))
+                                        .font(HomEaseFont.ui(11.5, weight: .semibold))
+                                        .foregroundStyle(HomEaseColors.pine)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(HomEaseColors.pineSoft)
+                                        .clipShape(Capsule())
+                                    Spacer()
+                                    Text(Strings.copy(en: "Respond →", ur: "جواب دیں ←", viewModel.language))
+                                        .font(HomEaseFont.ui(12.5, weight: .bold))
+                                        .foregroundStyle(HomEaseColors.peachText)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func distanceLabel(_ job: ServiceRequest) -> String {
+        if let dist = job.distanceKm, dist > 0 {
+            return String(format: "%@ · %.1f km", job.cityArea, dist)
+        }
+        return job.cityArea
+    }
+}
+
+struct ProviderJobRespondSheet: View {
+    @ObservedObject var viewModel: HomEaseViewModel
+    let job: ServiceRequest
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var counterPriceText: String = ""
+    @State private var offerNote: String = ""
+    @State private var availabilityNote: String = "Available today"
+    @State private var errorMsg: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(job.serviceTitle)
+                        .font(HomEaseFont.display(24, weight: .extrabold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.ink)
+
+                    ConciergeCard(background: HomEaseColors.tint) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(job.cityArea)
+                                .font(HomEaseFont.ui(14, weight: .bold))
+                                .foregroundStyle(HomEaseColors.pine)
+                            Text(job.description)
+                                .font(HomEaseFont.ui(13.5, weight: .medium))
+                                .foregroundStyle(HomEaseColors.ink)
+                            if let prior = job.priorServiceContext, !prior.isEmpty {
+                                Text(prior)
+                                    .font(HomEaseFont.ui(12, weight: .semibold))
+                                    .foregroundStyle(HomEaseColors.quiet)
+                            }
+                            Text("\(Strings.copy(en: "Customer Budget:", ur: "گاہک کا بجٹ:", viewModel.language)) Rs \(job.budgetRs)")
+                                .font(HomEaseFont.ui(14, weight: .extrabold))
+                                .foregroundStyle(HomEaseColors.pine)
+                        }
+                    }
+
+                    if job.dispatchMode == .fastestAvailable {
+                        PrimaryCTAButton(
+                            title: Strings.copy(en: "Accept Job at Rs \(job.budgetRs)", ur: "Rs \(job.budgetRs) پر فوری قبول کریں", viewModel.language),
+                            language: viewModel.language,
+                            isLoading: viewModel.providerActionLoading
+                        ) {
+                            Task {
+                                let res = await viewModel.providerAcceptDirectly(job)
+                                switch res {
+                                case .success: dismiss()
+                                case .failure(let err): errorMsg = err.localizedDescription
+                                }
+                            }
+                        }
+                    } else {
+                        ConciergeCard {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(Strings.copy(en: "Submit Your Offer", ur: "اپنی پیشکش بھیجیں", viewModel.language))
+                                    .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+
+                                TextField("Price (PKR)", text: $counterPriceText)
+                                    .keyboardType(.numberPad)
+                                    .font(HomEaseFont.ui(16, weight: .bold))
+                                    .padding(12)
+                                    .background(HomEaseColors.paper)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                                TextField("Availability (e.g. Can arrive in 30 mins)", text: $availabilityNote)
+                                    .font(HomEaseFont.ui(14, weight: .medium))
+                                    .padding(12)
+                                    .background(HomEaseColors.paper)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                                TextField("Short note (optional)", text: $offerNote)
+                                    .font(HomEaseFont.ui(14, weight: .medium))
+                                    .padding(12)
+                                    .background(HomEaseColors.paper)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                                PrimaryCTAButton(
+                                    title: Strings.copy(en: "Send Offer", ur: "پیشکش بھیجیں", viewModel.language),
+                                    language: viewModel.language,
+                                    isLoading: viewModel.providerActionLoading
+                                ) {
+                                    let price = Int(counterPriceText.filter(\.isNumber)) ?? job.budgetRs
+                                    Task {
+                                        let res = await viewModel.providerSubmitOffer(
+                                            job: job,
+                                            priceRs: max(200, price),
+                                            note: offerNote,
+                                            proposedAvailability: availabilityNote
+                                        )
+                                        switch res {
+                                        case .success: dismiss()
+                                        case .failure(let err): errorMsg = err.localizedDescription
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let errorMsg {
+                        Text(errorMsg)
+                            .font(HomEaseFont.ui(13, weight: .semibold))
+                            .foregroundStyle(HomEaseColors.madderClay)
+                    }
+                }
+                .padding(20)
+            }
+            .background(HomEaseColors.paper.ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(Strings.get("close_btn", viewModel.language)) { dismiss() }
+                }
+            }
+            .onAppear {
+                counterPriceText = "\(job.budgetRs)"
+            }
+        }
+    }
+}

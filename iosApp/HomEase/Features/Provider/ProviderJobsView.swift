@@ -1,0 +1,74 @@
+import SwiftUI
+
+struct ProviderJobsView: View {
+    @ObservedObject var viewModel: HomEaseViewModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(Strings.get("nav_jobs", viewModel.language))
+                    .font(HomEaseFont.display(26, weight: .extrabold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.ink)
+
+                ConciergeCard(background: HomEaseColors.pine) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Strings.copy(en: "Total Earned", ur: "کل کمائی", viewModel.language))
+                                .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
+                                .foregroundStyle(.white.opacity(0.8))
+                            Text("Rs \(viewModel.providerTotalEarnedRs)")
+                                .font(HomEaseFont.display(26, weight: .extrabold))
+                                .foregroundStyle(.white)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text("\(viewModel.providerAssignedJobs.filter { $0.status == .completed }.count)")
+                                .font(HomEaseFont.display(24, weight: .extrabold))
+                                .foregroundStyle(HomEaseColors.peach)
+                            Text(Strings.copy(en: "Completed", ur: "مکمل کام", viewModel.language))
+                                .font(HomEaseFont.ui(12, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.8))
+                        }
+                    }
+                }
+
+                if viewModel.providerPastJobs.isEmpty {
+                    EmptyStateCard(
+                        systemImage: "tray",
+                        title: Strings.copy(en: "No completed or past jobs yet", ur: "ابھی کوئی مکمل کام نہیں", viewModel.language),
+                        subtitle: Strings.copy(en: "Completed and awaiting-confirmation jobs appear here.", ur: "مکمل شدہ کام یہاں نظر آئیں گے۔", viewModel.language),
+                        language: viewModel.language
+                    )
+                } else {
+                    ForEach(viewModel.providerPastJobs) { job in
+                        ConciergeCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(job.serviceTitle)
+                                        .font(HomEaseFont.ui(15.5, weight: .bold))
+                                    Spacer()
+                                    Text("Rs \(job.agreedPriceRs > 0 ? job.agreedPriceRs : job.budgetRs)")
+                                        .font(HomEaseFont.ui(14.5, weight: .extrabold))
+                                        .foregroundStyle(HomEaseColors.pine)
+                                }
+                                Text("\(job.customerName) · \(job.cityArea)")
+                                    .font(HomEaseFont.ui(12.5, weight: .medium))
+                                    .foregroundStyle(HomEaseColors.quiet)
+                                ServiceLifecycleTimeline(
+                                    status: job.status,
+                                    bookingType: job.bookingType,
+                                    quotedRepairPriceRs: job.quotedRepairPriceRs,
+                                    quoteApprovedAt: job.quoteApprovedAt,
+                                    language: viewModel.language
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(18)
+        }
+        .background(HomEaseColors.paper.ignoresSafeArea())
+        .refreshable { await viewModel.refreshAllData() }
+    }
+}
