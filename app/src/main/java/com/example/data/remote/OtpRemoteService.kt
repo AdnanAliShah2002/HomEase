@@ -10,6 +10,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+data class OtpSendResult(
+    val challengeId: String,
+    val expiresInSeconds: Int = 300,
+    val cooldownSeconds: Int = 45,
+    val maskedPhone: String? = null
+)
+
 data class OtpVerifyResult(
     val isNewUser: Boolean,
     val userId: String? = null,
@@ -46,18 +53,89 @@ class OtpRemoteService(
             return Regex("^\\+923\\d{9}$").matches(phoneE164) ||
                 Regex("^\\+[1-9]\\d{7,14}$").matches(phoneE164)
         }
+
+        fun sanitizeFriendlyOtpSendError(statusCode: Int, bodyString: String): String {
+            val serverMsg = extractErrorMessage(bodyString)
+            if (statusCode == 429) {
+                return serverMsg?.takeIf { !containsProviderInternals(it) }
+                    ?: "Please wait a moment before requesting another WhatsApp verification code."
+            }
+            if (statusCode == 422 || statusCode == 400) {
+                return serverMsg?.takeIf { !containsProviderInternals(it) }
+                    ?: "Please check your Pakistani mobile number (+92 3XX XXXXXXX) and try again."
+            }
+            if (statusCode >= 500) {
+                return "WhatsApp verification is temporarily unavailable. Please try again shortly."
+            }
+            return serverMsg?.takeIf { !containsProviderInternals(it) }
+                ?: "Could not send WhatsApp verification code. Please try again."
+        }
+
+        fun sanitizeFriendlyOtpVerifyError(statusCode: Int, bodyString: String): String {
+            val serverMsg = extractErrorMessage(bodyString)
+            if (statusCode == 429) {
+                return serverMsg?.takeIf { !containsProviderInternals(it) }
+                    ?: "Too many incorrect attempts. Please request a new WhatsApp code."
+            }
+            if (statusCode >= 500) {
+                return "Verification is temporarily unavailable. Please try again shortly."
+            }
+            if (serverMsg != null && !containsProviderInternals(serverMsg)) {
+                return serverMsg
+            }
+            return if (statusCode == 400 || statusCode == 401 || statusCode == 403) {
+                "Incorrect or expired 6-digit WhatsApp verification code. Please check and try again."
+            } else {
+                "Could not verify code right now. Please try again."
+            }
+        }
+
+        private fun extractErrorMessage(bodyString: String): String? {
+            if (bodyString.isBlank()) return null
+            return try {
+                val json = JSONObject(bodyString)
+                listOf("error", "message", "msg")
+                    .firstNotNullOfOrNull { key ->
+                        json.optString(key, "").takeIf { it.isNotBlank() && it != "null" }
+                    }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun containsProviderInternals(msg: String): Boolean {
+            val lower = msg.lowercase()
+            return lower.contains("otpcom") ||
+                lower.contains("otp_live") ||
+                lower.contains("otp_test") ||
+                lower.contains("api.otp.com") ||
+                lower.contains("service_role") ||
+                lower.contains("postgres")
+        }
     }
 
     /**
-     * Sends a WhatsApp OTP request to the Supabase Edge Function.
-     * The Edge Function generates the OTP, delivers it via WhatsApp, and returns success.
-     * The OTP code is NEVER leaked to the client.
+     * Initiates a WhatsApp OTP verification challenge via `/functions/v1/send-otp` (backed by OTP.com).
+     * Returns only the server-issued `challengeId` and window metadata (never the code or provider OTP ID).
      */
-    suspend fun sendOtp(phone: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun sendOtp(
+        phone: String,
+        locale: String = "en",
+        deviceId: String? = null
+    ): Result<OtpSendResult> = withContext(Dispatchers.IO) {
         try {
             val formattedPhone = normalizePhone(phone)
+            if (!isValidPakistanOrE164(formattedPhone)) {
+                return@withContext Result.failure(
+                    IOException("Please enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
+                )
+            }
             val payload = JSONObject().apply {
                 put("phone", formattedPhone)
+                put("locale", if (locale.equals("ur", ignoreCase = true)) "ur" else "en")
+                if (!deviceId.isNullOrBlank()) {
+                    put("device_id", deviceId)
+                }
             }.toString()
 
             val request = Request.Builder()
@@ -68,40 +146,57 @@ class OtpRemoteService(
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            val response = client.newCall(request).execute()
-            val bodyString = response.body?.string().orEmpty()
-
-            if (response.isSuccessful) {
-                val json = try { JSONObject(bodyString) } catch (_: Exception) { JSONObject() }
-                if (json.optBoolean("success", true)) {
-                    Result.success(true)
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val json = try { JSONObject(bodyString) } catch (_: Exception) { JSONObject() }
+                    val challengeId = json.optString("challengeId", "").trim()
+                    if (json.optBoolean("success", false) && challengeId.isNotBlank()) {
+                        Result.success(
+                            OtpSendResult(
+                                challengeId = challengeId,
+                                expiresInSeconds = json.optInt("expiresInSeconds", 300),
+                                cooldownSeconds = json.optInt("cooldownSeconds", 45),
+                                maskedPhone = json.optString("maskedPhone", "").takeIf { it.isNotBlank() && it != "null" }
+                            )
+                        )
+                    } else {
+                        Result.failure(IOException(sanitizeFriendlyOtpSendError(response.code, bodyString)))
+                    }
                 } else {
-                    val errorMsg = json.optString("error", "Failed to send verification code")
-                    Result.failure(IOException(errorMsg))
+                    Result.failure(IOException(sanitizeFriendlyOtpSendError(response.code, bodyString)))
                 }
-            } else {
-                val errorMsg = try {
-                    val json = JSONObject(bodyString)
-                    json.optString("error", json.optString("message", "Server error (${response.code})"))
-                } catch (_: Exception) {
-                    "Failed to send code (HTTP ${response.code})"
-                }
-                Result.failure(IOException(errorMsg))
             }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error while sending WhatsApp code. Please check your connection.", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IOException("Could not send WhatsApp verification code. Please try again.", e))
         }
     }
 
     /**
-     * Validates the entered OTP code strictly against the secure Supabase Edge Function /verify-otp.
+     * Verifies the 6-digit OTP against `/functions/v1/verify-otp` for the server-issued `challengeId`.
+     * Returns genuine Supabase access + refresh tokens on success.
      */
-    suspend fun verifyOtp(phone: String, code: String): Result<OtpVerifyResult> = withContext(Dispatchers.IO) {
+    suspend fun verifyOtp(
+        phone: String,
+        code: String,
+        challengeId: String
+    ): Result<OtpVerifyResult> = withContext(Dispatchers.IO) {
         try {
             val formattedPhone = normalizePhone(phone)
-            val cleanCode = code.trim()
+            val cleanCode = code.filter { it.isDigit() }
+            if (challengeId.isBlank()) {
+                return@withContext Result.failure(
+                    IOException("Your verification session expired. Please request a new WhatsApp code.")
+                )
+            }
+            if (cleanCode.length !in 4..8) {
+                return@withContext Result.failure(IOException("Please enter the 6-digit WhatsApp verification code."))
+            }
 
             val payload = JSONObject().apply {
+                put("challengeId", challengeId)
                 put("phone", formattedPhone)
                 put("code", cleanCode)
             }.toString()
@@ -114,53 +209,46 @@ class OtpRemoteService(
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            val response = try {
-                client.newCall(request).execute()
-            } catch (e: Exception) {
-                null
-            }
-
-            if (response != null && response.isSuccessful) {
+            client.newCall(request).execute().use { response ->
                 val bodyString = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(IOException(sanitizeFriendlyOtpVerifyError(response.code, bodyString)))
+                }
+
                 val json = JSONObject(bodyString)
-                if (json.optBoolean("success", false)) {
-                    val isNewUser = json.optBoolean("isNewUser", true)
-                    val userId = if (json.has("userId") && !json.isNull("userId")) json.optString("userId") else null
-                    val accessToken = if (json.has("accessToken") && !json.isNull("accessToken")) json.optString("accessToken") else null
-                    val refreshToken = when {
-                        json.has("refreshToken") && !json.isNull("refreshToken") -> json.optString("refreshToken")
-                        json.has("refresh_token") && !json.isNull("refresh_token") -> json.optString("refresh_token")
-                        else -> null
-                    }
-                    return@withContext Result.success(OtpVerifyResult(
-                        isNewUser = isNewUser,
+                if (!json.optBoolean("success", false)) {
+                    return@withContext Result.failure(IOException(sanitizeFriendlyOtpVerifyError(response.code, bodyString)))
+                }
+
+                val userId = json.optString("userId", "").takeIf { it.isNotBlank() && it != "null" }
+                val accessToken = json.optString("accessToken", "").takeIf { it.isNotBlank() && it != "null" }
+                val refreshToken = when {
+                    json.has("refreshToken") && !json.isNull("refreshToken") -> json.optString("refreshToken")
+                    json.has("refresh_token") && !json.isNull("refresh_token") -> json.optString("refresh_token")
+                    else -> null
+                }?.takeIf { it.isNotBlank() && it != "null" }
+
+                if (userId == null || accessToken == null || refreshToken == null) {
+                    return@withContext Result.failure(
+                        IOException("Authentication succeeded but session was incomplete. Please try again.")
+                    )
+                }
+
+                Result.success(
+                    OtpVerifyResult(
+                        isNewUser = json.optBoolean("isNewUser", true),
                         userId = userId,
                         accessToken = accessToken,
                         refreshToken = refreshToken,
-                        phone = formattedPhone
-                    ))
-                } else {
-                    val errorMsg = json.optString("error", "Invalid verification code")
-                    return@withContext Result.failure(IOException(errorMsg))
-                }
+                        phone = json.optString("phone", formattedPhone).takeIf { it.isNotBlank() && it != "null" }
+                            ?: formattedPhone
+                    )
+                )
             }
-
-            val bodyString = response?.body?.string().orEmpty()
-            val errorMsg = try {
-                val json = JSONObject(bodyString)
-                json.optString("error", json.optString("message", "Invalid verification code. Please check your message or request a new code."))
-            } catch (_: Exception) {
-                if (response?.code == 400 || response?.code == 401) {
-                    "Incorrect verification code"
-                } else if (response?.code == 429) {
-                    "Too many incorrect attempts. Please request a new code."
-                } else {
-                    "Verification failed (${response?.code ?: "Network error"}). Please try again."
-                }
-            }
-            Result.failure(IOException(errorMsg))
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error during verification. Please check your connection and try again.", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IOException("Verification failed. Please try again.", e))
         }
     }
 }

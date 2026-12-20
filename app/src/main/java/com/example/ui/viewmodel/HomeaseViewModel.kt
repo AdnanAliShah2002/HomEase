@@ -868,8 +868,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         firebaseVerificationId = null
         firebaseResendToken = null
 
+        val localeCode = if (_language.value == AppLanguage.URDU) "ur" else "en"
         viewModelScope.launch {
-            val sendResult = supabaseClient.sendWhatsAppOtp(formattedPhone)
+            val sendResult = supabaseClient.sendWhatsAppOtp(formattedPhone, locale = localeCode)
             if (authAttemptSeq.get() != attemptId) return@launch
             _isSendingOtp.value = false
             if (sendResult.isSuccess) {
@@ -897,10 +898,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val attemptId = authAttemptSeq.incrementAndGet()
+        val localeCode = if (_language.value == AppLanguage.URDU) "ur" else "en"
         _isSendingOtp.value = true
         _otpVerifyError.value = null
         viewModelScope.launch {
-            val sendResult = supabaseClient.sendWhatsAppOtp(phone)
+            val sendResult = supabaseClient.sendWhatsAppOtp(phone, locale = localeCode)
             if (authAttemptSeq.get() != attemptId) return@launch
             _isSendingOtp.value = false
             if (sendResult.isSuccess) {
@@ -939,14 +941,17 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun completeVerifiedLogin(phone: String, verifyData: OtpVerifyResult) {
                 val previousSession = supabaseClient.getSession()
-                val sessionUserId = verifyData.userId ?: UUID.randomUUID().toString()
+                val sessionUserId = verifyData.userId?.takeIf { it.isNotBlank() }
+                val finalToken = verifyData.accessToken?.takeIf { it.isNotBlank() && it != HomEaseSupabaseClient.SUPABASE_ANON_KEY }
+                val sessionRefreshToken = verifyData.refreshToken?.takeIf { it.isNotBlank() }
+                if (sessionUserId == null || finalToken == null || sessionRefreshToken == null) {
+                    _otpVerifyError.value = "Authentication session was incomplete. Please try verifying again."
+                    return
+                }
                 // If switching accounts on this device without explicit logout, unregister the prior account's binding cleanly
                 if (previousSession != null && previousSession.userId.isNotBlank() && previousSession.userId != sessionUserId) {
                     unregisterActiveDeviceTokenAsync(_fcmToken.value, previousSession.accessToken)
                 }
-                val sessionToken = verifyData.accessToken
-                val sessionRefreshToken = verifyData.refreshToken
-                val finalToken = sessionToken?.takeIf { it.isNotBlank() && it != HomEaseSupabaseClient.SUPABASE_ANON_KEY }.orEmpty()
                 supabaseClient.setSession(
                     SupabaseSession(
                         userId = sessionUserId,

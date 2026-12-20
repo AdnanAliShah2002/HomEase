@@ -17,6 +17,7 @@ import com.example.data.model.OfferRanker
 import com.example.data.remote.CategoryDetectionRemoteService
 import com.example.data.remote.CategoryDetectionResult
 import com.example.data.remote.HomEaseSupabaseClient
+import com.example.data.remote.OtpRemoteService
 import com.example.service.HomEaseFirebaseMessagingService
 import com.example.ui.screens.CustomerRequestFlowScreen
 import com.example.ui.screens.FindingProvidersView
@@ -583,5 +584,27 @@ class Phase5MarketplaceTests {
         // Duplicate event_id delivery must be ignored cleanly
         service.onMessageReceived(msg)
         assertEquals(1, shadowNm.size())
+    }
+
+    @Test
+    fun `otpcom auth error sanitizer shields provider internals and preserves customer errors`() {
+        val leakedSend = OtpRemoteService.sanitizeFriendlyOtpSendError(
+            502,
+            """{"error":"api.otp.com failed with otp_live_secret"}"""
+        )
+        assertFalse(leakedSend.contains("otp.com", ignoreCase = true))
+        assertFalse(leakedSend.contains("otp_live", ignoreCase = true))
+
+        val cooldown = OtpRemoteService.sanitizeFriendlyOtpSendError(
+            429,
+            """{"error":"Please wait 45 seconds before requesting another WhatsApp code."}"""
+        )
+        assertTrue(cooldown.contains("45 seconds"))
+
+        val exhausted = OtpRemoteService.sanitizeFriendlyOtpVerifyError(
+            429,
+            """{"error":"Too many incorrect attempts. Please request a new verification code."}"""
+        )
+        assertTrue(exhausted.contains("Too many incorrect attempts"))
     }
 }

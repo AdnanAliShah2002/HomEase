@@ -79,6 +79,10 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         private const val KEY_ACCESS_TOKEN = "session_access_token"
         private const val KEY_REFRESH_TOKEN = "session_refresh_token"
         private const val KEY_ROLE = "session_role"
+        private const val OTP_PREFS_NAME = "homease_otp_prefs"
+        private const val KEY_DEVICE_ID = "otp_device_id"
+        private const val KEY_CHALLENGE_ID = "pending_otp_challenge_id"
+        private const val KEY_CHALLENGE_PHONE = "pending_otp_challenge_phone"
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
@@ -171,9 +175,55 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         return inMemorySession
     }
 
+    private val otpRemoteService: OtpRemoteService by lazy { OtpRemoteService(client) }
+
+    @Volatile
+    private var pendingOtpChallengeId: String? = null
+
+    @Volatile
+    private var pendingOtpPhone: String? = null
+
+    private fun getOrCreateOtpDeviceId(): String {
+        val prefs = context?.getSharedPreferences(OTP_PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = prefs?.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+        if (existing != null) return existing
+        val generated = java.util.UUID.randomUUID().toString()
+        prefs?.edit()?.putString(KEY_DEVICE_ID, generated)?.apply()
+        return generated
+    }
+
+    private fun savePendingOtpChallenge(phoneE164: String, challengeId: String) {
+        pendingOtpPhone = phoneE164
+        pendingOtpChallengeId = challengeId
+        context?.getSharedPreferences(OTP_PREFS_NAME, Context.MODE_PRIVATE)?.edit()
+            ?.putString(KEY_CHALLENGE_PHONE, phoneE164)
+            ?.putString(KEY_CHALLENGE_ID, challengeId)
+            ?.apply()
+    }
+
+    private fun loadPendingOtpChallengeId(phoneE164: String): String? {
+        if (pendingOtpPhone == phoneE164 && !pendingOtpChallengeId.isNullOrBlank()) {
+            return pendingOtpChallengeId
+        }
+        val prefs = context?.getSharedPreferences(OTP_PREFS_NAME, Context.MODE_PRIVATE) ?: return null
+        val savedPhone = prefs.getString(KEY_CHALLENGE_PHONE, null)
+        val savedId = prefs.getString(KEY_CHALLENGE_ID, null)
+        return if (savedPhone == phoneE164 && !savedId.isNullOrBlank()) savedId else null
+    }
+
+    fun clearPendingOtpChallenge() {
+        pendingOtpPhone = null
+        pendingOtpChallengeId = null
+        context?.getSharedPreferences(OTP_PREFS_NAME, Context.MODE_PRIVATE)?.edit()
+            ?.remove(KEY_CHALLENGE_PHONE)
+            ?.remove(KEY_CHALLENGE_ID)
+            ?.apply()
+    }
+
     @Synchronized
     fun clearSession() {
         inMemorySession = null
+        clearPendingOtpChallenge()
         val prefs = getPreferences() ?: return
         prefs.edit().clear().apply()
     }
@@ -2190,56 +2240,35 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     }
 
     /**
-     * Triggers native Supabase Phone Auth OTP delivery routed through the signed
-     * Send SMS Hook (`send-whatsapp-otp-hook`) -> Meta WhatsApp Cloud API.
+     * Triggers OTP.com WhatsApp template verification via Edge Function `/functions/v1/send-otp`.
+     * Stores only the server-issued `challengeId` bound to the normalized E.164 phone number.
      */
-    suspend fun sendWhatsAppOtp(phone: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun sendWhatsAppOtp(phone: String, locale: String = "en"): Result<Boolean> = withContext(Dispatchers.IO) {
         val e164 = OtpRemoteService.normalizePhone(phone)
         if (!OtpRemoteService.isValidPakistanOrE164(e164)) {
             return@withContext Result.failure(
                 IOException("Please enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
             )
         }
-        try {
-            val url = "$SUPABASE_URL/auth/v1/otp"
-            val payload = JSONObject().apply {
-                put("phone", e164)
-                put("create_user", true)
-            }.toString()
-
-            val request = Request.Builder()
-                .url(url)
-                .addHeader("apikey", SUPABASE_ANON_KEY)
-                .addHeader("Content-Type", "application/json")
-                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (response.isSuccessful) {
-                    Result.success(true)
-                } else {
-                    val serverMsg = parseAuthErrorMessage(
-                        bodyStr,
-                        if (response.code == 429) {
-                            "Please wait before requesting another WhatsApp verification code."
-                        } else {
-                            "Could not send WhatsApp verification code (HTTP ${response.code})."
-                        }
-                    )
-                    android.util.Log.w("HomEaseSupabaseClient", "WhatsApp OTP dispatch rejected (HTTP ${response.code}): $serverMsg")
-                    Result.failure(IOException(serverMsg))
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("HomEaseSupabaseClient", "WhatsApp OTP request error: ${e.message}")
-            Result.failure(IOException("Network error while sending WhatsApp code. Please try again.", e))
+        val result = otpRemoteService.sendOtp(
+            phone = e164,
+            locale = locale,
+            deviceId = getOrCreateOtpDeviceId()
+        )
+        if (result.isSuccess) {
+            val sendRes = result.getOrThrow()
+            savePendingOtpChallenge(e164, sendRes.challengeId)
+            Result.success(true)
+        } else {
+            val err = result.exceptionOrNull()
+            android.util.Log.w("HomEaseSupabaseClient", "WhatsApp OTP dispatch rejected: ${err?.message}")
+            Result.failure(err ?: IOException("Could not send WhatsApp verification code."))
         }
     }
 
     /**
-     * Verifies a 6-digit OTP via native Supabase Auth `/auth/v1/verify`, obtaining
-     * genuine Supabase JWT + refresh tokens without duplicate accounts.
+     * Verifies the 6-digit OTP via `/functions/v1/verify-otp` for the server-issued `challengeId`
+     * and establishes a genuine Supabase Auth session (access + refresh tokens) without duplicates.
      */
     suspend fun verifyWhatsAppOtp(phone: String, code: String): Result<OtpVerifyResult> = withContext(Dispatchers.IO) {
         val e164 = OtpRemoteService.normalizePhone(phone)
@@ -2247,74 +2276,57 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         if (cleanCode.length != 6) {
             return@withContext Result.failure(IOException("Please enter the 6-digit verification code."))
         }
-        try {
-            val url = "$SUPABASE_URL/auth/v1/verify"
-            val payload = JSONObject().apply {
-                put("phone", e164)
-                put("token", cleanCode)
-                put("type", "sms")
-            }.toString()
+        val challengeId = loadPendingOtpChallengeId(e164)
+            ?: return@withContext Result.failure(
+                IOException("Your verification session expired. Please request a new WhatsApp code.")
+            )
 
-            val request = Request.Builder()
-                .url(url)
-                .addHeader("apikey", SUPABASE_ANON_KEY)
-                .addHeader("Content-Type", "application/json")
-                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val rawErr = parseAuthErrorMessage(bodyStr, "Incorrect or expired verification code.")
-                    val friendly = when {
-                        rawErr.contains("expired", ignoreCase = true) ->
-                            "Verification code expired. Please tap Resend Code on WhatsApp."
-                        rawErr.contains("invalid", ignoreCase = true) || response.code == 401 || response.code == 403 ->
-                            "Incorrect 6-digit WhatsApp verification code. Please check and try again."
-                        else -> rawErr
-                    }
-                    return@withContext Result.failure(IOException(friendly))
-                }
-
-                val json = JSONObject(bodyStr)
-                val accessToken = json.optString("access_token", "").takeIf { it.isNotBlank() && it != "null" }
-                val refreshToken = json.optString("refresh_token", "").takeIf { it.isNotBlank() && it != "null" }
-                val userObj = json.optJSONObject("user")
-                val userId = userObj?.optString("id", "")?.takeIf { it.isNotBlank() && it != "null" }
-                if (accessToken == null || userId == null) {
-                    return@withContext Result.failure(IOException("Authentication succeeded but session was incomplete."))
-                }
-
-                // Store verified session temporarily so profile existence checks run authenticated
-                setSession(
-                    SupabaseSession(
-                        userId = userId,
-                        phone = e164,
-                        accessToken = accessToken,
-                        role = inMemorySession?.role ?: "customer",
-                        refreshToken = refreshToken
-                    )
-                )
-
-                val existingUser = getUserProfile(e164).getOrNull()
-                val existingProvider = getProviderByPhone(e164).getOrNull()
-                    ?: getProviderOwnProfile(userId).getOrNull()
-                val isNewUser = existingUser == null && existingProvider == null
-
-                Result.success(
-                    OtpVerifyResult(
-                        isNewUser = isNewUser,
-                        userId = userId,
-                        accessToken = accessToken,
-                        refreshToken = refreshToken,
-                        phone = e164
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("HomEaseSupabaseClient", "WhatsApp OTP verification error: ${e.message}")
-            Result.failure(IOException("Verification failed due to a network error. Please try again.", e))
+        val verifyRes = otpRemoteService.verifyOtp(
+            phone = e164,
+            code = cleanCode,
+            challengeId = challengeId
+        )
+        if (verifyRes.isFailure) {
+            val err = verifyRes.exceptionOrNull()
+            android.util.Log.w("HomEaseSupabaseClient", "WhatsApp OTP verify failed: ${err?.message}")
+            return@withContext Result.failure(err ?: IOException("Incorrect or expired verification code."))
         }
+
+        val payload = verifyRes.getOrThrow()
+        val userId = payload.userId
+        val accessToken = payload.accessToken
+        val refreshToken = payload.refreshToken
+        if (userId.isNullOrBlank() || accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
+            return@withContext Result.failure(IOException("Authentication succeeded but session was incomplete."))
+        }
+
+        clearPendingOtpChallenge()
+
+        // Persist genuine Supabase session so authenticated PostgREST profile checks succeed
+        setSession(
+            SupabaseSession(
+                userId = userId,
+                phone = payload.phone ?: e164,
+                accessToken = accessToken,
+                role = inMemorySession?.role ?: "customer",
+                refreshToken = refreshToken
+            )
+        )
+
+        val existingUser = getUserProfile(e164).getOrNull()
+        val existingProvider = getProviderByPhone(e164).getOrNull()
+            ?: getProviderOwnProfile(userId).getOrNull()
+        val isNewUser = !payload.isNewUser || existingUser != null || existingProvider != null
+
+        Result.success(
+            OtpVerifyResult(
+                isNewUser = !isNewUser,
+                userId = userId,
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                phone = payload.phone ?: e164
+            )
+        )
     }
 
     /**

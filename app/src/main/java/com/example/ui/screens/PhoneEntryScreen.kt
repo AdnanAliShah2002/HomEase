@@ -270,8 +270,8 @@ fun PhoneEntryScreen(
                                     .border(1.dp, com.example.ui.theme.MadderClay.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                                     .padding(12.dp)
                             ) {
-                                val showMetaPending = errorMessage.contains("template", ignoreCase = true) ||
-                                    errorMessage.contains("whatsapp", ignoreCase = true) ||
+                                val showMetaPending = errorMessage.contains("template approval is currently pending", ignoreCase = true) ||
+                                    errorMessage.contains("meta approval", ignoreCase = true) ||
                                     errorMessage.contains("132001", ignoreCase = true)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
