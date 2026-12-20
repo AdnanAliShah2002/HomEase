@@ -89,6 +89,19 @@ final class HomEaseViewModel: ObservableObject {
     @Published var chatMessages: [JobMessage] = []
     @Published var customerDisputeTarget: ServiceRequest?
 
+    // Phase 2 Conversational Concierge State
+    @Published var isShowingConcierge: Bool = false
+    @Published var conciergeConversationId: String? = nil
+    @Published var conciergeMessages: [ConciergeMessage] = []
+    @Published var conciergeDraft: ConciergeDraftPlan? = nil
+    @Published var conciergePendingConfirmation: ConciergeConfirmationCard? = nil
+    @Published var conciergeStreamingText: String = ""
+    @Published var conciergeStatusText: String? = nil
+    @Published var isConciergeBusy: Bool = false
+    @Published var isConciergeConfirming: Bool = false
+    @Published var conciergeError: String? = nil
+    @Published var conciergeActionsEnabled: Bool = true
+
     // Provider State
     @Published var availableJobs: [ServiceRequest] = []
     @Published var providerAssignedJobs: [ServiceRequest] = []
@@ -138,6 +151,7 @@ final class HomEaseViewModel: ObservableObject {
         static let cachedProfile = "homease_cached_profile"
         static let cachedCustomerJobs = "homease_cached_customer_jobs"
         static let cachedProviderJobs = "homease_cached_provider_jobs"
+        static let conciergeConversationId = "homease_concierge_conv_id"
     }
 
     init() {
@@ -387,9 +401,18 @@ final class HomEaseViewModel: ObservableObject {
         defaults.removeObject(forKey: PrefKeys.cachedProfile)
         defaults.removeObject(forKey: PrefKeys.cachedCustomerJobs)
         defaults.removeObject(forKey: PrefKeys.cachedProviderJobs)
+        defaults.removeObject(forKey: PrefKeys.conciergeConversationId)
 
         isAuthenticated = false
         isGuestMode = true
+        isShowingConcierge = false
+        conciergeConversationId = nil
+        conciergeMessages = []
+        conciergeDraft = nil
+        conciergePendingConfirmation = nil
+        conciergeStreamingText = ""
+        conciergeStatusText = nil
+        conciergeError = nil
         currentUser = nil
         currentPhoneNumber = ""
         customerRequests = []
@@ -608,15 +631,163 @@ final class HomEaseViewModel: ObservableObject {
         cacheProfile(profile)
         await refreshAllData()
 
-        if activeRole == .customer,
-           let searchingJob = customerRequests.first(where: { $0.status == .searching }) {
-            if activeLiveRequest == nil {
-                activeLiveRequest = searchingJob
+        if activeRole == .customer {
+            if let searchingJob = customerRequests.first(where: { $0.status == .searching }) {
+                if activeLiveRequest == nil {
+                    activeLiveRequest = searchingJob
+                }
+                startWatchingOffers(for: searchingJob.id)
             }
-            startWatchingOffers(for: searchingJob.id)
+            Task { await restoreConciergeHistory() }
         }
         if activeRole == .provider, providerActiveJob?.status == .onTheWay {
             startStreamingProviderLocationIfNeeded()
+        }
+    }
+
+    // MARK: - Phase 2 Conversational Concierge
+
+    func openConcierge(initialPrompt: String? = nil) {
+        if isGuestMode || !isAuthenticated {
+            promptSignIn { [weak self] in
+                self?.openConcierge(initialPrompt: initialPrompt)
+            }
+            return
+        }
+        conciergeError = nil
+        isShowingConcierge = true
+        Task {
+            await restoreConciergeHistory()
+            if let prompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
+                sendConciergeMessage(prompt)
+            }
+        }
+    }
+
+    func restoreConciergeHistory() async {
+        let savedId = conciergeConversationId ?? defaults.string(forKey: PrefKeys.conciergeConversationId)
+        let hist = await HomEaseConciergeService.shared.loadHistory(
+            conversationId: savedId,
+            authToken: client.getSession()?.accessToken
+        )
+        guard hist.success else { return }
+        if let convId = hist.conversationId, !convId.isEmpty {
+            conciergeConversationId = convId
+            defaults.set(convId, forKey: PrefKeys.conciergeConversationId)
+        }
+        conciergeMessages = hist.messages
+        conciergeDraft = hist.draft
+        conciergePendingConfirmation = hist.pendingConfirmation
+        conciergeActionsEnabled = hist.actionsEnabled
+    }
+
+    func sendConciergeMessage(_ text: String) {
+        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(700))
+        guard clean.count >= 2, !isConciergeBusy else { return }
+
+        conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: clean))
+        isConciergeBusy = true
+        conciergeError = nil
+        conciergeStreamingText = ""
+        conciergeStatusText = nil
+        let idempKey = UUID().uuidString
+
+        Task {
+            let res = await HomEaseConciergeService.shared.sendTurn(
+                message: clean,
+                conversationId: conciergeConversationId,
+                cityArea: currentUser?.cityArea.isEmpty == false ? currentUser?.cityArea : nil,
+                fullAddress: currentUser?.homeAddress.isEmpty == false ? currentUser?.homeAddress : nil,
+                lat: currentUser?.lat,
+                lng: currentUser?.lng,
+                language: language.rawValue,
+                idempotencyKey: idempKey,
+                authToken: client.getSession()?.accessToken,
+                onStatusUpdate: { status in
+                    Task { @MainActor in self.conciergeStatusText = status }
+                },
+                onStreamDelta: { partial in
+                    Task { @MainActor in self.conciergeStreamingText = partial }
+                }
+            )
+            isConciergeBusy = false
+            conciergeStreamingText = ""
+            conciergeStatusText = nil
+
+            guard res.success else {
+                conciergeError = res.error ?? "Assistant unavailable right now."
+                return
+            }
+            if let convId = res.conversationId, !convId.isEmpty {
+                conciergeConversationId = convId
+                defaults.set(convId, forKey: PrefKeys.conciergeConversationId)
+            }
+            if let msg = res.assistantMessage {
+                conciergeMessages.append(msg)
+            }
+            if let d = res.draft { conciergeDraft = d }
+            conciergePendingConfirmation = res.pendingConfirmation
+            conciergeActionsEnabled = res.actionsEnabled
+        }
+    }
+
+    func confirmConciergeAction(_ confirmation: ConciergeConfirmationCard) {
+        guard !isConciergeConfirming else { return }
+        isConciergeConfirming = true
+        conciergeError = nil
+        let idempKey = "confirm_\(confirmation.id)"
+
+        Task {
+            let res = await HomEaseConciergeService.shared.confirmAction(
+                confirmation: confirmation,
+                idempotencyKey: idempKey,
+                authToken: client.getSession()?.accessToken
+            )
+            isConciergeConfirming = false
+            guard res.success else {
+                conciergeError = res.error ?? "Could not confirm action."
+                await restoreConciergeHistory()
+                return
+            }
+            conciergePendingConfirmation = nil
+            if confirmation.actionName == "submit_service_request" {
+                conciergeDraft = nil
+            }
+            if let msgText = res.assistantMessage, !msgText.isEmpty {
+                conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "assistant", content: msgText))
+            }
+            await refreshAllData()
+            if confirmation.actionName == "submit_service_request",
+               let createdId = res.createdJobId,
+               let job = customerRequests.first(where: { $0.id == createdId }) {
+                activeLiveRequest = job
+                startWatchingOffers(for: createdId)
+            }
+        }
+    }
+
+    func resetConciergeConversation() {
+        Task {
+            _ = await HomEaseConciergeService.shared.resetConversation(authToken: client.getSession()?.accessToken)
+            defaults.removeObject(forKey: PrefKeys.conciergeConversationId)
+            conciergeConversationId = nil
+            conciergeMessages = []
+            conciergeDraft = nil
+            conciergePendingConfirmation = nil
+            conciergeError = nil
+        }
+    }
+
+    func openConciergeDraftInVisitPlan(_ draft: ConciergeDraftPlan) {
+        isShowingConcierge = false
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            openRequestFlow(
+                categoryId: draft.categoryId,
+                problemDraft: draft.serviceNote ?? draft.specificProblem ?? "",
+                assetDraft: draft.assetName ?? "",
+                aiResult: draft.toDetectionResult()
+            )
         }
     }
 

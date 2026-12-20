@@ -1170,22 +1170,22 @@ final class HomEaseSupabaseClient {
             return ServiceCatalog.defaultCategories
         }
         let mapped: [ServiceCategoryItem] = arr.compactMap { row in
-            guard let id = Self.cleanString(row["id"]) else { return nil }
+            guard let id = Self.cleanString(row["slug"]) ?? Self.cleanString(row["id"]) else { return nil }
             let template = ServiceCatalog.findCategory(id)
             return ServiceCategoryItem(
                 id: id,
                 nameKey: template?.nameKey ?? id,
                 descKey: template?.descKey ?? id,
                 popularServices: template?.popularServices ?? [],
-                priceMin: row["base_price_min_rs"] as? Int ?? template?.priceMin ?? 300,
-                priceMax: row["base_price_max_rs"] as? Int ?? template?.priceMax ?? 2000,
-                priceBasis: Self.cleanString(row["price_unit"]) ?? template?.priceBasis ?? "per visit",
+                priceMin: row["price_min_rs"] as? Int ?? row["price_range_min"] as? Int ?? template?.priceMin ?? 300,
+                priceMax: row["price_max_rs"] as? Int ?? row["price_range_max"] as? Int ?? template?.priceMax ?? 2000,
+                priceBasis: Self.cleanString(row["reference_price_text"]) ?? template?.priceBasis ?? "per visit",
                 isEstimateOnly: row["is_estimate_only"] as? Bool ?? template?.isEstimateOnly ?? true,
                 isActive: row["is_active"] as? Bool ?? true,
                 defaultBookingType: BookingType(wireValue: Self.cleanString(row["default_booking_type"])),
                 defaultDiagnosticFeeRs: row["default_diagnostic_fee_rs"] as? Int ?? template?.defaultDiagnosticFeeRs ?? 300,
-                displayTitle: Self.cleanString(row["title_en"]),
-                displayDescription: Self.cleanString(row["description"])
+                displayTitle: Self.cleanString(row["display_name_en"]) ?? Self.cleanString(row["name"]),
+                displayDescription: Self.cleanString(row["reference_price_text"])
             )
         }
         return mapped.isEmpty ? ServiceCatalog.defaultCategories : mapped

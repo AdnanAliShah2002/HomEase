@@ -252,6 +252,36 @@ struct CustomerHomeView: View {
                             .font(HomEaseFont.ui(13, weight: .semibold, language: viewModel.language))
                             .foregroundStyle(HomEaseColors.madderClay)
                     }
+
+                    Button {
+                        HomEaseHaptics.selection()
+                        let draft = problemDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if draft.count >= 3 {
+                            problemDraft = ""
+                            viewModel.openConcierge(initialPrompt: draft)
+                        } else {
+                            viewModel.openConcierge()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bubble.left.and.text.bubble.right.fill")
+                                .font(.system(size: 13))
+                            Text(
+                                !viewModel.conciergeMessages.isEmpty
+                                    ? Strings.copy(en: "Resume Concierge conversation", ur: "پچھلی کنسیئرج گفتگو جاری رکھیں", viewModel.language)
+                                    : Strings.copy(en: "Open conversational HomEase Concierge", ur: "ہوم ایز کنسیئرج چیٹ کھولیں", viewModel.language)
+                            )
+                            .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
+                            Spacer()
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(HomEaseColors.pine)
+                        .padding(11)
+                        .background(HomEaseColors.pineSoft.opacity(0.5))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .accessibilityIdentifier("open_concierge_chat_btn")
                 }
             }
         }
@@ -409,6 +439,12 @@ struct CustomerHomeView: View {
     private func analyzeProblem() {
         let trimmed = problemDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { return }
+        if viewModel.isAuthenticated && !viewModel.isGuestMode && clarificationQuestion == nil {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            problemDraft = ""
+            viewModel.openConcierge(initialPrompt: trimmed)
+            return
+        }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         HomEaseHaptics.impact(.light)
         isAnalyzing = true

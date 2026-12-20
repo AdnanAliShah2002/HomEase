@@ -239,4 +239,201 @@ final class HomEaseCoreTests: XCTestCase {
         ServiceCatalog.applyRemoteCategories(ServiceCatalog.defaultCategories)
         XCTAssertEqual(ServiceCatalog.categories.count, 4)
     }
+
+    func testConciergeActionContractAndJsonParity() {
+        let level1 = ConciergeActionType.allCases.filter { $0.level == .readOnly }
+        let level2 = ConciergeActionType.allCases.filter { $0.level == .preparation }
+        let level3 = ConciergeActionType.allCases.filter { $0.level == .consequential }
+        XCTAssertEqual(level1.count, 6)
+        XCTAssertEqual(level2.count, 6)
+        XCTAssertEqual(level3.count, 5)
+
+        let payload: [String: Any] = [
+            "success": true,
+            "conversation": [
+                "id": "conv-ios-1",
+                "active_draft": [
+                    "category_id": "ac_repair",
+                    "category_title": "AC & Climate",
+                    "specific_problem": "Bedroom AC cooling fix",
+                    "asset_name": "Bedroom AC",
+                    "explicit_budget_rs": 2000,
+                    "requested_date_iso": "2026-12-22",
+                    "preferred_time_window": "evening",
+                    "preferred_schedule_label": "Tue, Dec 22, Evening"
+                ]
+            ],
+            "assistant_message": [
+                "id": "msg-1",
+                "role": "assistant",
+                "content": "Prepared your request for tomorrow evening.",
+                "structured_cards": [
+                    "offers": [
+                        "job_id": "job-1",
+                        "items": [
+                            [
+                                "id": "offer-1",
+                                "job_id": "job-1",
+                                "provider_name": "Tariq Ustadh",
+                                "effective_price_rs": 1800,
+                                "provider_rating": 4.9,
+                                "distance_km": 1.4,
+                                "is_recommended": true,
+                                "version": 2
+                            ]
+                        ]
+                    ]
+                ]
+            ],
+            "pending_confirmation": [
+                "id": "conf-ios-1",
+                "conversation_id": "conv-ios-1",
+                "action_name": "accept_job_offer",
+                "payload_hash": "sha256hex",
+                "target_job_id": "job-1",
+                "target_offer_id": "offer-1",
+                "expected_version": 2,
+                "status": "pending",
+                "expires_at": "2099-01-01T00:00:00Z",
+                "payload": [
+                    "job_id": "job-1",
+                    "service_title": "AC Gas Refill",
+                    "provider_name": "Tariq Ustadh",
+                    "expected_price_rs": 1800
+                ]
+            ],
+            "actions_enabled": true
+        ]
+
+        let parsed = HomEaseConciergeService.shared.parseTurnJSON(payload)
+        XCTAssertTrue(parsed.success)
+        XCTAssertEqual(parsed.conversationId, "conv-ios-1")
+        XCTAssertEqual(parsed.draft?.explicitBudgetRs, 2000)
+        XCTAssertEqual(parsed.draft?.assetName, "Bedroom AC")
+        XCTAssertEqual(parsed.assistantMessage?.cards?.offers.count, 1)
+        XCTAssertEqual(parsed.assistantMessage?.cards?.offers.first?.version, 2)
+        XCTAssertEqual(parsed.pendingConfirmation?.actionType, .acceptJobOffer)
+        XCTAssertEqual(parsed.pendingConfirmation?.primaryAmountRs, 1800)
+
+        let detection = parsed.draft?.toDetectionResult()
+        XCTAssertEqual(detection?.categoryId, "ac_repair")
+        XCTAssertEqual(detection?.explicitBudgetRs, 2000)
+    }
+
+    func testConciergeServiceHttpErrorAndFallbackCases() async {
+        final class MockConciergeURLProtocol: URLProtocol {
+            static var queued: [(status: Int, contentType: String, body: String)] = []
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                guard !Self.queued.isEmpty, let url = request.url else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                    return
+                }
+                let next = Self.queued.removeFirst()
+                let data = next.body.data(using: .utf8) ?? Data()
+                let resp = HTTPURLResponse(
+                    url: url,
+                    statusCode: next.status,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": next.contentType]
+                )!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockConciergeURLProtocol.self]
+        let mockSession = URLSession(configuration: cfg)
+        let service = HomEaseConciergeService(
+            baseURL: "https://mock.homease.local",
+            anonKey: "anon-key",
+            session: mockSession
+        )
+
+        MockConciergeURLProtocol.queued = [
+            // 1. SSE multi-turn response with draft & confirmation card
+            (
+                200,
+                "text/event-stream",
+                """
+                event: status
+                data: {"status":"Checking your Home Memory"}
+
+                event: delta
+                data: {"text":"Prepared request "}
+
+                event: complete
+                data: {"success":true,"conversation":{"id":"conv-ios-2","active_draft":{"category_id":"ac_repair","explicit_budget_rs":2000}},"assistant_message":{"id":"m1","role":"assistant","content":"Prepared request for tomorrow evening."},"pending_confirmation":{"id":"conf-2","conversation_id":"conv-ios-2","action_name":"submit_service_request","payload_hash":"hash-ok","status":"pending","expires_at":"2099-01-01T00:00:00Z","payload":{"service_title":"Bedroom AC","budget_rs":2000}},"actions_enabled":true}
+
+                """
+            ),
+            // 2. Expired or tampered confirmation returns 409
+            (409, "application/json", #"{"success":false,"error":"Confirmation expired or offer changed."}"#),
+            // 3. Idempotent confirmation execution returns 200
+            (200, "application/json", #"{"success":true,"idempotent_replay":true,"assistant_message":"Submitted.","result":{"action":"submit_service_request","job":{"id":"job-ios-77"}}}"#),
+            // 4. Quota limit triggers graceful manual fallback
+            (429, "application/json", #"{"success":false,"fallback_to_manual":true,"error_code":"daily_user_limit","error":"Daily limit reached."}"#),
+            // 5. History load with kill switch disabled
+            (200, "application/json", #"{"success":true,"conversation":{"id":"conv-ios-2","active_draft":{"category_id":"plumbing","explicit_budget_rs":1500}},"messages":[{"id":"m1","role":"user","content":"Fix sink"}],"ai_enabled":true,"actions_enabled":false}"#)
+        ]
+
+        var statuses: [String] = []
+        var deltas: [String] = []
+        let turn = await service.sendTurn(
+            message: "Wohi bedroom wala, budget 2000",
+            conversationId: nil,
+            cityArea: "Lahore",
+            fullAddress: "House 14",
+            lat: 31.52,
+            lng: 74.35,
+            language: "en",
+            idempotencyKey: "ios-turn-1",
+            authToken: "valid-user-jwt",
+            onStatusUpdate: { statuses.append($0) },
+            onStreamDelta: { deltas.append($0) }
+        )
+        XCTAssertTrue(turn.success)
+        XCTAssertEqual(turn.conversationId, "conv-ios-2")
+        XCTAssertEqual(statuses, ["Checking your Home Memory"])
+        XCTAssertEqual(deltas, ["Prepared request "])
+        XCTAssertEqual(turn.pendingConfirmation?.id, "conf-2")
+
+        let card = turn.pendingConfirmation!
+        let rejected = await service.confirmAction(confirmation: card, idempotencyKey: "ios-c-1", authToken: "valid-user-jwt")
+        XCTAssertFalse(rejected.success)
+        XCTAssertTrue(rejected.error?.contains("expired") == true)
+
+        let confirmed = await service.confirmAction(confirmation: card, idempotencyKey: "ios-c-2", authToken: "valid-user-jwt")
+        XCTAssertTrue(confirmed.success)
+        XCTAssertTrue(confirmed.idempotentReplay)
+        XCTAssertEqual(confirmed.createdJobId, "job-ios-77")
+
+        let fallback = await service.sendTurn(
+            message: "Another query",
+            conversationId: "conv-ios-2",
+            cityArea: nil,
+            fullAddress: nil,
+            lat: nil,
+            lng: nil,
+            language: "en",
+            idempotencyKey: "ios-turn-2",
+            authToken: "valid-user-jwt",
+            onStatusUpdate: nil,
+            onStreamDelta: nil
+        )
+        XCTAssertFalse(fallback.success)
+        XCTAssertTrue(fallback.fallbackToManual)
+        XCTAssertEqual(fallback.errorCode, "daily_user_limit")
+
+        let history = await service.loadHistory(conversationId: nil, authToken: "valid-user-jwt")
+        XCTAssertTrue(history.success)
+        XCTAssertEqual(history.conversationId, "conv-ios-2")
+        XCTAssertEqual(history.messages.count, 1)
+        XCTAssertEqual(history.draft?.categoryId, "plumbing")
+        XCTAssertFalse(history.actionsEnabled)
+    }
 }

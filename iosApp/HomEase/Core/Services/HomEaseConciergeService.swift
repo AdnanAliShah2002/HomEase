@@ -1,0 +1,408 @@
+import Foundation
+
+protocol ConciergeGateway {
+    func loadHistory(conversationId: String?, authToken: String?) async -> ConciergeHistoryResponse
+    func resetConversation(authToken: String?) async -> Bool
+    func sendTurn(
+        message: String,
+        conversationId: String?,
+        cityArea: String?,
+        fullAddress: String?,
+        lat: Double?,
+        lng: Double?,
+        language: String,
+        idempotencyKey: String,
+        authToken: String?,
+        onStatusUpdate: (@Sendable (String) -> Void)?,
+        onStreamDelta: (@Sendable (String) -> Void)?
+    ) async -> ConciergeTurnResponse
+    func confirmAction(
+        confirmation: ConciergeConfirmationCard,
+        idempotencyKey: String,
+        authToken: String?
+    ) async -> ConciergeConfirmResponse
+}
+
+final class HomEaseConciergeService: ConciergeGateway {
+    static let shared = HomEaseConciergeService()
+
+    private let baseURL: String
+    private let anonKey: String
+    private let session: URLSession
+
+    init(
+        baseURL: String = HomEaseConfig.supabaseURL,
+        anonKey: String = HomEaseConfig.supabaseAnonKey,
+        session: URLSession = .shared
+    ) {
+        self.baseURL = baseURL
+        self.anonKey = anonKey
+        self.session = session
+    }
+
+    private func cleanString(_ raw: Any?) -> String? {
+        guard let str = raw as? String else { return nil }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.caseInsensitiveCompare("null") == .orderedSame { return nil }
+        return trimmed
+    }
+
+    private func makeRequest(jwt: String, body: [String: Any]) -> URLRequest? {
+        guard let url = URL(string: "\(baseURL)/functions/v1/ai-concierge") else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 24)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        return req
+    }
+
+    func loadHistory(conversationId: String?, authToken: String?) async -> ConciergeHistoryResponse {
+        guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !jwt.isEmpty, jwt != anonKey else {
+            return ConciergeHistoryResponse(success: false, error: "Sign in required.")
+        }
+        var body: [String: Any] = ["mode": "history"]
+        if let conversationId, !conversationId.isEmpty {
+            body["conversation_id"] = conversationId
+        }
+        guard let req = makeRequest(jwt: jwt, body: body) else {
+            return ConciergeHistoryResponse(success: false, error: "Invalid concierge endpoint.")
+        }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (200...299).contains(http.statusCode),
+                  json["success"] as? Bool == true else {
+                return ConciergeHistoryResponse(success: false, error: "Unable to load conversation.")
+            }
+            let conv = json["conversation"] as? [String: Any]
+            let convId = cleanString(conv?["id"])
+            let draft = (conv?["active_draft"] as? [String: Any]).flatMap(parseDraft)
+            let rawMsgs = json["messages"] as? [[String: Any]] ?? []
+            let msgs = rawMsgs.map(parseMessage)
+            let pending = (json["pending_confirmation"] as? [String: Any]).map(parseConfirmation)
+            return ConciergeHistoryResponse(
+                success: true,
+                conversationId: convId,
+                draft: draft,
+                messages: msgs,
+                pendingConfirmation: pending,
+                aiEnabled: json["ai_enabled"] as? Bool ?? true,
+                actionsEnabled: json["actions_enabled"] as? Bool ?? true
+            )
+        } catch {
+            return ConciergeHistoryResponse(success: false, error: "Network error loading conversation.")
+        }
+    }
+
+    func resetConversation(authToken: String?) async -> Bool {
+        guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !jwt.isEmpty, jwt != anonKey,
+              let req = makeRequest(jwt: jwt, body: ["mode": "reset"]) else {
+            return false
+        }
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        return json["success"] as? Bool == true
+    }
+
+    func sendTurn(
+        message: String,
+        conversationId: String?,
+        cityArea: String?,
+        fullAddress: String?,
+        lat: Double?,
+        lng: Double?,
+        language: String,
+        idempotencyKey: String,
+        authToken: String?,
+        onStatusUpdate: (@Sendable (String) -> Void)?,
+        onStreamDelta: (@Sendable (String) -> Void)?
+    ) async -> ConciergeTurnResponse {
+        guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !jwt.isEmpty, jwt != anonKey else {
+            return ConciergeTurnResponse(
+                success: false,
+                fallbackToManual: true,
+                errorCode: "unauthenticated",
+                error: "Please sign in with WhatsApp to chat with HomEase AI."
+            )
+        }
+
+        let wantsStream = onStatusUpdate != nil || onStreamDelta != nil
+        var body: [String: Any] = [
+            "mode": "turn",
+            "message": String(message.trimmingCharacters(in: .whitespacesAndNewlines).prefix(700)),
+            "language": language,
+            "idempotency_key": idempotencyKey,
+            "stream": wantsStream
+        ]
+        if let conversationId, !conversationId.isEmpty { body["conversation_id"] = conversationId }
+        if let cityArea, !cityArea.isEmpty { body["city_area"] = cityArea }
+        if let fullAddress, !fullAddress.isEmpty { body["full_address"] = fullAddress }
+        if let lat, !lat.isNaN { body["lat"] = lat }
+        if let lng, !lng.isNaN { body["lng"] = lng }
+
+        guard let req = makeRequest(jwt: jwt, body: body) else {
+            return ConciergeTurnResponse(success: false, fallbackToManual: true, error: "Invalid request.")
+        }
+
+        do {
+            if wantsStream {
+                let (bytes, resp) = try await session.bytes(for: req)
+                if let http = resp as? HTTPURLResponse {
+                    let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+                    if !(200...299).contains(http.statusCode) || !contentType.contains("text/event-stream") {
+                        var buffer = Data()
+                        for try await byte in bytes { buffer.append(byte) }
+                        let json = (try? JSONSerialization.jsonObject(with: buffer) as? [String: Any]) ?? [:]
+                        return parseTurnJSON(json)
+                    }
+                }
+                var currentEvent = ""
+                var accumulated = ""
+                var finalJson: [String: Any]?
+                for try await line in bytes.lines {
+                    if line.hasPrefix("event:") {
+                        currentEvent = line.dropFirst("event:".count).trimmingCharacters(in: .whitespaces)
+                    } else if line.hasPrefix("data:") {
+                        let raw = String(line.dropFirst("data:".count)).trimmingCharacters(in: .whitespaces)
+                        guard let rawData = raw.data(using: .utf8),
+                              let obj = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any] else { continue }
+                        switch currentEvent {
+                        case "status":
+                            if let st = cleanString(obj["status"]) { onStatusUpdate?(st) }
+                        case "delta":
+                            if let chunk = obj["text"] as? String, !chunk.isEmpty {
+                                accumulated += chunk
+                                onStreamDelta?(accumulated)
+                            }
+                        case "complete":
+                            finalJson = obj
+                        default:
+                            break
+                        }
+                    }
+                }
+                if let finalJson {
+                    return parseTurnJSON(finalJson)
+                }
+                return ConciergeTurnResponse(success: false, fallbackToManual: true, error: "Stream ended unexpectedly.")
+            } else {
+                let (data, _) = try await session.data(for: req)
+                let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+                return parseTurnJSON(json)
+            }
+        } catch {
+            return ConciergeTurnResponse(success: false, fallbackToManual: true, error: "Connection unavailable. Manual booking remains ready.")
+        }
+    }
+
+    func confirmAction(
+        confirmation: ConciergeConfirmationCard,
+        idempotencyKey: String,
+        authToken: String?
+    ) async -> ConciergeConfirmResponse {
+        guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !jwt.isEmpty, jwt != anonKey else {
+            return ConciergeConfirmResponse(success: false, error: "Session expired.")
+        }
+        let body: [String: Any] = [
+            "mode": "confirm",
+            "confirmation_id": confirmation.id,
+            "payload_hash": confirmation.payloadHash,
+            "idempotency_key": idempotencyKey
+        ]
+        guard let req = makeRequest(jwt: jwt, body: body) else {
+            return ConciergeConfirmResponse(success: false, error: "Invalid confirmation request.")
+        }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let http = resp as? HTTPURLResponse
+            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            guard let statusCode = http?.statusCode, (200...299).contains(statusCode),
+                  json["success"] as? Bool == true else {
+                return ConciergeConfirmResponse(
+                    success: false,
+                    error: cleanString(json["error"]) ?? "Could not execute confirmation."
+                )
+            }
+            let resultObj = json["result"] as? [String: Any]
+            let jobObj = resultObj?["job"] as? [String: Any]
+            return ConciergeConfirmResponse(
+                success: true,
+                idempotentReplay: json["idempotent_replay"] as? Bool ?? false,
+                assistantMessage: cleanString(json["assistant_message"]),
+                actionName: cleanString(resultObj?["action"]) ?? confirmation.actionName,
+                createdJobId: cleanString(jobObj?["id"]) ?? cleanString(resultObj?["job_id"])
+            )
+        } catch {
+            return ConciergeConfirmResponse(success: false, error: "Network error during confirmation.")
+        }
+    }
+
+    func parseTurnJSON(_ json: [String: Any]) -> ConciergeTurnResponse {
+        guard json["success"] as? Bool == true else {
+            return ConciergeTurnResponse(
+                success: false,
+                fallbackToManual: json["fallback_to_manual"] as? Bool ?? true,
+                errorCode: cleanString(json["error_code"]),
+                error: cleanString(json["error"]) ?? "Assistant unavailable right now."
+            )
+        }
+        let conv = json["conversation"] as? [String: Any]
+        let draft = (json["draft"] as? [String: Any]).flatMap(parseDraft)
+            ?? (conv?["active_draft"] as? [String: Any]).flatMap(parseDraft)
+        let msg = (json["assistant_message"] as? [String: Any]).map(parseMessage)
+        let pending = (json["pending_confirmation"] as? [String: Any]).map(parseConfirmation)
+        return ConciergeTurnResponse(
+            success: true,
+            conversationId: cleanString(conv?["id"]),
+            assistantMessage: msg,
+            draft: draft,
+            pendingConfirmation: pending,
+            actionsEnabled: json["actions_enabled"] as? Bool ?? true
+        )
+    }
+
+    private func parseMessage(_ obj: [String: Any]) -> ConciergeMessage {
+        ConciergeMessage(
+            id: cleanString(obj["id"]) ?? UUID().uuidString,
+            role: cleanString(obj["role"]) ?? "assistant",
+            content: obj["content"] as? String ?? "",
+            cards: (obj["structured_cards"] as? [String: Any]).map(parseCards),
+            createdAt: cleanString(obj["created_at"]) ?? ""
+        )
+    }
+
+    private func parseCards(_ obj: [String: Any]) -> ConciergeCards {
+        let draft = (obj["draft"] as? [String: Any]).flatMap(parseDraft)
+        let rawBookings = obj["bookings"] as? [[String: Any]] ?? []
+        let bookings = rawBookings.map { b in
+            ConciergeBookingSnapshot(
+                id: cleanString(b["id"]) ?? "",
+                serviceTitle: cleanString(b["service_title"]) ?? "Service",
+                categoryId: cleanString(b["category_id"]) ?? "plumbing",
+                status: cleanString(b["status"]) ?? "searching",
+                bookingType: cleanString(b["booking_type"]) ?? "custom_quote",
+                budgetRs: b["budget_rs"] as? Int ?? 0,
+                agreedPriceRs: b["agreed_price_rs"] as? Int ?? 0,
+                quotedRepairPriceRs: b["quoted_repair_price_rs"] as? Int,
+                quoteApproved: b["quote_approved"] as? Bool ?? false,
+                preferredSchedule: cleanString(b["preferred_schedule"]),
+                providerName: cleanString(b["provider_name"])
+            )
+        }
+        let offersObj = obj["offers"] as? [String: Any]
+        let rawOffers = offersObj?["items"] as? [[String: Any]] ?? []
+        let offers = rawOffers.map { o in
+            ConciergeOfferSnapshot(
+                id: cleanString(o["id"]) ?? "",
+                jobId: cleanString(o["job_id"]) ?? "",
+                providerName: cleanString(o["provider_name"]) ?? "Technician",
+                effectivePriceRs: o["effective_price_rs"] as? Int ?? 0,
+                providerRating: o["provider_rating"] as? Double ?? 4.8,
+                distanceKm: o["distance_km"] as? Double ?? 0.0,
+                proposedAvailability: cleanString(o["proposed_availability"]),
+                offerNote: cleanString(o["offer_note"]),
+                isRecommended: o["is_recommended"] as? Bool ?? false,
+                version: o["version"] as? Int ?? 1
+            )
+        }
+        let conf = (obj["confirmation"] as? [String: Any]).map(parseConfirmation)
+        return ConciergeCards(
+            draft: draft,
+            bookings: bookings,
+            offers: offers,
+            offersJobId: cleanString(offersObj?["job_id"]),
+            confirmation: conf
+        )
+    }
+
+    private func parseDraft(_ obj: [String: Any]) -> ConciergeDraftPlan? {
+        guard !obj.isEmpty else { return nil }
+        return ConciergeDraftPlan(
+            categoryId: cleanString(obj["category_id"]),
+            categoryTitle: cleanString(obj["category_title"]),
+            specificProblem: cleanString(obj["specific_problem"]),
+            serviceNote: cleanString(obj["service_note"]),
+            assetName: cleanString(obj["asset_name"]),
+            bookingType: cleanString(obj["booking_type"]),
+            dispatchMode: cleanString(obj["dispatch_mode"]),
+            requestedDateIso: cleanString(obj["requested_date_iso"]),
+            preferredTimeWindow: cleanString(obj["preferred_time_window"]),
+            preferredScheduleLabel: cleanString(obj["preferred_schedule_label"]),
+            scheduleFlexibility: cleanString(obj["schedule_flexibility"]),
+            urgency: cleanString(obj["urgency"]),
+            explicitBudgetRs: obj["explicit_budget_rs"] as? Int,
+            diagnosticFeeRs: obj["diagnostic_fee_rs"] as? Int,
+            cityArea: cleanString(obj["city_area"]),
+            fullAddress: cleanString(obj["full_address"]),
+            lat: obj["lat"] as? Double,
+            lng: obj["lng"] as? Double,
+            hazardCategory: cleanString(obj["hazard_category"]),
+            safetyNotice: cleanString(obj["safety_notice"]),
+            isSafetySensitive: obj["is_safety_sensitive"] as? Bool ?? false,
+            relatedPriorJobId: cleanString(obj["related_prior_job_id"]),
+            priorServiceContext: cleanString(obj["prior_service_context"]),
+            usePriorContext: obj["use_prior_context"] as? Bool ?? false
+        )
+    }
+
+    private func parseConfirmation(_ obj: [String: Any]) -> ConciergeConfirmationCard {
+        let actionName = cleanString(obj["action_name"]) ?? ""
+        let payload = obj["payload"] as? [String: Any] ?? [:]
+        var lines: [String] = []
+        var amount: Int?
+        let title: String
+        switch actionName {
+        case "submit_service_request":
+            if let s = cleanString(payload["service_title"]) { lines.append("Service: \(s)") }
+            if let sched = cleanString(payload["preferred_schedule"]) { lines.append("Schedule: \(sched)") }
+            if let addr = cleanString(payload["full_address"]) { lines.append("Location: \(addr)") }
+            amount = payload["budget_rs"] as? Int
+            title = "Confirm Service Request"
+        case "accept_job_offer":
+            if let p = cleanString(payload["provider_name"]) { lines.append("Specialist: \(p)") }
+            if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }
+            amount = payload["expected_price_rs"] as? Int
+            title = "Confirm Offer Acceptance"
+        case "approve_diagnostic_quote":
+            if let p = cleanString(payload["provider_name"]) { lines.append("Specialist: \(p)") }
+            if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }
+            amount = payload["quoted_repair_price_rs"] as? Int
+            title = "Approve Repair Quote"
+        case "cancel_booking":
+            if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }
+            if let r = cleanString(payload["reason"]) { lines.append("Reason: \(r)") }
+            title = "Confirm Cancellation"
+        case "reschedule_booking":
+            if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }
+            if let n = cleanString(payload["preferred_schedule"]) { lines.append("New Time: \(n)") }
+            title = "Confirm Schedule Change"
+        default:
+            title = "Confirm Action"
+        }
+
+        return ConciergeConfirmationCard(
+            id: cleanString(obj["id"]) ?? "",
+            conversationId: cleanString(obj["conversation_id"]) ?? "",
+            actionName: actionName,
+            payloadHash: cleanString(obj["payload_hash"]) ?? "",
+            targetJobId: cleanString(obj["target_job_id"]),
+            targetOfferId: cleanString(obj["target_offer_id"]),
+            expectedVersion: obj["expected_version"] as? Int,
+            status: cleanString(obj["status"]) ?? "pending",
+            expiresAtIso: cleanString(obj["expires_at"]) ?? "",
+            title: title,
+            summaryLines: lines,
+            primaryAmountRs: amount
+        )
+    }
+}

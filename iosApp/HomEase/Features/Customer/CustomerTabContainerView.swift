@@ -46,6 +46,10 @@ struct CustomerTabContainerView: View {
             CustomerRequestFlowView(viewModel: viewModel)
                 .environment(\.layoutDirection, viewModel.language.layoutDirection)
         }
+        .sheet(isPresented: $viewModel.isShowingConcierge) {
+            CustomerConciergeView(viewModel: viewModel)
+                .environment(\.layoutDirection, viewModel.language.layoutDirection)
+        }
         .fullScreenCover(item: $viewModel.trackingJob) { job in
             LiveTrackingMapView(viewModel: viewModel, job: job)
                 .environment(\.layoutDirection, viewModel.language.layoutDirection)
