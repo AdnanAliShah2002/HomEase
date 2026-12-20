@@ -2,13 +2,23 @@ import SwiftUI
 
 struct CustomerConciergeView: View {
     @ObservedObject var viewModel: HomEaseViewModel
+    @ObservedObject var voice: HomEaseVoiceController
     @Environment(\.dismiss) private var dismiss
 
     @State private var inputText: String = ""
+    @State private var reviewBeforeSending: Bool = false
+
+    init(viewModel: HomEaseViewModel) {
+        self.viewModel = viewModel
+        self.voice = viewModel.voiceController
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                voiceOrbHeader
+                Divider()
+
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -47,11 +57,15 @@ struct CustomerConciergeView: View {
                     }
                 }
 
-                if let err = viewModel.conciergeError {
+                if !voice.partialTranscript.isEmpty || !voice.editableTranscript.isEmpty {
+                    transcriptEditorPanel
+                }
+
+                if let activeErr = voice.voiceError ?? viewModel.conciergeError {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(HomEaseColors.madderClay)
-                        Text(err)
+                        Text(activeErr)
                             .font(HomEaseFont.ui(12.5, weight: .semibold))
                             .foregroundStyle(HomEaseColors.madderClay)
                         Spacer()
@@ -67,9 +81,9 @@ struct CustomerConciergeView: View {
                 }
 
                 Divider()
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     TextField(
-                        Strings.copy(en: "Ask anything, modify budget/schedule, or check offers…", ur: "مسئلہ لکھیں، آفرز دیکھیں یا وقت تبدیل کریں…", viewModel.language),
+                        Strings.copy(en: "Type or tap Speak above…", ur: "ٹائپ کریں یا مائیک استعمال کریں…", viewModel.language),
                         text: $inputText,
                         axis: .vertical
                     )
@@ -84,51 +98,321 @@ struct CustomerConciergeView: View {
                     let canSend = inputText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 &&
                         !viewModel.isConciergeBusy && !viewModel.isConciergeConfirming
 
-                    Button {
-                        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard text.count >= 2 else { return }
-                        inputText = ""
-                        viewModel.sendConciergeMessage(text)
-                    } label: {
-                        Group {
-                            if viewModel.isConciergeBusy {
-                                ProgressView().tint(.white)
-                            } else {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(.white)
+                    if canSend || viewModel.isConciergeBusy {
+                        Button {
+                            let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard text.count >= 2 else { return }
+                            inputText = ""
+                            viewModel.sendConciergeMessage(text)
+                        } label: {
+                            Group {
+                                if viewModel.isConciergeBusy {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
                             }
+                            .frame(width: 42, height: 42)
+                            .background(canSend ? HomEaseColors.pine : HomEaseColors.stone)
+                            .clipShape(Circle())
                         }
-                        .frame(width: 42, height: 42)
-                        .background(canSend ? HomEaseColors.pine : HomEaseColors.stone)
-                        .clipShape(Circle())
+                        .disabled(!canSend)
+                        .accessibilityIdentifier("concierge_chat_send")
+                    } else {
+                        Button {
+                            if voice.state == .listening {
+                                voice.stopListening()
+                            } else {
+                                voice.startListening(autoSendFinal: !reviewBeforeSending)
+                            }
+                        } label: {
+                            Image(systemName: voice.state == .listening ? "stop.fill" : "mic.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 42, height: 42)
+                                .background(voice.state == .listening ? HomEaseColors.madderClay : HomEaseColors.pine)
+                                .clipShape(Circle())
+                        }
+                        .accessibilityIdentifier("concierge_mic_dock_btn")
                     }
-                    .disabled(!canSend)
-                    .accessibilityIdentifier("concierge_chat_send")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(HomEaseColors.paper)
             }
             .background(HomEaseColors.paper.ignoresSafeArea())
-            .navigationTitle(viewModel.conciergeStatusText ?? Strings.copy(en: "HomEase Concierge", ur: "ہوم ایز کنسیئرج", viewModel.language))
+            .navigationTitle(viewModel.conciergeStatusText ?? voiceStateSubtitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(Strings.get("close_btn", viewModel.language)) { dismiss() }
-                        .foregroundStyle(HomEaseColors.pine)
+                    Button(Strings.get("close_btn", viewModel.language)) {
+                        viewModel.closeConcierge()
+                    }
+                    .foregroundStyle(HomEaseColors.pine)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        viewModel.resetConciergeConversation()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .foregroundStyle(HomEaseColors.quiet)
+                    HStack(spacing: 12) {
+                        Button {
+                            voice.toggleMute()
+                        } label: {
+                            Image(systemName: voice.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .foregroundStyle(voice.isMuted ? HomEaseColors.madderClay : HomEaseColors.pine)
+                        }
+                        .accessibilityIdentifier("voice_mute_btn")
+
+                        Button {
+                            viewModel.resetConciergeConversation()
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .foregroundStyle(HomEaseColors.quiet)
+                        }
+                        .disabled(viewModel.isConciergeBusy)
                     }
-                    .disabled(viewModel.isConciergeBusy)
+                }
+            }
+            .onDisappear {
+                voice.stopAll()
+            }
+        }
+    }
+
+    private var voiceOrbHeader: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Button {
+                    HomEaseHaptics.impact(.light)
+                    switch voice.state {
+                    case .listening:
+                        voice.stopListening()
+                    case .speaking:
+                        voice.interruptPlayback()
+                        voice.startListening(autoSendFinal: !reviewBeforeSending)
+                    default:
+                        voice.startListening(autoSendFinal: !reviewBeforeSending)
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(orbGradient)
+                            .frame(width: 52, height: 52)
+                            .scaleEffect(orbScale)
+                            .animation(.easeOut(duration: 0.14), value: voice.rmsLevel)
+                        Image(systemName: orbIcon)
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .accessibilityIdentifier("voice_orb_btn")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(voiceHeadline)
+                        .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.ink)
+                    Text(capabilityCaption)
+                        .font(HomEaseFont.ui(11, weight: .medium, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.quiet)
+                        .lineLimit(1)
+                    if voice.latency.lastTranscriptionMs != nil || voice.latency.lastLlmResponseMs != nil {
+                        let metrics = [
+                            voice.latency.lastTranscriptionMs.map { "STT \($0)ms" },
+                            voice.latency.lastLlmResponseMs.map { "AI \($0)ms" },
+                            voice.latency.lastTtsStartMs.map { "TTS \($0)ms" }
+                        ].compactMap { $0 }.joined(separator: " · ")
+                        Text(metrics)
+                            .font(HomEaseFont.ui(10.5, weight: .semibold))
+                            .foregroundStyle(HomEaseColors.pine)
+                    }
+                }
+
+                Spacer()
+
+                if voice.state == .speaking {
+                    Button(Strings.copy(en: "Stop", ur: "روکیں", viewModel.language)) {
+                        voice.interruptPlayback()
+                    }
+                    .font(HomEaseFont.ui(12, weight: .bold))
+                    .foregroundStyle(HomEaseColors.madderClay)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(HomEaseColors.madderClayContainer)
+                    .clipShape(Capsule())
+                    .accessibilityIdentifier("voice_interrupt_btn")
+                } else {
+                    Button(voice.state == .listening
+                           ? Strings.copy(en: "Done", ur: "بند کریں", viewModel.language)
+                           : Strings.copy(en: "Speak", ur: "بولیں", viewModel.language)) {
+                        if voice.state == .listening {
+                            voice.stopListening()
+                        } else {
+                            voice.startListening(autoSendFinal: !reviewBeforeSending)
+                        }
+                    }
+                    .font(HomEaseFont.ui(12.5, weight: .bold))
+                    .foregroundStyle(voice.state == .listening ? .white : HomEaseColors.pine)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(voice.state == .listening ? HomEaseColors.madderClay : HomEaseColors.pineSoft)
+                    .clipShape(Capsule())
+                    .accessibilityIdentifier("voice_listen_toggle_btn")
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(VoiceLanguageMode.allCases) { mode in
+                        let selected = voice.languageMode == mode
+                        Button(mode.label(viewModel.language)) {
+                            voice.languageMode = mode
+                        }
+                        .font(HomEaseFont.ui(11, weight: .bold))
+                        .foregroundStyle(selected ? HomEaseColors.pine : HomEaseColors.quiet)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(selected ? HomEaseColors.pineSoft : HomEaseColors.paper)
+                        .overlay(Capsule().stroke(selected ? HomEaseColors.pine : HomEaseColors.hairline, lineWidth: 1))
+                        .clipShape(Capsule())
+                    }
+
+                    Button(Strings.copy(en: "Continuous", ur: "مسلسل", viewModel.language)) {
+                        voice.toggleContinuousMode()
+                    }
+                    .font(HomEaseFont.ui(11, weight: .bold))
+                    .foregroundStyle(voice.continuousMode ? HomEaseColors.ink : HomEaseColors.quiet)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(voice.continuousMode ? HomEaseColors.peachSoft : HomEaseColors.paper)
+                    .overlay(Capsule().stroke(HomEaseColors.hairline, lineWidth: 1))
+                    .clipShape(Capsule())
+                    .accessibilityIdentifier("voice_continuous_chip")
+
+                    Button(Strings.copy(en: "Review", ur: "ترمیم", viewModel.language)) {
+                        reviewBeforeSending.toggle()
+                    }
+                    .font(HomEaseFont.ui(11, weight: .bold))
+                    .foregroundStyle(reviewBeforeSending ? HomEaseColors.pine : HomEaseColors.quiet)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(reviewBeforeSending ? HomEaseColors.pineSoft : HomEaseColors.paper)
+                    .overlay(Capsule().stroke(HomEaseColors.hairline, lineWidth: 1))
+                    .clipShape(Capsule())
                 }
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(HomEaseColors.card)
+    }
+
+    private var transcriptEditorPanel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !voice.partialTranscript.isEmpty && voice.state == .listening {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(HomEaseColors.pine)
+                    Text(voice.partialTranscript)
+                        .font(HomEaseFont.ui(13.5, weight: .medium))
+                        .foregroundStyle(HomEaseColors.ink)
+                }
+            } else if !voice.editableTranscript.isEmpty {
+                TextField(Strings.copy(en: "Edit spoken request…", ur: "بولی گئی بات درست کریں…", viewModel.language), text: $voice.editableTranscript)
+                    .font(HomEaseFont.ui(13.5, weight: .medium))
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button(Strings.copy(en: "Discard", ur: "ختم کریں", viewModel.language)) {
+                        voice.editableTranscript = ""
+                    }
+                    .font(HomEaseFont.ui(12.5, weight: .semibold))
+                    .foregroundStyle(HomEaseColors.quiet)
+                    Button(Strings.copy(en: "Send", ur: "بھیجیں", viewModel.language)) {
+                        voice.submitEditedTranscript()
+                    }
+                    .font(HomEaseFont.ui(12.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(HomEaseColors.pine)
+                    .clipShape(Capsule())
+                }
+            }
+        }
+        .padding(12)
+        .background(HomEaseColors.tint)
+    }
+
+    private var orbGradient: LinearGradient {
+        switch voice.state {
+        case .listening:
+            return LinearGradient(colors: [HomEaseColors.peach, HomEaseColors.pine], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .speaking:
+            return LinearGradient(colors: [HomEaseColors.pine, Color(red: 0.18, green: 0.45, blue: 0.37)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .awaitingConfirmation:
+            return LinearGradient(colors: [HomEaseColors.cedarAmber, HomEaseColors.pine], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .interrupted, .errorRecovery:
+            return LinearGradient(colors: [HomEaseColors.madderClay, HomEaseColors.ink], startPoint: .topLeading, endPoint: .bottomTrailing)
+        default:
+            return LinearGradient(colors: [HomEaseColors.pine, HomEaseColors.pineDark], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+
+    private var orbScale: CGFloat {
+        switch voice.state {
+        case .listening: return 1.0 + (voice.rmsLevel * 0.22)
+        case .speaking, .understanding, .preparingAction: return 1.07
+        default: return 1.0
+        }
+    }
+
+    private var orbIcon: String {
+        switch voice.state {
+        case .listening: return "waveform"
+        case .speaking: return "speaker.wave.2.fill"
+        case .errorRecovery: return "mic.slash.fill"
+        default: return "mic.fill"
+        }
+    }
+
+    private var voiceStateSubtitle: String {
+        let ur = viewModel.language == .urdu
+        switch voice.state {
+        case .idle: return ur ? "ہوم ایز وائس کنسیئرج" : "HomEase Voice Concierge"
+        case .listening: return ur ? "سن رہا ہے…" : "Listening (foreground)"
+        case .transcribing: return ur ? "تحریر چیک کریں" : "Review transcript"
+        case .understanding: return ur ? "سمجھ رہا ہے…" : "Understanding…"
+        case .preparingAction: return ur ? "منصوبہ تیار ہو رہا ہے…" : "Preparing action…"
+        case .speaking: return ur ? "جواب سنا رہا ہے…" : "Speaking response…"
+        case .awaitingConfirmation: return ur ? "تصدیق کا انتظار" : "Awaiting confirmation"
+        case .interrupted: return ur ? "آواز روک دی گئی" : "Session interrupted"
+        case .errorRecovery: return ur ? "ٹیکسٹ موڈ دستیاب" : "Text fallback ready"
+        }
+    }
+
+    private var voiceHeadline: String {
+        let ur = viewModel.language == .urdu
+        switch voice.state {
+        case .idle: return ur ? "بولنے کے لیے مائیک دبائیں" : "Tap the orb to talk"
+        case .listening: return ur ? "میں سن رہا ہوں…" : "Listening now…"
+        case .transcribing: return ur ? "متن چیک کریں" : "Review spoken text"
+        case .understanding: return ur ? "تجزیہ جاری ہے…" : "Understanding…"
+        case .preparingAction: return ur ? "کارروائی تیار ہو رہی ہے…" : "Preparing action…"
+        case .speaking: return ur ? "بول رہا ہے…" : "Speaking…"
+        case .awaitingConfirmation: return ur ? "تصدیق یا ترمیم کریں" : "Confirm details below"
+        case .interrupted: return ur ? "آواز روک دی گئی" : "Interrupted"
+        case .errorRecovery: return ur ? "ٹیکسٹ یا دستی بکنگ" : "Continue in text or manual"
+        }
+    }
+
+    private var capabilityCaption: String {
+        var parts = [voice.capabilities.activeRecognitionLocale]
+        if voice.capabilities.requiresNetworkDisclosure {
+            parts.append("Network speech")
+        }
+        if voice.languageMode == .urduPK && !voice.capabilities.urduTtsSupported {
+            parts.append("Urdu voice unavailable")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var welcomeSuggestions: some View {
@@ -141,10 +425,10 @@ struct CustomerConciergeView: View {
             : [
                 "Mera AC cooling nahi kar raha, kal shaam technician bhej dein",
                 "Show my current bookings and offers",
-                "Find me a plumber tomorrow morning under Rs 1500"
+                "Find an electrician near me tomorrow evening"
             ]
         return VStack(alignment: .leading, spacing: 8) {
-            Text(Strings.copy(en: "Ask anything about repairs, quotes, offers, or your home memory", ur: "مرمت، آفرز یا پچھلے ریکارڈ کے بارے میں پوچھیں", viewModel.language))
+            Text(Strings.copy(en: "Speak or type about repairs, quotes, offers, or live tracking", ur: "بولیں یا لکھیں — مرمت، آفرز یا بکنگ کے بارے میں پوچھیں", viewModel.language))
                 .font(HomEaseFont.ui(13.5, weight: .semibold, language: viewModel.language))
                 .foregroundStyle(HomEaseColors.quiet)
 
@@ -168,6 +452,7 @@ struct CustomerConciergeView: View {
     @ViewBuilder
     private func messageRow(_ msg: ConciergeMessage) -> some View {
         let isUser = msg.role == "user"
+        let ur = viewModel.language == .urdu
         VStack(alignment: isUser ? .trailing : .leading, spacing: 8) {
             HStack {
                 if isUser { Spacer(minLength: 48) }
@@ -217,7 +502,7 @@ struct CustomerConciergeView: View {
                                     HStack(spacing: 6) {
                                         Text(o.providerName).font(HomEaseFont.ui(13.5, weight: .bold))
                                         if o.isRecommended {
-                                            Text("Recommended")
+                                            Text(ur ? "تجویز کردہ" : "Recommended")
                                                 .font(HomEaseFont.ui(10.5, weight: .bold))
                                                 .foregroundStyle(HomEaseColors.pine)
                                         }
@@ -234,6 +519,34 @@ struct CustomerConciergeView: View {
                                 .foregroundStyle(HomEaseColors.pine)
                             }
                         }
+                    }
+                }
+
+                if let nav = cards.navigation {
+                    Button {
+                        viewModel.navigateFromConciergeHint(nav)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.system(size: 13))
+                            let navLabel: String = {
+                                switch nav.destination {
+                                case "tracking": return Strings.copy(en: "Open Live Tracking", ur: "لائیو ٹریکنگ کھولیں", viewModel.language)
+                                case "offers": return Strings.copy(en: "Open Offers Comparison", ur: "آفرز دیکھیں", viewModel.language)
+                                case "quote_review": return Strings.copy(en: "Review Repair Quote", ur: "مرمت کوٹ دیکھیں", viewModel.language)
+                                case "visit_plan": return Strings.copy(en: "Open Visit Plan", ur: "وزٹ پلان کھولیں", viewModel.language)
+                                default: return Strings.copy(en: "Open Booking Details", ur: "بکنگ دیکھیں", viewModel.language)
+                                }
+                            }()
+                            Text(navLabel)
+                                .font(HomEaseFont.ui(12.5, weight: .bold))
+                        }
+                        .foregroundStyle(HomEaseColors.pine)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(HomEaseColors.card)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.pine.opacity(0.4), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                 }
             }

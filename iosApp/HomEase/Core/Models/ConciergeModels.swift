@@ -143,12 +143,19 @@ struct ConciergeConfirmationCard: Identifiable, Equatable {
     }
 }
 
+struct ConciergeNavigationHint: Equatable {
+    let destination: String
+    var jobId: String? = nil
+    var serviceTitle: String? = nil
+}
+
 struct ConciergeCards: Equatable {
     var draft: ConciergeDraftPlan?
     var bookings: [ConciergeBookingSnapshot] = []
     var offers: [ConciergeOfferSnapshot] = []
     var offersJobId: String?
     var confirmation: ConciergeConfirmationCard?
+    var navigation: ConciergeNavigationHint?
 }
 
 struct ConciergeMessage: Identifiable, Equatable {

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import CoreLocation
 import SwiftUI
 
@@ -101,6 +102,10 @@ final class HomEaseViewModel: ObservableObject {
     @Published var isConciergeConfirming: Bool = false
     @Published var conciergeError: String? = nil
     @Published var conciergeActionsEnabled: Bool = true
+    let voiceController = HomEaseVoiceController()
+    private var appIsForeground: Bool = true
+    private var lastConciergeTurnWasVoice: Bool = false
+    private var voiceCancellables: Set<AnyCancellable> = []
 
     // Provider State
     @Published var availableJobs: [ServiceRequest] = []
@@ -176,7 +181,29 @@ final class HomEaseViewModel: ObservableObject {
         }
 
         loadCachedOfflineState()
+        configureVoiceController()
         bootstrap()
+    }
+
+    private func configureVoiceController() {
+        voiceController.isAgoraCallActive = {
+            switch AgoraVoiceManager.shared.callState {
+            case .idle, .ended: return false
+            case .connecting, .connected: return true
+            }
+        }
+        voiceController.isAppForeground = { [weak self] in
+            self?.appIsForeground ?? true
+        }
+        voiceController.onTranscriptReadyForSend = { [weak self] transcript in
+            self?.sendConciergeMessage(transcript, fromVoice: true)
+        }
+        voiceController.onConfirmationSpokenAccepted = { [weak self] card in
+            self?.confirmConciergeAction(card)
+        }
+        voiceController.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &voiceCancellables)
     }
 
     // MARK: - Bootstrap & Persistence
@@ -359,6 +386,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func switchRole(_ target: UserRole) {
+        voiceController.stopAll()
         if isGuestMode && target == .provider {
             activeRole = .provider
             promptSignIn()
@@ -389,6 +417,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func signOut() {
+        voiceController.stopAll()
         authAttemptToken += 1
         stopRealtimeAndSyncLoops()
         LocationManager.shared.stopContinuousUpdates()
@@ -647,20 +676,62 @@ final class HomEaseViewModel: ObservableObject {
 
     // MARK: - Phase 2 Conversational Concierge
 
-    func openConcierge(initialPrompt: String? = nil) {
+    func openConcierge(initialPrompt: String? = nil, startListeningImmediately: Bool = false) {
         if isGuestMode || !isAuthenticated {
             promptSignIn { [weak self] in
-                self?.openConcierge(initialPrompt: initialPrompt)
+                self?.openConcierge(initialPrompt: initialPrompt, startListeningImmediately: startListeningImmediately)
             }
             return
         }
         conciergeError = nil
         isShowingConcierge = true
+        voiceController.setSessionActive(true, appLanguage: language)
         Task {
             await restoreConciergeHistory()
             if let prompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
-                sendConciergeMessage(prompt)
+                sendConciergeMessage(prompt, fromVoice: false)
+            } else if startListeningImmediately {
+                voiceController.startListening(autoSendFinal: true)
             }
+        }
+    }
+
+    func closeConcierge() {
+        voiceController.stopAll()
+        voiceController.setSessionActive(false, appLanguage: language)
+        isShowingConcierge = false
+    }
+
+    func handleScenePhaseChange(isForeground: Bool) {
+        appIsForeground = isForeground
+        if !isForeground {
+            voiceController.onAppBackgrounded()
+        } else if isShowingConcierge {
+            voiceController.setSessionActive(true, appLanguage: language)
+        }
+    }
+
+    func navigateFromConciergeHint(_ hint: ConciergeNavigationHint) {
+        closeConcierge()
+        let match = hint.jobId.flatMap { id in customerRequests.first(where: { $0.id == id }) }
+        switch hint.destination {
+        case "tracking":
+            if let match { openTracking(for: match) } else { customerTab = .activity }
+        case "offers":
+            if let match {
+                activeLiveRequest = match
+                startWatchingOffers(for: match.id)
+                isShowingRequestFlow = true
+            } else { customerTab = .activity }
+        case "quote_review", "activity":
+            if let match {
+                activeLiveRequest = match
+                isShowingRequestFlow = true
+            } else { customerTab = .activity }
+        case "visit_plan":
+            if let draft = conciergeDraft { openConciergeDraftInVisitPlan(draft) } else { customerTab = .home }
+        default:
+            customerTab = .activity
         }
     }
 
@@ -681,15 +752,17 @@ final class HomEaseViewModel: ObservableObject {
         conciergeActionsEnabled = hist.actionsEnabled
     }
 
-    func sendConciergeMessage(_ text: String) {
+    func sendConciergeMessage(_ text: String, fromVoice: Bool = false) {
         let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(700))
         guard clean.count >= 2, !isConciergeBusy else { return }
+        lastConciergeTurnWasVoice = fromVoice
 
         conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: clean))
         isConciergeBusy = true
         conciergeError = nil
         conciergeStreamingText = ""
         conciergeStatusText = nil
+        voiceController.onBackendRequestStarted(isVoiceTurn: fromVoice)
         let idempKey = UUID().uuidString
 
         Task {
@@ -702,9 +775,13 @@ final class HomEaseViewModel: ObservableObject {
                 lng: currentUser?.lng,
                 language: language.rawValue,
                 idempotencyKey: idempKey,
+                inputModality: fromVoice ? "voice" : "text",
                 authToken: client.getSession()?.accessToken,
                 onStatusUpdate: { status in
-                    Task { @MainActor in self.conciergeStatusText = status }
+                    Task { @MainActor in
+                        self.conciergeStatusText = status
+                        self.voiceController.onBackendStatusEvent(status)
+                    }
                 },
                 onStreamDelta: { partial in
                     Task { @MainActor in self.conciergeStreamingText = partial }
@@ -715,7 +792,15 @@ final class HomEaseViewModel: ObservableObject {
             conciergeStatusText = nil
 
             guard res.success else {
-                conciergeError = res.error ?? "Assistant unavailable right now."
+                let errMsg = res.error ?? "Assistant unavailable right now."
+                conciergeError = errMsg
+                voiceController.onBackendResponseReceived(
+                    assistantText: nil,
+                    pendingConfirmation: nil,
+                    actionsEnabled: conciergeActionsEnabled,
+                    wasVoiceTurn: fromVoice,
+                    fallbackError: errMsg
+                )
                 return
             }
             if let convId = res.conversationId, !convId.isEmpty {
@@ -728,6 +813,13 @@ final class HomEaseViewModel: ObservableObject {
             if let d = res.draft { conciergeDraft = d }
             conciergePendingConfirmation = res.pendingConfirmation
             conciergeActionsEnabled = res.actionsEnabled
+            voiceController.onBackendResponseReceived(
+                assistantText: res.assistantMessage?.content,
+                pendingConfirmation: res.pendingConfirmation,
+                actionsEnabled: res.actionsEnabled,
+                wasVoiceTurn: fromVoice,
+                fallbackError: nil
+            )
         }
     }
 
@@ -735,6 +827,7 @@ final class HomEaseViewModel: ObservableObject {
         guard !isConciergeConfirming else { return }
         isConciergeConfirming = true
         conciergeError = nil
+        voiceController.stopListening()
         let idempKey = "confirm_\(confirmation.id)"
 
         Task {
@@ -750,11 +843,15 @@ final class HomEaseViewModel: ObservableObject {
                 return
             }
             conciergePendingConfirmation = nil
+            voiceController.clearConfirmationState()
             if confirmation.actionName == "submit_service_request" {
                 conciergeDraft = nil
             }
             if let msgText = res.assistantMessage, !msgText.isEmpty {
                 conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "assistant", content: msgText))
+                if lastConciergeTurnWasVoice && !voiceController.isMuted {
+                    voiceController.speakAssistantText(msgText)
+                }
             }
             await refreshAllData()
             if confirmation.actionName == "submit_service_request",
@@ -767,6 +864,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func resetConciergeConversation() {
+        voiceController.stopAll()
         Task {
             _ = await HomEaseConciergeService.shared.resetConversation(authToken: client.getSession()?.accessToken)
             defaults.removeObject(forKey: PrefKeys.conciergeConversationId)
@@ -779,6 +877,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func openConciergeDraftInVisitPlan(_ draft: ConciergeDraftPlan) {
+        voiceController.stopAll()
         isShowingConcierge = false
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -1582,6 +1681,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func initiateVoiceCall(for job: ServiceRequest) {
+        voiceController.abortInteractionToInterrupted("Voice assistant paused while Agora call starts.")
         let callerId = client.getSession()?.userId ?? ""
         let callerName = currentUser?.name ?? (activeRole == .provider ? "Technician" : "Customer")
         let targetName = activeRole == .provider ? job.customerName : (job.selectedProviderName ?? "Technician")
@@ -1608,6 +1708,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func acceptIncomingCall(_ info: IncomingCallInfo) {
+        voiceController.abortInteractionToInterrupted("Voice assistant paused for incoming Agora call.")
         incomingCall = nil
         activeCallSessionId = info.callSessionId
         let callerId = client.getSession()?.userId ?? ""

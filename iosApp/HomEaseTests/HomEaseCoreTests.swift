@@ -436,4 +436,115 @@ final class HomEaseCoreTests: XCTestCase {
         XCTAssertEqual(history.draft?.categoryId, "plumbing")
         XCTAssertFalse(history.actionsEnabled)
     }
+
+    @MainActor
+    func testVoiceConciergeGateSanitizerDedupeAndAgoraGuards() {
+        let cleaned = SpeechTextSanitizer.formatForSpeech("Job 11111111-2222-3333-4444-555555555555 **ready** for Rs 2,000")
+        XCTAssertFalse(cleaned.contains("11111111"))
+        XCTAssertFalse(cleaned.contains("**"))
+        XCTAssertTrue(cleaned.contains("Rupees 2,000"))
+
+        let card = ConciergeConfirmationCard(
+            id: "conf-voice-ios",
+            conversationId: "conv-voice-ios",
+            actionName: "submit_service_request",
+            payloadHash: "sha256-ios",
+            targetJobId: nil,
+            targetOfferId: nil,
+            expectedVersion: nil,
+            status: "pending",
+            expiresAtIso: "2099-01-01T00:00:00Z",
+            title: "Confirm Service Request",
+            summaryLines: ["AC & Climate · Tomorrow Evening"],
+            primaryAmountRs: 2000
+        )
+
+        let readback = SpeechTextSanitizer.buildConfirmationReadback(card: card, isUrdu: false)
+        XCTAssertTrue(readback.contains("Confirm Service Request"))
+        XCTAssertTrue(readback.contains("2000"))
+
+        // Rejects premature / ambient bare yes / negated speech / paused actions
+        XCTAssertEqual(
+            SpokenConfirmationGate.evaluate(
+                transcript: "yes confirm",
+                pendingCard: card,
+                spokenReadbackCompleted: false,
+                ttsCurrentlySpeaking: true,
+                actionsEnabled: true,
+                elapsedSinceReadbackMs: 900
+            ),
+            .ambiguousFallback("Wait until readback finishes, then tap Confirm or speak clearly.")
+        )
+        XCTAssertEqual(
+            SpokenConfirmationGate.evaluate(
+                transcript: "yes ok",
+                pendingCard: card,
+                spokenReadbackCompleted: true,
+                ttsCurrentlySpeaking: false,
+                actionsEnabled: true,
+                elapsedSinceReadbackMs: 1200
+            ),
+            .ambiguousFallback("Say 'yes confirm' clearly or tap Confirm & Proceed.")
+        )
+        XCTAssertEqual(
+            SpokenConfirmationGate.evaluate(
+                transcript: "nahi confirm mat karo",
+                pendingCard: card,
+                spokenReadbackCompleted: true,
+                ttsCurrentlySpeaking: false,
+                actionsEnabled: true,
+                elapsedSinceReadbackMs: 1200
+            ),
+            .cancelled(card)
+        )
+        XCTAssertEqual(
+            SpokenConfirmationGate.evaluate(
+                transcript: "yes confirm",
+                pendingCard: card,
+                spokenReadbackCompleted: true,
+                ttsCurrentlySpeaking: false,
+                actionsEnabled: false,
+                elapsedSinceReadbackMs: 1200
+            ),
+            .ambiguousFallback("Action execution is paused by operations.")
+        )
+        XCTAssertEqual(
+            SpokenConfirmationGate.evaluate(
+                transcript: "haan confirm kar dein",
+                pendingCard: card,
+                spokenReadbackCompleted: true,
+                ttsCurrentlySpeaking: false,
+                actionsEnabled: true,
+                elapsedSinceReadbackMs: 800
+            ),
+            .confirmed(card)
+        )
+
+        // Duplicate STT callback guard
+        let dedupe = DuplicateUtteranceGuard(dedupeWindowSec: 2.0)
+        let u1 = dedupe.beginUtterance()
+        XCTAssertTrue(dedupe.tryConsumeFinal(utteranceId: u1, transcript: "Do hazaar rupay tak", nowSec: 100.0))
+        XCTAssertFalse(dedupe.tryConsumeFinal(utteranceId: u1, transcript: "Do hazaar rupay tak", nowSec: 100.4))
+
+        // Controller lifecycle + Agora conflict + editable transcript + capability inspection
+        let voice = HomEaseVoiceController()
+        var agoraRunning = false
+        voice.isAgoraCallActive = { agoraRunning }
+        voice.setSessionActive(true, appLanguage: .urdu)
+        XCTAssertTrue(voice.capabilities.ttsReady)
+        voice.languageMode = .englishPK
+        XCTAssertTrue(voice.capabilities.activeRecognitionLocale.hasPrefix("en"))
+
+        agoraRunning = true
+        voice.startListening()
+        XCTAssertEqual(voice.state, .interrupted)
+        XCTAssertTrue(voice.voiceError?.contains("Agora") == true)
+
+        voice.editableTranscript = "Electrician tomorrow evening"
+        XCTAssertEqual(voice.editableTranscript, "Electrician tomorrow evening")
+
+        voice.onAppBackgrounded()
+        XCTAssertFalse(voice.continuousMode)
+        XCTAssertEqual(voice.state, .idle)
+    }
 }

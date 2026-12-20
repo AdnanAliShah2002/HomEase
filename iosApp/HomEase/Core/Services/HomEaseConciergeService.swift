@@ -12,6 +12,7 @@ protocol ConciergeGateway {
         lng: Double?,
         language: String,
         idempotencyKey: String,
+        inputModality: String,
         authToken: String?,
         onStatusUpdate: (@Sendable (String) -> Void)?,
         onStreamDelta: (@Sendable (String) -> Void)?
@@ -121,6 +122,7 @@ final class HomEaseConciergeService: ConciergeGateway {
         lng: Double?,
         language: String,
         idempotencyKey: String,
+        inputModality: String = "text",
         authToken: String?,
         onStatusUpdate: (@Sendable (String) -> Void)?,
         onStreamDelta: (@Sendable (String) -> Void)?
@@ -140,6 +142,7 @@ final class HomEaseConciergeService: ConciergeGateway {
             "mode": "turn",
             "message": String(message.trimmingCharacters(in: .whitespacesAndNewlines).prefix(700)),
             "language": language,
+            "input_modality": inputModality,
             "idempotency_key": idempotencyKey,
             "stream": wantsStream
         ]
@@ -316,12 +319,21 @@ final class HomEaseConciergeService: ConciergeGateway {
             )
         }
         let conf = (obj["confirmation"] as? [String: Any]).map(parseConfirmation)
+        let navObj = obj["navigation"] as? [String: Any]
+        let navHint: ConciergeNavigationHint? = cleanString(navObj?["destination"]).map { dest in
+            ConciergeNavigationHint(
+                destination: dest,
+                jobId: cleanString(navObj?["job_id"]),
+                serviceTitle: cleanString(navObj?["service_title"])
+            )
+        }
         return ConciergeCards(
             draft: draft,
             bookings: bookings,
             offers: offers,
             offersJobId: cleanString(offersObj?["job_id"]),
-            confirmation: conf
+            confirmation: conf,
+            navigation: navHint
         )
     }
 

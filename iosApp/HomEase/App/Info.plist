@@ -25,7 +25,9 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>HomEase uses your location to match nearby technicians, pick your service address, and share live arrival progress during active visits.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>HomEase uses your microphone for in-app Agora voice calls between customers and assigned service providers.</string>
+	<string>HomEase uses your microphone for in-app Agora voice calls and when you actively use the foreground HomEase Voice Concierge.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>HomEase uses Apple Speech Recognition to transcribe your spoken repair requests, schedule changes, and booking questions.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>HomEase accesses your photo library so providers can upload CNIC verification and profile photos.</string>
 	<key>UIApplicationSceneManifest</key>

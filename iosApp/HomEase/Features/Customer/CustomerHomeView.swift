@@ -253,35 +253,51 @@ struct CustomerHomeView: View {
                             .foregroundStyle(HomEaseColors.madderClay)
                     }
 
-                    Button {
-                        HomEaseHaptics.selection()
-                        let draft = problemDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if draft.count >= 3 {
-                            problemDraft = ""
-                            viewModel.openConcierge(initialPrompt: draft)
-                        } else {
-                            viewModel.openConcierge()
+                    HStack(spacing: 8) {
+                        Button {
+                            HomEaseHaptics.selection()
+                            let draft = problemDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if draft.count >= 3 {
+                                problemDraft = ""
+                                viewModel.openConcierge(initialPrompt: draft)
+                            } else {
+                                viewModel.openConcierge()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bubble.left.and.text.bubble.right.fill")
+                                    .font(.system(size: 13))
+                                Text(
+                                    !viewModel.conciergeMessages.isEmpty
+                                        ? Strings.copy(en: "Resume Concierge", ur: "گفتگو جاری رکھیں", viewModel.language)
+                                        : Strings.copy(en: "Open HomEase Concierge", ur: "ہوم ایز کنسیئرج کھولیں", viewModel.language)
+                                )
+                                .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
+                                Spacer()
+                                Image(systemName: "chevron.forward")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(HomEaseColors.pine)
+                            .padding(11)
+                            .background(HomEaseColors.pineSoft.opacity(0.5))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "bubble.left.and.text.bubble.right.fill")
-                                .font(.system(size: 13))
-                            Text(
-                                !viewModel.conciergeMessages.isEmpty
-                                    ? Strings.copy(en: "Resume Concierge conversation", ur: "پچھلی کنسیئرج گفتگو جاری رکھیں", viewModel.language)
-                                    : Strings.copy(en: "Open conversational HomEase Concierge", ur: "ہوم ایز کنسیئرج چیٹ کھولیں", viewModel.language)
-                            )
-                            .font(HomEaseFont.ui(13, weight: .bold, language: viewModel.language))
-                            Spacer()
-                            Image(systemName: "chevron.forward")
-                                .font(.system(size: 11, weight: .semibold))
+                        .accessibilityIdentifier("open_concierge_chat_btn")
+
+                        Button {
+                            HomEaseHaptics.impact(.light)
+                            viewModel.openConcierge(startListeningImmediately: true)
+                        } label: {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(HomEaseColors.pine)
+                                .frame(width: 42, height: 42)
+                                .background(HomEaseColors.pineSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
-                        .foregroundStyle(HomEaseColors.pine)
-                        .padding(11)
-                        .background(HomEaseColors.pineSoft.opacity(0.5))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .accessibilityIdentifier("open_voice_concierge_btn")
+                        .accessibilityLabel(Strings.copy(en: "Talk to HomEase Concierge", ur: "آواز سے بات کریں", viewModel.language))
                     }
-                    .accessibilityIdentifier("open_concierge_chat_btn")
                 }
             }
         }

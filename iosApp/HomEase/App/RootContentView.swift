@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootContentView: View {
     @StateObject private var viewModel = HomEaseViewModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -82,5 +83,8 @@ struct RootContentView: View {
             Text(viewModel.sessionExpiredMessage ?? "")
         }
         .preferredColorScheme(.light)
+        .onChange(of: scenePhase) { _, next in
+            viewModel.handleScenePhaseChange(isForeground: next == .active)
+        }
     }
 }
