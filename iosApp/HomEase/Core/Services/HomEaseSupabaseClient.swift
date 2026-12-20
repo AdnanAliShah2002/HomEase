@@ -77,12 +77,22 @@ enum HomEaseAuthErrorMapper {
                 suggestedCooldownSeconds: 30
             )
         }
+        if lower.contains("already used") || lower.contains("consumed") || lower.contains("newer code") {
+            return AuthUserError(
+                category: .validation,
+                titleEn: "Code no longer valid",
+                titleUr: "کوڈ اب قابلِ استعمال نہیں",
+                messageEn: "That verification code was already used or replaced. Tap Resend code to get a new one.",
+                messageUr: "یہ تصدیقی کوڈ پہلے ہی استعمال یا تبدیل ہو چکا ہے۔ نیا کوڈ حاصل کرنے کے لیے دوبارہ بھیجیں پر ٹیپ کریں۔",
+                suggestedCooldownSeconds: 0
+            )
+        }
         if lower.contains("expired") {
             return AuthUserError(
                 category: .validation,
                 titleEn: "Code expired",
                 titleUr: "کوڈ کی مدت ختم ہو گئی",
-                messageEn: "That verification code has expired. Tap Resend code to receive a fresh one.",
+                messageEn: "Your verification code has expired. Tap Resend code to receive a fresh one.",
                 messageUr: "تصدیقی کوڈ کی مدت ختم ہو گئی ہے۔ نیا کوڈ حاصل کرنے کے لیے دوبارہ بھیجیں پر ٹیپ کریں۔",
                 suggestedCooldownSeconds: 0
             )
@@ -250,8 +260,59 @@ final class HomEaseSupabaseClient {
     func clearSession() {
         sessionLock.lock()
         cachedSession = nil
+        pendingOtpChallengeId = nil
+        pendingOtpPhone = nil
         sessionLock.unlock()
+        clearPendingOtpChallenge()
         KeychainSessionStore.shared.clear()
+    }
+
+    private var pendingOtpChallengeId: String?
+    private var pendingOtpPhone: String?
+
+    private enum OtpStorageKeys {
+        static let deviceId = "homease_otp_device_id"
+        static let challengeId = "homease_pending_otp_challenge_id"
+        static let challengePhone = "homease_pending_otp_challenge_phone"
+    }
+
+    private func getOrCreateOtpDeviceId() -> String {
+        if let existing = UserDefaults.standard.string(forKey: OtpStorageKeys.deviceId), !existing.isEmpty {
+            return existing
+        }
+        let created = UUID().uuidString
+        UserDefaults.standard.set(created, forKey: OtpStorageKeys.deviceId)
+        return created
+    }
+
+    private func savePendingOtpChallenge(phoneE164: String, challengeId: String) {
+        sessionLock.lock()
+        pendingOtpPhone = phoneE164
+        pendingOtpChallengeId = challengeId
+        sessionLock.unlock()
+        UserDefaults.standard.set(phoneE164, forKey: OtpStorageKeys.challengePhone)
+        UserDefaults.standard.set(challengeId, forKey: OtpStorageKeys.challengeId)
+    }
+
+    private func loadPendingOtpChallengeId(phoneE164: String) -> String? {
+        sessionLock.lock()
+        let memPhone = pendingOtpPhone
+        let memId = pendingOtpChallengeId
+        sessionLock.unlock()
+        if memPhone == phoneE164, let memId, !memId.isEmpty {
+            return memId
+        }
+        let savedPhone = UserDefaults.standard.string(forKey: OtpStorageKeys.challengePhone)
+        let savedId = UserDefaults.standard.string(forKey: OtpStorageKeys.challengeId)
+        if savedPhone == phoneE164, let savedId, !savedId.isEmpty {
+            return savedId
+        }
+        return nil
+    }
+
+    func clearPendingOtpChallenge() {
+        UserDefaults.standard.removeObject(forKey: OtpStorageKeys.challengePhone)
+        UserDefaults.standard.removeObject(forKey: OtpStorageKeys.challengeId)
     }
 
     var isAuthenticated: Bool {
@@ -403,26 +464,35 @@ final class HomEaseSupabaseClient {
         return (data, http)
     }
 
-    // MARK: - WhatsApp-First Auth
+    // MARK: - WhatsApp-First Auth (OTP.com + Supabase Session Bridge)
 
-    func sendWhatsAppOtp(phone: String) async -> Result<Bool, Error> {
+    func sendWhatsAppOtp(phone: String, locale: String = "en") async -> Result<Bool, Error> {
         let e164 = Self.normalizePhone(phone)
         guard Self.isValidPakistanOrE164(e164) else {
             return .failure(HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: 422, rawMessage: "invalid phone"))
         }
-        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/auth/v1/otp") else {
+        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/functions/v1/send-otp") else {
             return .failure(HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: 500, rawMessage: "unavailable"))
         }
         do {
+            let body: [String: Any] = [
+                "phone": e164,
+                "locale": (locale == "ur" ? "ur" : "en"),
+                "device_id": getOrCreateOtpDeviceId()
+            ]
             let (data, http) = try await performRequest(
                 method: "POST",
                 url: url,
                 token: HomEaseConfig.supabaseAnonKey,
-                body: ["phone": e164, "create_user": true],
+                body: body,
                 extraHeaders: [:],
-                timeoutInterval: 12
+                timeoutInterval: 15
             )
-            if (200...299).contains(http.statusCode) {
+            if (200...299).contains(http.statusCode),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               json["success"] as? Bool == true,
+               let challengeId = Self.cleanString(json["challengeId"]) {
+                savePendingOtpChallenge(phoneE164: e164, challengeId: challengeId)
                 return .success(true)
             }
             let raw = Self.parseErrorMessage(data: data, fallback: "")
@@ -445,15 +515,23 @@ final class HomEaseSupabaseClient {
                 suggestedCooldownSeconds: 0
             ))
         }
-        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/auth/v1/verify") else {
+        guard let challengeId = loadPendingOtpChallengeId(phoneE164: e164) else {
+            return .failure(HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: 400, rawMessage: "expired"))
+        }
+        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/functions/v1/verify-otp") else {
             return .failure(HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: 500, rawMessage: "unavailable"))
         }
         do {
+            let body: [String: Any] = [
+                "challengeId": challengeId,
+                "phone": e164,
+                "code": cleanCode
+            ]
             let (data, http) = try await performRequest(
                 method: "POST",
                 url: url,
                 token: HomEaseConfig.supabaseAnonKey,
-                body: ["phone": e164, "token": cleanCode, "type": "sms"],
+                body: body,
                 extraHeaders: [:],
                 timeoutInterval: 15
             )
@@ -463,31 +541,35 @@ final class HomEaseSupabaseClient {
             }
 
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let accessToken = Self.cleanString(json["access_token"]),
-                  let userObj = json["user"] as? [String: Any],
-                  let userId = Self.cleanString(userObj["id"]) else {
+                  json["success"] as? Bool == true,
+                  let accessToken = Self.cleanString(json["accessToken"]),
+                  let refreshToken = Self.cleanString(json["refreshToken"]),
+                  let userId = Self.cleanString(json["userId"]) else {
                 return .failure(HomEaseAPIError.validation("Authentication succeeded but session was incomplete."))
             }
-            let refreshToken = Self.cleanString(json["refresh_token"])
-            let existingRole = getSession()?.role ?? "customer"
-            setSession(SupabaseSession(userId: userId, phone: e164, accessToken: accessToken, role: existingRole, refreshToken: refreshToken))
 
-            let existingUser = try? await getUserByPhone(e164)
-            let providerByPhone = try? await getProviderByPhone(e164)
+            clearPendingOtpChallenge()
+            let verifiedPhone = Self.cleanString(json["phone"]) ?? e164
+            let existingRole = getSession()?.role ?? "customer"
+            setSession(SupabaseSession(userId: userId, phone: verifiedPhone, accessToken: accessToken, role: existingRole, refreshToken: refreshToken))
+
+            let existingUser = try? await getUserByPhone(verifiedPhone)
+            let providerByPhone = try? await getProviderByPhone(verifiedPhone)
             let existingProvider: [String: Any]?
             if let providerByPhone {
                 existingProvider = providerByPhone
             } else {
                 existingProvider = try? await getProviderOwnProfile(providerId: userId)
             }
-            let isNewUser = existingUser == nil && existingProvider == nil
+            let backendIsNew = json["isNewUser"] as? Bool ?? true
+            let isNewUser = backendIsNew && existingUser == nil && existingProvider == nil
 
             return .success(OtpVerifyResult(
                 isNewUser: isNewUser,
                 userId: userId,
                 accessToken: accessToken,
                 refreshToken: refreshToken,
-                phone: e164
+                phone: verifiedPhone
             ))
         } catch {
             return .failure(HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: nil, rawMessage: nil, error: error))

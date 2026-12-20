@@ -190,5 +190,9 @@ final class HomEaseCoreTests: XCTestCase {
         let offline = HomEaseAuthErrorMapper.mapOtpSendFailure(statusCode: nil, rawMessage: nil, error: URLError(.notConnectedToInternet))
         XCTAssertEqual(offline.category, .offline)
         XCTAssertEqual(offline.suggestedCooldownSeconds, 0)
+
+        let reused = HomEaseAuthErrorMapper.mapOtpVerifyFailure(statusCode: 400, rawMessage: "This verification code was already used.")
+        XCTAssertEqual(reused.category, .validation)
+        XCTAssertFalse(reused.localizedMessage(.english).localizedCaseInsensitiveContains("otpcom"))
     }
 }

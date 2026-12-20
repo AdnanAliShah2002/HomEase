@@ -64,6 +64,8 @@ final class HomEaseViewModel: ObservableObject {
     @Published var otpVerifyAuthError: AuthUserError?
     private var authAttemptToken: Int = 0
     private var otpCooldownTask: Task<Void, Never>?
+    private var lastOtpSentAt: Date?
+    private var lastOtpSentPhone: String?
 
     // Customer Intake & Request Flow
     @Published var isShowingRequestFlow: Bool = false
@@ -399,9 +401,34 @@ final class HomEaseViewModel: ObservableObject {
 
     func sendOtp(phoneInput: String) {
         guard otpRetryCooldownSeconds == 0, !isSendingOtp else { return }
+        let e164 = HomEaseSupabaseClient.normalizePhone(phoneInput)
+        if let lastAt = lastOtpSentAt, lastOtpSentPhone == e164 {
+            let elapsed = Int(Date().timeIntervalSince(lastAt))
+            if elapsed < 45 {
+                let remaining = max(1, 45 - elapsed)
+                let msg = Strings.copy(
+                    en: "Please wait \(remaining)s before requesting another WhatsApp code.",
+                    ur: "نیا واٹس ایپ کوڈ مانگنے سے پہلے \(remaining) سیکنڈ انتظار کریں۔",
+                    language
+                )
+                let err = AuthUserError(
+                    category: .rateLimited,
+                    titleEn: "Please wait",
+                    titleUr: "تھوڑا انتظار کریں",
+                    messageEn: "Please wait \(remaining)s before requesting another WhatsApp code.",
+                    messageUr: "نیا واٹس ایپ کوڈ مانگنے سے پہلے \(remaining) سیکنڈ انتظار کریں۔",
+                    suggestedCooldownSeconds: remaining
+                )
+                otpSendAuthError = err
+                otpSendError = msg
+                otpVerifyAuthError = err
+                otpVerifyError = msg
+                startOtpRetryCooldown(remaining)
+                return
+            }
+        }
         authAttemptToken += 1
         let attempt = authAttemptToken
-        let e164 = HomEaseSupabaseClient.normalizePhone(phoneInput)
         currentPhoneNumber = e164
         otpSendError = nil
         otpSendAuthError = nil
@@ -409,12 +436,15 @@ final class HomEaseViewModel: ObservableObject {
         otpVerifyAuthError = nil
         isSendingOtp = true
 
+        let localeCode = (language == .urdu ? "ur" : "en")
         Task {
-            let result = await client.sendWhatsAppOtp(phone: e164)
+            let result = await client.sendWhatsAppOtp(phone: e164, locale: localeCode)
             guard attempt == self.authAttemptToken else { return }
             self.isSendingOtp = false
             switch result {
             case .success:
+                self.lastOtpSentAt = Date()
+                self.lastOtpSentPhone = e164
                 HomEaseHaptics.notify(.success)
                 self.destination = .otpVerification
             case .failure(let err):
