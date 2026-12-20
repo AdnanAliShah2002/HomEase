@@ -11,6 +11,8 @@ enum ConciergeActionType: String, CaseIterable, Codable {
     case getHomeMemory = "get_home_memory"
     case getCustomerBookings = "get_customer_bookings"
     case getJobOffers = "get_job_offers"
+    case compareJobOffers = "compare_job_offers"
+    case getSmartBookingStatus = "get_smart_booking_status"
     case explainBookingStatus = "explain_booking_status"
     case checkPriorTechnicianAvailability = "check_prior_technician_availability"
     case updateServiceDraft = "update_service_draft"
@@ -19,25 +21,70 @@ enum ConciergeActionType: String, CaseIterable, Codable {
     case prepareApproveQuote = "prepare_approve_quote"
     case prepareCancelBooking = "prepare_cancel_booking"
     case prepareRescheduleBooking = "prepare_reschedule_booking"
+    case prepareSmartBookingPolicy = "prepare_smart_booking_policy"
+    case prepareBudgetAdjustment = "prepare_budget_adjustment"
+    case cancelSmartBookingPolicy = "cancel_smart_booking_policy"
     case submitServiceRequest = "submit_service_request"
     case acceptJobOffer = "accept_job_offer"
     case approveDiagnosticQuote = "approve_diagnostic_quote"
     case cancelBooking = "cancel_booking"
     case rescheduleBooking = "reschedule_booking"
+    case enableSmartBooking = "enable_smart_booking"
+    case adjustBookingBudget = "adjust_booking_budget"
 
     var level: ConciergeActionLevel {
         switch self {
         case .getServiceCatalog, .getHomeMemory, .getCustomerBookings,
-             .getJobOffers, .explainBookingStatus, .checkPriorTechnicianAvailability:
+             .getJobOffers, .compareJobOffers, .getSmartBookingStatus,
+             .explainBookingStatus, .checkPriorTechnicianAvailability:
             return .readOnly
         case .updateServiceDraft, .prepareBookingSubmission, .prepareAcceptOffer,
-             .prepareApproveQuote, .prepareCancelBooking, .prepareRescheduleBooking:
+             .prepareApproveQuote, .prepareCancelBooking, .prepareRescheduleBooking,
+             .prepareSmartBookingPolicy, .prepareBudgetAdjustment, .cancelSmartBookingPolicy:
             return .preparation
         case .submitServiceRequest, .acceptJobOffer, .approveDiagnosticQuote,
-             .cancelBooking, .rescheduleBooking:
+             .cancelBooking, .rescheduleBooking, .enableSmartBooking, .adjustBookingBudget:
             return .consequential
         }
     }
+}
+
+struct SmartBookingPolicyConfig: Equatable {
+    var enabled: Bool = false
+    var maxPriceRs: Int = 1500
+    var minRating: Double? = 4.5
+    var strategy: String = "best_overall"
+    var maxWaitMinutes: Int = 30
+    var requirePriorProvider: Bool = false
+    var preferredPriorProviderId: String? = nil
+}
+
+struct SmartBookingPolicySnapshot: Identifiable, Equatable {
+    let id: String
+    let jobId: String
+    let status: String
+    let maxPriceRs: Int
+    var minRating: Double? = nil
+    var strategy: String = "best_overall"
+    var maxWaitMinutes: Int = 30
+    var expiresAt: String = ""
+    var version: Int = 1
+    var statusReason: String? = nil
+    var selectedOfferId: String? = nil
+}
+
+struct DispatchProgressSnapshot: Equatable {
+    let jobId: String
+    let jobStatus: String
+    var assignmentSource: String = "manual"
+    var pendingOffersCount: Int = 0
+    var eligibleOnlineCount: Int = 0
+    var currentStage: Int = 1
+    var stageRadiusKm: Double = 10.0
+    var maxRadiusKm: Double = 40.0
+    var notifiedCountTotal: Int = 0
+    var dispatchStatus: String = "active"
+    var latestPolicy: SmartBookingPolicySnapshot? = nil
 }
 
 struct ConciergeDraftPlan: Codable, Equatable {
@@ -108,6 +155,9 @@ struct ConciergeOfferSnapshot: Identifiable, Equatable {
     let offerNote: String?
     let isRecommended: Bool
     let version: Int
+    var ratingCount: Int = 0
+    var proximitySource: String? = nil
+    var recommendationReason: String? = nil
 }
 
 struct ConciergeBookingSnapshot: Identifiable, Equatable {
@@ -156,6 +206,7 @@ struct ConciergeCards: Equatable {
     var offersJobId: String?
     var confirmation: ConciergeConfirmationCard?
     var navigation: ConciergeNavigationHint?
+    var smartBookingStatus: DispatchProgressSnapshot?
 }
 
 struct ConciergeMessage: Identifiable, Equatable {
@@ -174,6 +225,8 @@ struct ConciergeHistoryResponse {
     var pendingConfirmation: ConciergeConfirmationCard? = nil
     var aiEnabled: Bool = true
     var actionsEnabled: Bool = true
+    var smartBookingEnabled: Bool = true
+    var activeSmartPolicy: SmartBookingPolicySnapshot? = nil
     var error: String? = nil
 }
 

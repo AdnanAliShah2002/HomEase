@@ -264,10 +264,20 @@ serve(async (req) => {
       return jsonResp(
         {
           success: false,
-          error: "Daily AI intake limit reached. Please choose a service category manually below.",
+          error: "Daily AI intake limit or monthly budget reached. Please choose a service category manually below.",
         },
         429,
       )
+    }
+
+    const recordIntakeMetrics = async (success: boolean, inTokens = 0, outTokens = 0) => {
+      const costCents = Math.round(((inTokens / 1_000_000) * 100 + (outTokens / 1_000_000) * 500) * 10000) / 10000
+      await supabaseAdmin.rpc("record_ai_usage_metrics", {
+        p_success: success,
+        p_input_tokens: inTokens,
+        p_output_tokens: outTokens,
+        p_cost_cents: costCents,
+      }).catch(() => null)
     }
 
     const clock = getKarachiClock()
@@ -401,7 +411,11 @@ Strict rules:
     })
 
     const anthropicJson = await anthropicRes.json().catch(() => ({}))
+    const usageObj = ((anthropicJson as Record<string, unknown>)?.usage ?? {}) as Record<string, unknown>
+    const inTokens = Number(usageObj.input_tokens ?? 0) || 0
+    const outTokens = Number(usageObj.output_tokens ?? 0) || 0
     if (!anthropicRes.ok) {
+      await recordIntakeMetrics(false, inTokens, outTokens)
       const errObj = (anthropicJson as Record<string, unknown>)?.error as Record<string, unknown> | undefined
       console.error("Anthropic API failed:", anthropicRes.status, errObj?.type ?? "", errObj?.message ?? "")
       return jsonResp(
@@ -409,6 +423,7 @@ Strict rules:
         502,
       )
     }
+    await recordIntakeMetrics(true, inTokens, outTokens)
 
     const contentBlocks = Array.isArray((anthropicJson as Record<string, unknown>).content)
       ? ((anthropicJson as Record<string, unknown>).content as Array<Record<string, unknown>>)

@@ -19,6 +19,34 @@ struct CustomerConciergeView: View {
                 voiceOrbHeader
                 Divider()
 
+                if let activePolicy = viewModel.activeSmartBookingPolicy, activePolicy.status.lowercased() == "active" {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Strings.copy(en: "Smart Booking Active", ur: "سمارٹ بکنگ فعال", viewModel.language))
+                                .font(HomEaseFont.ui(12.5, weight: .bold))
+                                .foregroundStyle(HomEaseColors.pine)
+                            let minTxt = activePolicy.minRating.map { String(format: " · ≥ %.1f★", $0) } ?? ""
+                            Text("Auto-book ≤ Rs \(activePolicy.maxPriceRs)\(minTxt) · \(activePolicy.maxWaitMinutes)m")
+                                .font(HomEaseFont.ui(11.5, weight: .medium))
+                                .foregroundStyle(HomEaseColors.quiet)
+                        }
+                        Spacer()
+                        Button(Strings.copy(en: "Stop Auto-Book", ur: "بند کریں", viewModel.language)) {
+                            viewModel.stopSmartBooking(jobId: activePolicy.jobId, policyId: activePolicy.id)
+                        }
+                        .font(HomEaseFont.ui(11.5, weight: .bold))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(HomEaseColors.madderClay, lineWidth: 1))
+                        .accessibilityIdentifier("concierge_stop_smart_booking_btn")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(HomEaseColors.pineSoft.opacity(0.6))
+                    Divider()
+                }
+
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {

@@ -102,6 +102,11 @@ final class HomEaseViewModel: ObservableObject {
     @Published var isConciergeConfirming: Bool = false
     @Published var conciergeError: String? = nil
     @Published var conciergeActionsEnabled: Bool = true
+    @Published var smartBookingEnabled: Bool = true
+    @Published var activeSmartBookingPolicy: SmartBookingPolicySnapshot? = nil
+    @Published var dispatchProgress: DispatchProgressSnapshot? = nil
+    @Published var offerSortStrategy: OfferSortStrategy = .bestOverall
+    @Published var serverRankedOffers: [String: ServerRankedOfferOverride] = [:]
     let voiceController = HomEaseVoiceController()
     private var appIsForeground: Bool = true
     private var lastConciergeTurnWasVoice: Bool = false
@@ -750,6 +755,8 @@ final class HomEaseViewModel: ObservableObject {
         conciergeDraft = hist.draft
         conciergePendingConfirmation = hist.pendingConfirmation
         conciergeActionsEnabled = hist.actionsEnabled
+        smartBookingEnabled = hist.smartBookingEnabled
+        activeSmartBookingPolicy = hist.activeSmartPolicy
     }
 
     func sendConciergeMessage(_ text: String, fromVoice: Bool = false) {
@@ -1088,7 +1095,8 @@ final class HomEaseViewModel: ObservableObject {
         scheduleFlexibility: String?,
         isSafetySensitive: Bool,
         relatedPriorJobId: String?,
-        priorServiceContext: String?
+        priorServiceContext: String?,
+        smartPolicy: SmartBookingPolicyConfig? = nil
     ) async -> ServiceRequest? {
         guard let user = currentUser else { return nil }
         isSubmittingRequest = true
@@ -1157,8 +1165,30 @@ final class HomEaseViewModel: ObservableObject {
             customerRequests.insert(created, at: 0)
             activeLiveRequest = created
             dispatchedEligibleProviders = nil
+            activeSmartBookingPolicy = nil
+            dispatchProgress = nil
             cacheCustomerJobs(customerRequests)
             startWatchingOffers(for: jobId)
+            if let smartPolicy, smartPolicy.enabled {
+                do {
+                    let res = try await client.enableSmartBookingPolicy(
+                        jobId: jobId,
+                        maxPriceRs: smartPolicy.maxPriceRs,
+                        minRating: smartPolicy.minRating,
+                        strategy: smartPolicy.strategy,
+                        maxWaitMinutes: smartPolicy.maxWaitMinutes,
+                        requirePriorProvider: smartPolicy.requirePriorProvider,
+                        priorProviderId: smartPolicy.preferredPriorProviderId,
+                        createdBy: "manual_ui"
+                    )
+                    self.activeSmartBookingPolicy = res.policy
+                    if res.immediateExecution {
+                        await refreshOffersAndActiveJob(jobId: jobId)
+                    }
+                } catch {
+                    self.requestSubmissionError = error.localizedDescription
+                }
+            }
             Task {
                 let res = await client.dispatchNotificationEvent(jobId: jobId, event: "job_created")
                 if let res {
@@ -1223,6 +1253,62 @@ final class HomEaseViewModel: ObservableObject {
                     body: "\(newest.providerName) proposed Rs \(newest.effectivePriceRs)",
                     identifier: "offer-\(newest.id)"
                 )
+            }
+        }
+        await refreshServerRankedOffers(jobId: jobId)
+    }
+
+    func setOfferSortStrategy(_ strategy: OfferSortStrategy) {
+        offerSortStrategy = strategy
+        guard let jobId = activeLiveRequest?.id, !jobId.isEmpty else { return }
+        Task { await refreshServerRankedOffers(jobId: jobId) }
+    }
+
+    func refreshServerRankedOffers(jobId: String) async {
+        if let rows = try? await client.fetchRankedJobOffers(jobId: jobId, strategy: offerSortStrategy.rawValue) {
+            var map: [String: ServerRankedOfferOverride] = [:]
+            for r in rows { map[r.offerId] = r }
+            serverRankedOffers = map
+        }
+        if let progress = try? await client.fetchCustomerDispatchStatus(jobId: jobId) {
+            dispatchProgress = progress
+            activeSmartBookingPolicy = progress.latestPolicy
+            if progress.eligibleOnlineCount > 0 || dispatchedEligibleProviders == nil {
+                dispatchedEligibleProviders = progress.eligibleOnlineCount
+            }
+        }
+    }
+
+    func stopSmartBooking(jobId: String, policyId: String? = nil) {
+        Task {
+            let rpcOk = (try? await client.cancelSmartBookingPolicy(jobId: jobId, policyId: policyId, reason: "Stopped by customer")) ?? false
+            let edgeOk = rpcOk ? true : await HomEaseConciergeService.shared.stopSmartBooking(jobId: jobId, policyId: policyId, authToken: client.getSession()?.accessToken)
+            if rpcOk || edgeOk {
+                if activeSmartBookingPolicy?.jobId == jobId { activeSmartBookingPolicy = nil }
+                await refreshServerRankedOffers(jobId: jobId)
+            }
+        }
+    }
+
+    func enableSmartBookingOnActiveJob(_ config: SmartBookingPolicyConfig) {
+        guard let jobId = activeLiveRequest?.id, !jobId.isEmpty else { return }
+        Task {
+            requestSubmissionError = nil
+            do {
+                let res = try await client.enableSmartBookingPolicy(
+                    jobId: jobId,
+                    maxPriceRs: config.maxPriceRs,
+                    minRating: config.minRating,
+                    strategy: config.strategy,
+                    maxWaitMinutes: config.maxWaitMinutes,
+                    requirePriorProvider: config.requirePriorProvider,
+                    priorProviderId: config.preferredPriorProviderId,
+                    createdBy: "manual_ui"
+                )
+                activeSmartBookingPolicy = res.policy
+                await refreshOffersAndActiveJob(jobId: jobId)
+            } catch {
+                requestSubmissionError = error.localizedDescription
             }
         }
     }

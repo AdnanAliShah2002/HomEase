@@ -16,6 +16,10 @@ struct CustomerRequestFlowView: View {
 
     @State private var bookingType: BookingType = .customQuote
     @State private var dispatchMode: DispatchMode = .compareOffers
+    @State private var smartBookingEnabled: Bool = false
+    @State private var smartMinRating: Double? = 4.5
+    @State private var smartWaitMinutes: Int = 30
+    @State private var smartStrategy: OfferSortStrategy = .bestOverall
     @State private var urgency: String = "standard"
     @State private var timeWindow: String = "asap"
     @State private var selectedDateIso: String?
@@ -114,9 +118,14 @@ struct CustomerRequestFlowView: View {
                             ForEach(ServiceCatalog.categories) { cat in
                                 let sel = cat.id == selectedCategoryId
                                 Button {
+                                    if selectedCategoryId != cat.id {
+                                        assetName = ""
+                                        usePriorContext = false
+                                    }
                                     selectedCategoryId = cat.id
                                     bookingType = cat.defaultBookingType
                                     dispatchMode = cat.defaultBookingType == .instant ? .fastestAvailable : .compareOffers
+                                    smartBookingEnabled = false
                                     let isPreviousDefaultTitle = ServiceCatalog.allCategories.contains {
                                         serviceTitle == $0.popularServices.first || serviceTitle == $0.localizedName(.english)
                                     }
@@ -341,8 +350,11 @@ struct CustomerRequestFlowView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(DispatchMode.allCases) { mode in
-                                let sel = dispatchMode == mode
-                                Button { dispatchMode = mode } label: {
+                                let sel = dispatchMode == mode && !smartBookingEnabled
+                                Button {
+                                    dispatchMode = mode
+                                    smartBookingEnabled = false
+                                } label: {
                                     HStack(alignment: .top, spacing: 10) {
                                         Image(systemName: sel ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(sel ? HomEaseColors.pine : HomEaseColors.stone)
@@ -362,6 +374,53 @@ struct CustomerRequestFlowView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
                                 }
                             }
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Button {
+                                    smartBookingEnabled.toggle()
+                                    if smartBookingEnabled { dispatchMode = .compareOffers }
+                                } label: {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Image(systemName: smartBookingEnabled ? "sparkles" : "circle")
+                                            .foregroundStyle(smartBookingEnabled ? HomEaseColors.pine : HomEaseColors.stone)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(Strings.copy(en: "Smart Booking · Auto-book matching pro", ur: "سمارٹ آٹو بکنگ", viewModel.language))
+                                                .font(HomEaseFont.ui(13.5, weight: .bold, language: viewModel.language))
+                                                .foregroundStyle(HomEaseColors.pine)
+                                            Text(Strings.copy(en: "Books automatically within your max budget & constraints. Stop anytime.", ur: "مقرر کردہ حد میں خودکار بکنگ۔ کسی بھی وقت روکیں۔", viewModel.language))
+                                                .font(HomEaseFont.ui(12, weight: .medium, language: viewModel.language))
+                                                .foregroundStyle(HomEaseColors.quiet)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        Spacer()
+                                    }
+                                }
+                                if smartBookingEnabled {
+                                    HStack(spacing: 6) {
+                                        ForEach([4.0, 4.5], id: \.self) { rVal in
+                                            let rSel = smartMinRating == rVal
+                                            Button(String(format: "%.1f★+", rVal)) { smartMinRating = rSel ? nil : rVal }
+                                                .font(HomEaseFont.ui(11.5, weight: .bold))
+                                                .foregroundStyle(rSel ? .white : HomEaseColors.ink)
+                                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                                .background(rSel ? HomEaseColors.pine : HomEaseColors.card)
+                                                .clipShape(Capsule())
+                                        }
+                                        ForEach([15, 30, 60], id: \.self) { mins in
+                                            let mSel = smartWaitMinutes == mins
+                                            Button("\(mins)m") { smartWaitMinutes = mins }
+                                                .font(HomEaseFont.ui(11.5, weight: .bold))
+                                                .foregroundStyle(mSel ? .white : HomEaseColors.ink)
+                                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                                .background(mSel ? HomEaseColors.pine : HomEaseColors.card)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(10)
+                            .background(smartBookingEnabled ? HomEaseColors.pineSoft.opacity(0.45) : HomEaseColors.paper)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
                     }
                 }
@@ -398,7 +457,13 @@ struct CustomerRequestFlowView: View {
     }
 
     private func matchingOffersView(_ job: ServiceRequest) -> some View {
-        let ranked = OfferRanker.rankOffers(viewModel.incomingOffers, customerBudgetRs: job.budgetRs)
+        let ranked = OfferRanker.rankOffers(
+            viewModel.incomingOffers,
+            customerBudgetRs: job.budgetRs,
+            strategy: viewModel.offerSortStrategy,
+            bookingType: job.bookingType.rawValue,
+            serverOverrides: viewModel.serverRankedOffers
+        )
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -425,6 +490,58 @@ struct CustomerRequestFlowView: View {
                         Text("\(job.cityArea) · \(job.preferredSchedule)")
                             .font(HomEaseFont.ui(12.5, weight: .medium))
                             .foregroundStyle(HomEaseColors.quiet)
+                        if let progress = viewModel.dispatchProgress {
+                            Text("Dispatch stage \(progress.currentStage) (\(Int(progress.stageRadiusKm)) km radius) · \(progress.eligibleOnlineCount) eligible online")
+                                .font(HomEaseFont.ui(11.5, weight: .semibold))
+                                .foregroundStyle(HomEaseColors.pine)
+                        }
+                    }
+                }
+
+                if let policy = viewModel.activeSmartBookingPolicy, policy.jobId == job.id {
+                    let isActive = policy.status.lowercased() == "active"
+                    ConciergeCard(background: isActive ? HomEaseColors.pineSoft.opacity(0.55) : HomEaseColors.card, borderColor: isActive ? HomEaseColors.pine : HomEaseColors.hairline) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(isActive ? "Smart Booking Active" : "Smart Booking: \(policy.status.capitalized)")
+                                    .font(HomEaseFont.ui(13.5, weight: .bold))
+                                    .foregroundStyle(HomEaseColors.pine)
+                                let minTxt = policy.minRating.map { String(format: " · ≥ %.1f★", $0) } ?? ""
+                                Text("Max Rs \(policy.maxPriceRs)\(minTxt) · \(policy.strategy.replacingOccurrences(of: "_", with: " "))")
+                                    .font(HomEaseFont.ui(12, weight: .medium))
+                                    .foregroundStyle(HomEaseColors.quiet)
+                            }
+                            Spacer()
+                            if isActive {
+                                Button(Strings.copy(en: "Stop", ur: "روکیں", viewModel.language)) {
+                                    viewModel.stopSmartBooking(jobId: policy.jobId, policyId: policy.id)
+                                }
+                                .font(HomEaseFont.ui(12, weight: .bold))
+                                .foregroundStyle(HomEaseColors.madderClay)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(HomEaseColors.madderClay, lineWidth: 1))
+                            }
+                        }
+                    }
+                } else if job.dispatchMode != .fastestAvailable {
+                    ConciergeCard {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Strings.copy(en: "Enable Smart Booking?", ur: "سمارٹ بکنگ فعال کریں؟", viewModel.language))
+                                    .font(HomEaseFont.ui(13, weight: .bold))
+                                Text("Auto-confirm best pro ≤ Rs \(job.budgetRs)")
+                                    .font(HomEaseFont.ui(11.5, weight: .medium))
+                                    .foregroundStyle(HomEaseColors.quiet)
+                            }
+                            Spacer()
+                            Button(Strings.copy(en: "Activate", ur: "فعال کریں", viewModel.language)) {
+                                viewModel.enableSmartBookingOnActiveJob(
+                                    SmartBookingPolicyConfig(enabled: true, maxPriceRs: max(job.budgetRs, 200), minRating: 4.5, strategy: viewModel.offerSortStrategy.rawValue, maxWaitMinutes: 30)
+                                )
+                            }
+                            .font(HomEaseFont.ui(12.5, weight: .bold))
+                            .foregroundStyle(HomEaseColors.pine)
+                        }
                     }
                 }
 
@@ -459,6 +576,22 @@ struct CustomerRequestFlowView: View {
                         }
                     }
                 } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(OfferSortStrategy.allCases) { strat in
+                                let sel = viewModel.offerSortStrategy == strat
+                                Button(strat.title(language: viewModel.language)) {
+                                    viewModel.setOfferSortStrategy(strat)
+                                }
+                                .font(HomEaseFont.ui(12, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(sel ? .white : HomEaseColors.ink)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(sel ? HomEaseColors.pine : HomEaseColors.card)
+                                .overlay(Capsule().stroke(sel ? HomEaseColors.pine : HomEaseColors.hairline, lineWidth: 1))
+                                .clipShape(Capsule())
+                            }
+                        }
+                    }
                     ForEach(ranked) { item in
                         offerCard(item, jobId: job.id)
                     }
@@ -506,7 +639,7 @@ struct CustomerRequestFlowView: View {
                         Text(offer.providerName)
                             .font(HomEaseFont.ui(15.5, weight: .bold))
                             .foregroundStyle(HomEaseColors.ink)
-                        Text(String(format: "%.1f★ · %.1f km", offer.providerRating, offer.distanceKm))
+                        Text(String(format: "%.1f★%@ · %.1f km", offer.providerRating, ranked.ratingCount > 0 ? " (\(ranked.ratingCount))" : "", offer.distanceKm))
                             .font(HomEaseFont.ui(12.5, weight: .medium))
                             .foregroundStyle(HomEaseColors.quiet)
                     }
@@ -733,6 +866,14 @@ struct CustomerRequestFlowView: View {
 
         let prior = usePriorContext ? relatedPrior : nil
 
+        let policyCfg: SmartBookingPolicyConfig? = smartBookingEnabled ? SmartBookingPolicyConfig(
+            enabled: true,
+            maxPriceRs: max(budget, 200),
+            minRating: smartMinRating,
+            strategy: smartStrategy.rawValue,
+            maxWaitMinutes: smartWaitMinutes
+        ) : nil
+
         Task {
             _ = await viewModel.submitCustomerRequest(
                 categoryId: selectedCategoryId,
@@ -748,13 +889,14 @@ struct CustomerRequestFlowView: View {
                 urgency: urgency,
                 preferredSchedule: computedScheduleLabel,
                 assetName: assetName,
-                dispatchMode: dispatchMode,
+                dispatchMode: smartBookingEnabled ? .compareOffers : dispatchMode,
                 requestedDateIso: selectedDateIso,
                 preferredTimeWindow: timeWindow,
                 scheduleFlexibility: scheduleFlexibility,
                 isSafetySensitive: viewModel.draftAiResult?.isSafetySensitive ?? false,
                 relatedPriorJobId: prior?.priorJobId,
-                priorServiceContext: prior?.factualSummary
+                priorServiceContext: prior?.factualSummary,
+                smartPolicy: policyCfg
             )
         }
     }

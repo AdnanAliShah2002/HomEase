@@ -92,11 +92,26 @@ final class HomEaseConciergeService: ConciergeGateway {
                 messages: msgs,
                 pendingConfirmation: pending,
                 aiEnabled: json["ai_enabled"] as? Bool ?? true,
-                actionsEnabled: json["actions_enabled"] as? Bool ?? true
+                actionsEnabled: json["actions_enabled"] as? Bool ?? true,
+                smartBookingEnabled: json["smart_booking_enabled"] as? Bool ?? true,
+                activeSmartPolicy: (json["active_smart_policy"] as? [String: Any]).flatMap(parseSmartPolicy)
             )
         } catch {
             return ConciergeHistoryResponse(success: false, error: "Network error loading conversation.")
         }
+    }
+
+    func stopSmartBooking(jobId: String, policyId: String? = nil, authToken: String?) async -> Bool {
+        guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !jwt.isEmpty, jwt != anonKey else { return false }
+        var body: [String: Any] = ["mode": "stop_smart_booking", "job_id": jobId]
+        if let policyId, !policyId.isEmpty { body["policy_id"] = policyId }
+        guard let req = makeRequest(jwt: jwt, body: body) else { return false }
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return json["success"] as? Bool == true
     }
 
     func resetConversation(authToken: String?) async -> Bool {
@@ -315,7 +330,10 @@ final class HomEaseConciergeService: ConciergeGateway {
                 proposedAvailability: cleanString(o["proposed_availability"]),
                 offerNote: cleanString(o["offer_note"]),
                 isRecommended: o["is_recommended"] as? Bool ?? false,
-                version: o["version"] as? Int ?? 1
+                version: o["version"] as? Int ?? 1,
+                ratingCount: o["rating_count"] as? Int ?? 0,
+                proximitySource: cleanString(o["proximity_source"]),
+                recommendationReason: cleanString(o["recommendation_reason"])
             )
         }
         let conf = (obj["confirmation"] as? [String: Any]).map(parseConfirmation)
@@ -333,7 +351,43 @@ final class HomEaseConciergeService: ConciergeGateway {
             offers: offers,
             offersJobId: cleanString(offersObj?["job_id"]),
             confirmation: conf,
-            navigation: navHint
+            navigation: navHint,
+            smartBookingStatus: (obj["smart_booking_status"] as? [String: Any]).flatMap(parseDispatchStatus)
+        )
+    }
+
+    private func parseSmartPolicy(_ obj: [String: Any]) -> SmartBookingPolicySnapshot? {
+        guard let id = cleanString(obj["id"]) else { return nil }
+        return SmartBookingPolicySnapshot(
+            id: id,
+            jobId: cleanString(obj["job_id"]) ?? "",
+            status: cleanString(obj["status"]) ?? "active",
+            maxPriceRs: obj["max_price_rs"] as? Int ?? 0,
+            minRating: obj["min_rating"] as? Double,
+            strategy: cleanString(obj["strategy"]) ?? "best_overall",
+            maxWaitMinutes: obj["max_wait_minutes"] as? Int ?? 30,
+            expiresAt: cleanString(obj["expires_at"]) ?? "",
+            version: obj["version"] as? Int ?? 1,
+            statusReason: cleanString(obj["status_reason"]),
+            selectedOfferId: cleanString(obj["selected_offer_id"])
+        )
+    }
+
+    private func parseDispatchStatus(_ obj: [String: Any]) -> DispatchProgressSnapshot? {
+        guard let jobId = cleanString(obj["job_id"]) else { return nil }
+        let dr = obj["dispatch_run"] as? [String: Any]
+        return DispatchProgressSnapshot(
+            jobId: jobId,
+            jobStatus: cleanString(obj["job_status"]) ?? "searching",
+            assignmentSource: cleanString(obj["assignment_source"]) ?? "manual",
+            pendingOffersCount: obj["pending_offers_count"] as? Int ?? 0,
+            eligibleOnlineCount: obj["eligible_online_count"] as? Int ?? 0,
+            currentStage: dr?["current_stage"] as? Int ?? 1,
+            stageRadiusKm: dr?["stage_radius_km"] as? Double ?? 10.0,
+            maxRadiusKm: dr?["max_radius_km"] as? Double ?? 40.0,
+            notifiedCountTotal: dr?["notified_count_total"] as? Int ?? 0,
+            dispatchStatus: cleanString(dr?["status"]) ?? "active",
+            latestPolicy: (obj["latest_policy"] as? [String: Any]).flatMap(parseSmartPolicy)
         )
     }
 
@@ -378,8 +432,34 @@ final class HomEaseConciergeService: ConciergeGateway {
             if let s = cleanString(payload["service_title"]) { lines.append("Service: \(s)") }
             if let sched = cleanString(payload["preferred_schedule"]) { lines.append("Schedule: \(sched)") }
             if let addr = cleanString(payload["full_address"]) { lines.append("Location: \(addr)") }
+            if let sb = payload["smart_booking_policy"] as? [String: Any] {
+                let cap = sb["max_price_rs"] as? Int ?? 0
+                let minR = (sb["min_rating"] as? Double).map { String(format: " · ≥ %.1f★", $0) } ?? ""
+                let waitM = sb["max_wait_minutes"] as? Int ?? 30
+                lines.append("Smart Booking: Auto-book ≤ Rs \(cap)\(minR) (\(waitM)m window)")
+                title = "Confirm Request + Smart Booking"
+            } else {
+                title = "Confirm Service Request"
+            }
             amount = payload["budget_rs"] as? Int
-            title = "Confirm Service Request"
+        case "enable_smart_booking":
+            if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }
+            let strat = cleanString(payload["strategy"])?.replacingOccurrences(of: "_", with: " ") ?? "best overall"
+            lines.append("Strategy: \(strat)")
+            if let minR = payload["min_rating"] as? Double {
+                lines.append(String(format: "Min Rating: %.1f★", minR))
+            }
+            let waitM = payload["max_wait_minutes"] as? Int ?? 30
+            lines.append("Window: \(waitM) min auto-expiry")
+            amount = payload["max_price_rs"] as? Int
+            title = "Confirm Smart Booking Policy"
+        case "adjust_booking_budget":
+            if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }
+            if let prev = payload["previous_budget_rs"] as? Int, prev > 0 {
+                lines.append("Previous Budget: Rs \(prev)")
+            }
+            amount = payload["new_budget_rs"] as? Int
+            title = "Confirm Budget Update"
         case "accept_job_offer":
             if let p = cleanString(payload["provider_name"]) { lines.append("Specialist: \(p)") }
             if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }

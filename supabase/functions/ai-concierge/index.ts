@@ -38,6 +38,8 @@ const ALLOWED_ACTION_LEVELS: Record<string, 1 | 2 | 3> = {
   get_home_memory: 1,
   get_customer_bookings: 1,
   get_job_offers: 1,
+  compare_job_offers: 1,
+  get_smart_booking_status: 1,
   explain_booking_status: 1,
   check_prior_technician_availability: 1,
   update_service_draft: 2,
@@ -46,12 +48,19 @@ const ALLOWED_ACTION_LEVELS: Record<string, 1 | 2 | 3> = {
   prepare_approve_quote: 2,
   prepare_cancel_booking: 2,
   prepare_reschedule_booking: 2,
+  prepare_smart_booking_policy: 2,
+  prepare_budget_adjustment: 2,
+  cancel_smart_booking_policy: 2,
   submit_service_request: 3,
   accept_job_offer: 3,
   approve_diagnostic_quote: 3,
   cancel_booking: 3,
   reschedule_booking: 3,
+  enable_smart_booking: 3,
+  adjust_booking_budget: 3,
 }
+
+const ALLOWED_RANK_STRATEGIES = new Set(["best_overall", "lowest_price", "highest_rated", "nearest", "prior_trusted"])
 
 interface DraftPlan {
   category_id?: string | null
@@ -492,6 +501,71 @@ const TOOL_DEFINITIONS = [
       },
     },
   },
+  {
+    name: "compare_job_offers",
+    description: "Level 1 Read-Only: Compare real eligible offers on a customer's booking using deterministic server ranking (best_overall, lowest_price, highest_rated, nearest, prior_trusted), optional max_price_rs/min_rating filters, and over-budget negotiation context.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["job_id"],
+      properties: {
+        job_id: { type: "string" },
+        strategy: { type: ["string", "null"], enum: ["best_overall", "lowest_price", "highest_rated", "nearest", "prior_trusted", null] },
+        max_price_rs: { type: ["integer", "null"] },
+        min_rating: { type: ["number", "null"] },
+      },
+    },
+  },
+  {
+    name: "get_smart_booking_status",
+    description: "Level 1 Read-Only: Check live staged dispatch progress (10/20/40 km), eligible online specialists, and any active/executed/expired Smart Booking automation policy on a booking.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["job_id"],
+      properties: { job_id: { type: "string" } },
+    },
+  },
+  {
+    name: "prepare_smart_booking_policy",
+    description: "Level 2 Preparation: Prepare a Level-3 confirmation card for Smart Booking auto-selection within strict customer constraints (max price, min rating, strategy, wait window). Can target an existing searching job_id OR create a combined booking + Smart Booking confirmation from the current draft.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["max_price_rs"],
+      properties: {
+        job_id: { type: ["string", "null"] },
+        max_price_rs: { type: "integer" },
+        min_rating: { type: ["number", "null"] },
+        strategy: { type: ["string", "null"], enum: ["best_overall", "lowest_price", "highest_rated", "nearest", "prior_trusted", null] },
+        max_wait_minutes: { type: ["integer", "null"] },
+        require_prior_provider: { type: ["boolean", "null"] },
+      },
+    },
+  },
+  {
+    name: "prepare_budget_adjustment",
+    description: "Level 2 Preparation: Prepare a Level-3 confirmation card to revise the stated budget on an open searching booking (e.g. after reviewing over-budget offers).",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["job_id", "new_budget_rs"],
+      properties: {
+        job_id: { type: "string" },
+        new_budget_rs: { type: "integer" },
+      },
+    },
+  },
+  {
+    name: "cancel_smart_booking_policy",
+    description: "Level 2 Safety Stop: Immediately stop an active Smart Booking policy on a customer's booking while keeping the booking open for manual comparison.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["job_id"],
+      properties: { job_id: { type: "string" } },
+    },
+  },
 ]
 
 function rankOffersDeterministic(offers: Array<Record<string, unknown>>, budgetRs: number) {
@@ -628,7 +702,20 @@ serve(async (req) => {
     // ------------------------------------------------------------------------
     if (mode === "history") {
       const requestedConvId = typeof body.conversation_id === "string" ? body.conversation_id.trim() : null
-      const { data: cfgRow } = await supabaseAdmin.from("ai_orchestration_config").select("ai_enabled, actions_enabled").eq("id", "default").maybeSingle()
+      const { data: cfgRow } = await supabaseAdmin
+        .from("ai_orchestration_config")
+        .select("ai_enabled, actions_enabled, smart_booking_enabled")
+        .eq("id", "default")
+        .maybeSingle()
+
+      const { data: activePolicy } = await supabaseUser
+        .from("smart_booking_policies")
+        .select("id, job_id, status, max_price_rs, min_rating, strategy, max_wait_minutes, expires_at, version, status_reason")
+        .eq("customer_id", callerId)
+        .eq("status", "active")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
 
       let convQuery = supabaseUser
         .from("ai_conversations")
@@ -650,6 +737,8 @@ serve(async (req) => {
           pending_confirmation: null,
           ai_enabled: cfgRow?.ai_enabled ?? true,
           actions_enabled: cfgRow?.actions_enabled ?? true,
+          smart_booking_enabled: cfgRow?.smart_booking_enabled ?? true,
+          active_smart_policy: activePolicy ?? null,
         })
       }
 
@@ -679,7 +768,29 @@ serve(async (req) => {
         pending_confirmation: pendingConfirm ?? null,
         ai_enabled: cfgRow?.ai_enabled ?? true,
         actions_enabled: cfgRow?.actions_enabled ?? true,
+        smart_booking_enabled: cfgRow?.smart_booking_enabled ?? true,
+        active_smart_policy: activePolicy ?? null,
       })
+    }
+
+    // ------------------------------------------------------------------------
+    // MODE: stop_smart_booking (token-free instant customer safety stop)
+    // ------------------------------------------------------------------------
+    if (mode === "stop_smart_booking") {
+      const jobId = typeof body.job_id === "string" ? body.job_id.trim() : ""
+      const policyId = typeof body.policy_id === "string" ? body.policy_id.trim() : null
+      if (!jobId) {
+        return jsonResp({ success: false, error: "job_id is required." }, 400)
+      }
+      const { data: stopRes, error: stopErr } = await supabaseUser.rpc("cancel_smart_booking_policy_atomic", {
+        p_job_id: jobId,
+        p_policy_id: policyId || null,
+        p_reason: "Stopped by customer",
+      })
+      if (stopErr) {
+        return jsonResp({ success: false, error: stopErr.message }, 400)
+      }
+      return jsonResp({ success: true, result: stopRes })
     }
 
     // ------------------------------------------------------------------------
@@ -880,7 +991,28 @@ serve(async (req) => {
           body: JSON.stringify({ jobId: createdJob.id, event: "job_created" }),
         }).catch(() => null)
 
-        execResult = { action: "submit_service_request", job: createdJob }
+        let smartPolicyResult: unknown = null
+        if (payload.smart_booking_policy && typeof payload.smart_booking_policy === "object") {
+          const sb = payload.smart_booking_policy as Record<string, unknown>
+          const { data: sbOut, error: sbErr } = await supabaseUser.rpc("enable_smart_booking_policy_atomic", {
+            p_job_id: createdJob.id,
+            p_max_price_rs: Number(sb.max_price_rs ?? budgetRs),
+            p_min_rating: typeof sb.min_rating === "number" ? sb.min_rating : null,
+            p_strategy: typeof sb.strategy === "string" ? sb.strategy : "best_overall",
+            p_require_same_schedule: true,
+            p_preferred_prior_provider_id: typeof sb.preferred_prior_provider_id === "string" ? sb.preferred_prior_provider_id : null,
+            p_require_prior_provider: Boolean(sb.require_prior_provider),
+            p_max_wait_minutes: Number(sb.max_wait_minutes ?? 30),
+            p_conversation_id: conf.conversation_id,
+            p_created_by: "concierge",
+          })
+          if (sbErr) {
+            return jsonResp({ success: false, error: sbErr.message }, 409)
+          }
+          smartPolicyResult = sbOut
+        }
+
+        execResult = { action: "submit_service_request", job: createdJob, smart_booking: smartPolicyResult }
       } else if (conf.action_name === "accept_job_offer") {
         const jobId = conf.target_job_id ?? String(payload.job_id ?? "")
         const offerId = conf.target_offer_id ?? String(payload.offer_id ?? "")
@@ -971,6 +1103,46 @@ serve(async (req) => {
           job_id: jobId,
           preferred_schedule: payload.preferred_schedule ?? payload.requested_date_iso,
         }
+      } else if (conf.action_name === "enable_smart_booking") {
+        const jobId = conf.target_job_id ?? String(payload.job_id ?? "")
+        const { data: sbOut, error: sbErr } = await supabaseUser.rpc("enable_smart_booking_policy_atomic", {
+          p_job_id: jobId,
+          p_max_price_rs: Number(payload.max_price_rs ?? 1000),
+          p_min_rating: typeof payload.min_rating === "number" ? payload.min_rating : null,
+          p_strategy: typeof payload.strategy === "string" ? payload.strategy : "best_overall",
+          p_require_same_schedule: true,
+          p_preferred_prior_provider_id: typeof payload.preferred_prior_provider_id === "string" ? payload.preferred_prior_provider_id : null,
+          p_require_prior_provider: Boolean(payload.require_prior_provider),
+          p_max_wait_minutes: Number(payload.max_wait_minutes ?? 30),
+          p_conversation_id: conf.conversation_id,
+          p_created_by: "concierge",
+        })
+        if (sbErr) {
+          return jsonResp({ success: false, error: sbErr.message }, 409)
+        }
+        execResult = {
+          action: "enable_smart_booking",
+          job_id: jobId,
+          smart_booking: sbOut,
+        }
+      } else if (conf.action_name === "adjust_booking_budget") {
+        const jobId = conf.target_job_id ?? String(payload.job_id ?? "")
+        const nextBudget = Math.max(200, Math.min(Math.round(Number(payload.new_budget_rs ?? 0)), 500000))
+        const { data: updatedJobRows, error: budErr } = await supabaseUser
+          .from("jobs")
+          .update({ budget_rs: nextBudget, status_updated_at: new Date().toISOString() })
+          .eq("id", jobId)
+          .eq("customer_id", callerId)
+          .eq("status", "searching")
+          .select("id, service_title, budget_rs, status")
+        if (budErr || !updatedJobRows || updatedJobRows.length === 0) {
+          return jsonResp({ success: false, error: budErr?.message ?? "Only open searching bookings can update budget." }, 409)
+        }
+        execResult = {
+          action: "adjust_booking_budget",
+          job: updatedJobRows[0],
+          budget_rs: nextBudget,
+        }
       }
 
       const nowIso = new Date().toISOString()
@@ -996,14 +1168,22 @@ serve(async (req) => {
 
       // Append concise system-verified confirmation outcome message in conversation history
       const outcomeMsg = conf.action_name === "submit_service_request"
-        ? `Confirmed! Your request "${(execResult.job as Record<string, unknown>)?.service_title ?? "Service"}" has been submitted and nearby verified specialists are being notified.`
+        ? (execResult.smart_booking
+            ? `Confirmed! Submitted "${(execResult.job as Record<string, unknown>)?.service_title ?? "Service"}" with Smart Booking active.`
+            : `Confirmed! Your request "${(execResult.job as Record<string, unknown>)?.service_title ?? "Service"}" has been submitted and nearby verified specialists are being notified.`)
         : conf.action_name === "accept_job_offer"
           ? `Confirmed! Assigned ${execResult.provider_name} at Rs ${execResult.agreed_price_rs}.`
           : conf.action_name === "approve_diagnostic_quote"
             ? `Confirmed! Repair quote of Rs ${execResult.agreed_price_rs} approved. Your specialist can begin repair work.`
             : conf.action_name === "cancel_booking"
               ? `Confirmed! Booking "${(execResult.job as Record<string, unknown>)?.service_title ?? ""}" has been cancelled.`
-              : `Confirmed! Booking schedule updated to ${execResult.preferred_schedule ?? "the new time"}.`
+              : conf.action_name === "enable_smart_booking"
+                ? ((execResult.smart_booking as Record<string, unknown>)?.execution as Record<string, unknown>)?.executed === true
+                  ? `Smart Booking immediately booked ${(((execResult.smart_booking as Record<string, unknown>)?.execution as Record<string, unknown>)?.provider_name) ?? "a verified specialist"} at Rs ${(((execResult.smart_booking as Record<string, unknown>)?.execution as Record<string, unknown>)?.agreed_price_rs) ?? ""}.`
+                  : `Smart Booking enabled! Matching offers up to Rs ${payload.max_price_rs} will be booked automatically.`
+                : conf.action_name === "adjust_booking_budget"
+                  ? `Confirmed! Booking budget updated to Rs ${execResult.budget_rs}.`
+                  : `Confirmed! Booking schedule updated to ${execResult.preferred_schedule ?? "the new time"}.`
 
       await supabaseUser.from("ai_messages").insert({
         conversation_id: conf.conversation_id,
@@ -1269,8 +1449,10 @@ Capabilities & Rules:
 2. Distinguish between:
    - Informational question (answer calmly without creating a draft or booking).
    - New or updated service request (use update_service_draft to capture/update ONLY explicitly provided or corrected facts).
-   - Booking/offer/quote enquiry or comparison (call get_customer_bookings, get_job_offers, explain_booking_status, or check_prior_technician_availability).
-   - Consequential action intent (call prepare_booking_submission, prepare_accept_offer, prepare_approve_quote, prepare_cancel_booking, or prepare_reschedule_booking to produce an explicit Confirmation Card).
+   - Booking/offer/quote enquiry or comparison (call get_customer_bookings, compare_job_offers, get_job_offers, get_smart_booking_status, explain_booking_status, or check_prior_technician_availability).
+   - Autonomous Smart Booking intent (e.g. "find an electrician under Rs 1500 with rating 4.5+ and book automatically"): call prepare_smart_booking_policy so the customer gets an explicit, time-bound Level-3 confirmation card.
+   - Budget/negotiation intent (when offers exceed customer budget, use compare_job_offers to explain exact price differences vs configured reference prices and use prepare_budget_adjustment only if the customer wants to update their budget).
+   - Consequential action intent (call prepare_booking_submission, prepare_accept_offer, prepare_approve_quote, prepare_cancel_booking, prepare_reschedule_booking, prepare_smart_booking_policy, or prepare_budget_adjustment).
    - Unrelated / out-of-scope request (explain politely we support Plumbing & Water, Electrical & Power, AC & Climate, and Appliance Repair only).
 3. Context Preservation & Corrections:
    - Current draft snapshot is provided in [DRAFT_STATE]. When the user corrects ONE field (e.g. "Actually electrical" or "Change date to Friday evening" or "Budget 1500"), keep all unrelated fields intact unless the user switches to an entirely unrelated problem (then pass reset_draft=true).
@@ -1409,12 +1591,22 @@ Capabilities & Rules:
               service_title: actionable.service_title,
             }
           }
-        } else if (toolName === "get_job_offers") {
-          statusEvents.push("Comparing live technician offers")
+        } else if (toolName === "get_job_offers" || toolName === "compare_job_offers") {
+          statusEvents.push("Comparing live eligible offers")
           const jobId = String(toolInput.job_id ?? "")
+          const strategy = typeof toolInput.strategy === "string" && ALLOWED_RANK_STRATEGIES.has(toolInput.strategy)
+            ? toolInput.strategy
+            : "best_overall"
+          const maxPriceFilter = typeof toolInput.max_price_rs === "number" && Number.isFinite(toolInput.max_price_rs)
+            ? Math.max(200, Math.round(toolInput.max_price_rs))
+            : null
+          const minRatingFilter = typeof toolInput.min_rating === "number" && Number.isFinite(toolInput.min_rating)
+            ? Math.max(0, Math.min(5, toolInput.min_rating))
+            : null
+
           const { data: ownJob } = await supabaseUser
             .from("jobs")
-            .select("id, service_title, budget_rs, status, customer_id")
+            .select("id, category_id, service_title, budget_rs, booking_type, status, customer_id")
             .eq("id", jobId)
             .eq("customer_id", callerId)
             .maybeSingle()
@@ -1422,27 +1614,104 @@ Capabilities & Rules:
           if (!ownJob) {
             resultObj = { error: "Booking not found in your account." }
           } else {
-            const { data: rawOffers } = await supabaseUser
-              .from("job_offers")
-              .select("*")
-              .eq("job_id", jobId)
-            const ranked = rankOffersDeterministic((rawOffers ?? []) as Array<Record<string, unknown>>, Number(ownJob.budget_rs ?? 1000))
-            const lowest = ranked.length > 0 ? [...ranked].sort((a, b) => a.effective_price_rs - b.effective_price_rs)[0] : null
-            const highestRated = ranked.length > 0 ? [...ranked].sort((a, b) => b.provider_rating - a.provider_rating)[0] : null
+            const { data: rpcRows, error: rankErr } = await supabaseUser.rpc("rank_job_offers", {
+              p_job_id: jobId,
+              p_strategy: strategy,
+              p_max_price_rs: maxPriceFilter,
+              p_min_rating: minRatingFilter,
+              p_prior_provider_id: null,
+            })
+
+            const rankedRows = Array.isArray(rpcRows) ? (rpcRows as Array<Record<string, unknown>>) : []
+            if (rankErr) {
+              console.warn("rank_job_offers failed:", rankErr.message)
+            }
+            const formatted = rankedRows
+              .filter((r) => Boolean(r.eligible))
+              .map((r) => ({
+                id: r.offer_id,
+                job_id: r.job_id,
+                provider_id: r.provider_id,
+                provider_name: sanitizeUntrustedText(r.provider_name ?? "Technician", 60),
+                effective_price_rs: Number(r.effective_price_rs ?? 0),
+                price_scope: r.price_scope,
+                provider_rating: Number(r.provider_rating ?? 0),
+                rating_count: Number(r.rating_count ?? 0),
+                completed_jobs: Number(r.completed_jobs ?? 0),
+                experience_years: Number(r.experience_years ?? 0),
+                distance_km: r.distance_km != null ? Math.round(Number(r.distance_km) * 10) / 10 : null,
+                proximity_source: String(r.proximity_source ?? "uncertain"),
+                is_prior_provider: Boolean(r.is_prior_provider),
+                prior_positive_history: Boolean(r.prior_positive_history),
+                meets_constraints: Boolean(r.meets_constraints),
+                constraint_failure_reason: r.constraint_failure_reason ?? null,
+                proposed_availability: sanitizeUntrustedText(r.proposed_availability ?? "", 80),
+                offer_note: sanitizeUntrustedText(r.offer_note ?? "", 120),
+                is_same_price: Boolean(r.is_same_price),
+                version: Number(r.offer_version ?? 1),
+                score: Number(r.score ?? 0),
+                rank_position: Number(r.rank_position ?? 1),
+                is_recommended: Boolean(r.is_recommended),
+                recommendation_reason: sanitizeUntrustedText(r.recommendation_reason ?? "", 160),
+              }))
+
+            const budgetRs = Number(ownJob.budget_rs ?? 1000)
+            const lowest = formatted.length > 0 ? [...formatted].sort((a, b) => a.effective_price_rs - b.effective_price_rs)[0] : null
+            const highestRated = formatted.length > 0 ? [...formatted].sort((a, b) => b.provider_rating - a.provider_rating || b.rating_count - a.rating_count)[0] : null
+            const nearest = formatted.length > 0
+              ? [...formatted].sort((a, b) => (a.distance_km ?? 999) - (b.distance_km ?? 999))[0]
+              : null
+            const priorTrusted = formatted.find((o) => o.prior_positive_history || o.is_prior_provider) ?? null
+            const overBudget = formatted
+              .filter((o) => o.effective_price_rs > budgetRs)
+              .map((o) => ({
+                offer_id: o.id,
+                provider_name: o.provider_name,
+                effective_price_rs: o.effective_price_rs,
+                over_budget_by_rs: o.effective_price_rs - budgetRs,
+              }))
+            const catRef = activeCats.find((c) => c.category_id === ownJob.category_id)
+
             resultObj = {
               job_id: jobId,
               service_title: ownJob.service_title,
-              offer_count: ranked.length,
-              offers: ranked,
+              booking_type: ownJob.booking_type,
+              customer_budget_rs: budgetRs,
+              catalog_reference_range_rs: catRef ? { min: catRef.price_min_rs, max: catRef.price_max_rs } : null,
+              strategy,
+              offer_count: formatted.length,
+              offers: formatted,
+              recommended_offer: formatted.find((o) => o.is_recommended) ?? formatted[0] ?? null,
               lowest_price_offer: lowest,
               highest_rated_offer: highestRated,
+              nearest_offer: nearest,
+              prior_trusted_offer: priorTrusted,
+              over_budget_offers: overBudget,
             }
-            structuredCards.offers = { job_id: jobId, service_title: ownJob.service_title, items: ranked }
+            structuredCards.offers = {
+              job_id: jobId,
+              service_title: ownJob.service_title,
+              strategy,
+              offers_count: formatted.length,
+              items: formatted,
+            }
             structuredCards.navigation = {
               destination: "offers",
               job_id: jobId,
               service_title: ownJob.service_title,
             }
+          }
+        } else if (toolName === "get_smart_booking_status") {
+          statusEvents.push("Checking Smart Booking & dispatch progress")
+          const jobId = String(toolInput.job_id ?? "")
+          const { data: dispatchStatus, error: dispErr } = await supabaseUser.rpc("get_customer_dispatch_status", {
+            p_job_id: jobId,
+          })
+          if (dispErr || !dispatchStatus) {
+            resultObj = { error: dispErr?.message ?? "Unable to fetch dispatch status." }
+          } else {
+            resultObj = dispatchStatus as Record<string, unknown>
+            structuredCards.smart_booking_status = resultObj
           }
         } else if (toolName === "explain_booking_status") {
           statusEvents.push("Inspecting booking status")
@@ -1542,14 +1811,39 @@ Capabilities & Rules:
             }
           }
           if (typeof toolInput.category_id === "string" && ALLOWED_VERTICALS.has(toolInput.category_id)) {
-            draft.category_id = toolInput.category_id
-            draft.category_title = ID_TO_VERTICAL[toolInput.category_id]
-            const catRow = activeCats.find((c) => c.category_id === toolInput.category_id)
-            if (catRow && !draft.booking_type) {
-              draft.booking_type = String(catRow.default_booking_type ?? "custom_quote")
-            }
-            if (catRow) {
-              draft.diagnostic_fee_rs = Number(catRow.default_diagnostic_fee_rs ?? 400)
+            const prevCat = draft.category_id
+            const nextCat = toolInput.category_id
+            draft.category_id = nextCat
+            draft.category_title = ID_TO_VERTICAL[nextCat]
+            const catRow = activeCats.find((c) => c.category_id === nextCat)
+            if (prevCat && prevCat !== nextCat) {
+              // Invalidate vertical-bound assets & prior service memory unless explicitly rebound for the new vertical
+              if (typeof toolInput.asset_name !== "string" || !toolInput.asset_name.trim()) {
+                draft.asset_name = null
+              }
+              const suppliedPriorId = typeof toolInput.related_prior_job_id === "string" ? toolInput.related_prior_job_id : null
+              const validNewPrior = suppliedPriorId
+                ? sanitizedMemorySummary.find((m) => m.prior_job_id === suppliedPriorId && m.category_id === nextCat)
+                : null
+              if (!validNewPrior) {
+                draft.related_prior_job_id = null
+                draft.prior_service_context = null
+                draft.use_prior_context = false
+              }
+              if (typeof toolInput.specific_problem !== "string" || !toolInput.specific_problem.trim()) {
+                draft.specific_problem = null
+              }
+              if (catRow) {
+                draft.booking_type = String(catRow.default_booking_type ?? "custom_quote")
+                draft.diagnostic_fee_rs = Number(catRow.default_diagnostic_fee_rs ?? 400)
+              }
+            } else {
+              if (catRow && !draft.booking_type) {
+                draft.booking_type = String(catRow.default_booking_type ?? "custom_quote")
+              }
+              if (catRow) {
+                draft.diagnostic_fee_rs = Number(catRow.default_diagnostic_fee_rs ?? 400)
+              }
             }
           }
           if (typeof toolInput.specific_problem === "string" && toolInput.specific_problem.trim()) {
@@ -1785,6 +2079,152 @@ Capabilities & Rules:
             structuredCards.confirmation = pendingConfirmation
             resultObj = { confirmation_created: true, confirmation_id: pendingConfirmation.id, summary: payload }
           }
+        } else if (toolName === "prepare_smart_booking_policy") {
+          statusEvents.push("Preparing Smart Booking policy confirmation")
+          const { data: killCfg } = await supabaseAdmin
+            .from("ai_orchestration_config")
+            .select("smart_booking_enabled")
+            .eq("id", "default")
+            .maybeSingle()
+
+          if (killCfg && killCfg.smart_booking_enabled === false) {
+            resultObj = { error: "Smart Booking automation is currently paused by Operations. Manual offer comparison remains active." }
+          } else {
+            const rawJobId = typeof toolInput.job_id === "string" && toolInput.job_id.trim() ? toolInput.job_id.trim() : null
+            const maxPrice = Math.max(200, Math.min(Math.round(Number(toolInput.max_price_rs ?? draft.explicit_budget_rs ?? 1000)), 500000))
+            const minRating = typeof toolInput.min_rating === "number" && Number.isFinite(toolInput.min_rating)
+              ? Math.max(0, Math.min(5, Math.round(toolInput.min_rating * 10) / 10))
+              : null
+            const strategy = typeof toolInput.strategy === "string" && ALLOWED_RANK_STRATEGIES.has(toolInput.strategy)
+              ? toolInput.strategy
+              : "best_overall"
+            const waitMins = typeof toolInput.max_wait_minutes === "number" && Number.isFinite(toolInput.max_wait_minutes)
+              ? Math.max(5, Math.min(240, Math.round(toolInput.max_wait_minutes)))
+              : 30
+            const reqPrior = Boolean(toolInput.require_prior_provider)
+
+            if (rawJobId) {
+              const { data: ownJob } = await supabaseUser
+                .from("jobs")
+                .select("id, service_title, status, requested_date, preferred_time_window")
+                .eq("id", rawJobId)
+                .eq("customer_id", callerId)
+                .maybeSingle()
+
+              if (!ownJob || String(ownJob.status).toLowerCase() !== "searching") {
+                resultObj = { error: "Smart Booking can only be enabled on an open searching booking." }
+              } else {
+                const payload = {
+                  job_id: rawJobId,
+                  service_title: ownJob.service_title,
+                  max_price_rs: maxPrice,
+                  min_rating: minRating,
+                  strategy,
+                  max_wait_minutes: waitMins,
+                  require_prior_provider: reqPrior,
+                }
+                pendingConfirmation = await createConfirmation(supabaseAdmin, {
+                  conversationId,
+                  customerId: callerId,
+                  actionName: "enable_smart_booking",
+                  payload,
+                  targetJobId: rawJobId,
+                })
+                structuredCards.confirmation = pendingConfirmation
+                resultObj = { confirmation_created: true, confirmation_id: pendingConfirmation.id, summary: payload }
+              }
+            } else if (!draft.category_id || !ALLOWED_VERTICALS.has(draft.category_id)) {
+              resultObj = { ready: false, missing: "category_id" }
+            } else if (!draft.full_address) {
+              resultObj = {
+                ready: false,
+                missing: "full_address",
+                message: "Customer address is not set in this draft yet. Ask the customer to tap 'Edit Address / Open Visit Plan' on the draft card.",
+              }
+              structuredCards.draft = draft
+            } else {
+              const catRow = activeCats.find((c) => c.category_id === draft.category_id)
+              draft.explicit_budget_rs = maxPrice
+              const smartPolicy = {
+                max_price_rs: maxPrice,
+                min_rating: minRating,
+                strategy,
+                max_wait_minutes: waitMins,
+                require_prior_provider: reqPrior,
+              }
+              const payload = {
+                category_id: draft.category_id,
+                service_title: draft.specific_problem ?? ID_TO_VERTICAL[draft.category_id],
+                description: draft.service_note ?? draft.specific_problem ?? userMessage,
+                city_area: draft.city_area ?? "Lahore",
+                full_address: draft.full_address,
+                lat: draft.lat ?? null,
+                lng: draft.lng ?? null,
+                budget_rs: maxPrice,
+                booking_type: draft.booking_type ?? String(catRow?.default_booking_type ?? "custom_quote"),
+                diagnostic_fee_rs: draft.diagnostic_fee_rs ?? Number(catRow?.default_diagnostic_fee_rs ?? 400),
+                dispatch_mode: "compare_offers",
+                urgency: draft.urgency ?? "standard",
+                requested_date: draft.requested_date_iso ?? null,
+                preferred_time_window: draft.preferred_time_window ?? null,
+                preferred_schedule: draft.preferred_schedule_label ?? formatScheduleLabel(draft.requested_date_iso, draft.preferred_time_window),
+                schedule_flexibility: draft.schedule_flexibility ?? "same_day",
+                asset_name: draft.asset_name ?? null,
+                is_safety_sensitive: Boolean(draft.is_safety_sensitive),
+                related_prior_job_id: draft.use_prior_context ? draft.related_prior_job_id ?? null : null,
+                prior_service_context: draft.use_prior_context ? draft.prior_service_context ?? null : null,
+                smart_booking_policy: smartPolicy,
+              }
+              pendingConfirmation = await createConfirmation(supabaseAdmin, {
+                conversationId,
+                customerId: callerId,
+                actionName: "submit_service_request",
+                payload,
+              })
+              structuredCards.confirmation = pendingConfirmation
+              structuredCards.draft = draft
+              resultObj = { confirmation_created: true, confirmation_id: pendingConfirmation.id, summary: payload }
+            }
+          }
+        } else if (toolName === "prepare_budget_adjustment") {
+          statusEvents.push("Preparing budget update confirmation")
+          const jobId = String(toolInput.job_id ?? "")
+          const newBudget = Math.max(200, Math.min(Math.round(Number(toolInput.new_budget_rs ?? 0)), 500000))
+          const { data: ownJob } = await supabaseUser
+            .from("jobs")
+            .select("id, service_title, status, budget_rs")
+            .eq("id", jobId)
+            .eq("customer_id", callerId)
+            .maybeSingle()
+          if (!ownJob || String(ownJob.status).toLowerCase() !== "searching") {
+            resultObj = { error: "Only open searching bookings can update their stated budget." }
+          } else {
+            const payload = {
+              job_id: jobId,
+              service_title: ownJob.service_title,
+              previous_budget_rs: ownJob.budget_rs,
+              new_budget_rs: newBudget,
+            }
+            pendingConfirmation = await createConfirmation(supabaseAdmin, {
+              conversationId,
+              customerId: callerId,
+              actionName: "adjust_booking_budget",
+              payload,
+              targetJobId: jobId,
+            })
+            structuredCards.confirmation = pendingConfirmation
+            resultObj = { confirmation_created: true, confirmation_id: pendingConfirmation.id, summary: payload }
+          }
+        } else if (toolName === "cancel_smart_booking_policy") {
+          statusEvents.push("Stopping Smart Booking automation")
+          const jobId = String(toolInput.job_id ?? "")
+          const { data: stopOut, error: stopErr } = await supabaseUser.rpc("cancel_smart_booking_policy_atomic", {
+            p_job_id: jobId,
+            p_policy_id: null,
+            p_reason: "Stopped by customer via Concierge",
+          })
+          resultObj = stopErr ? { error: stopErr.message } : (stopOut as Record<string, unknown>)
+          structuredCards.smart_booking_stopped = resultObj
         }
 
         toolResultBlocks.push({

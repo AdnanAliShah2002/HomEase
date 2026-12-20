@@ -1682,4 +1682,151 @@ final class HomEaseSupabaseClient {
         }
         return fallback
     }
+
+    // MARK: - Phase 4: Server-Authoritative Ranking, Smart Booking & Staged Dispatch
+
+    func fetchRankedJobOffers(
+        jobId: String,
+        strategy: String = "best_overall",
+        maxPriceRs: Int? = nil,
+        minRating: Double? = nil
+    ) async throws -> [ServerRankedOfferOverride] {
+        var payload: [String: Any] = [
+            "p_job_id": jobId,
+            "p_strategy": strategy,
+            "p_max_price_rs": maxPriceRs ?? NSNull(),
+            "p_min_rating": minRating ?? NSNull(),
+            "p_prior_provider_id": NSNull()
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/rank_job_offers",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to rank offers."))
+        }
+        return arr.compactMap { o in
+            guard let offerId = Self.cleanString(o["offer_id"]) else { return nil }
+            return ServerRankedOfferOverride(
+                offerId: offerId,
+                effectivePriceRs: o["effective_price_rs"] as? Int ?? 0,
+                priceScope: Self.cleanString(o["price_scope"]) ?? "full_job_offer",
+                ratingCount: o["rating_count"] as? Int ?? 0,
+                completedJobs: o["completed_jobs"] as? Int ?? 0,
+                experienceYears: o["experience_years"] as? Int ?? 0,
+                distanceKm: o["distance_km"] as? Double,
+                proximitySource: Self.cleanString(o["proximity_source"]),
+                isPriorProvider: o["is_prior_provider"] as? Bool ?? false,
+                priorPositiveHistory: o["prior_positive_history"] as? Bool ?? false,
+                eligible: o["eligible"] as? Bool ?? true,
+                ineligibleReason: Self.cleanString(o["ineligible_reason"]),
+                meetsConstraints: o["meets_constraints"] as? Bool ?? true,
+                constraintFailureReason: Self.cleanString(o["constraint_failure_reason"]),
+                score: o["score"] as? Double ?? 0.0,
+                rankPosition: o["rank_position"] as? Int ?? 1,
+                isRecommended: o["is_recommended"] as? Bool ?? false,
+                recommendationReason: Self.cleanString(o["recommendation_reason"])
+            )
+        }
+    }
+
+    func enableSmartBookingPolicy(
+        jobId: String,
+        maxPriceRs: Int,
+        minRating: Double? = nil,
+        strategy: String = "best_overall",
+        maxWaitMinutes: Int = 30,
+        requirePriorProvider: Bool = false,
+        priorProviderId: String? = nil,
+        createdBy: String = "manual_ui"
+    ) async throws -> (policy: SmartBookingPolicySnapshot?, immediateExecution: Bool) {
+        let payload: [String: Any] = [
+            "p_job_id": jobId,
+            "p_max_price_rs": maxPriceRs,
+            "p_min_rating": minRating ?? NSNull(),
+            "p_strategy": strategy,
+            "p_require_same_schedule": true,
+            "p_preferred_prior_provider_id": priorProviderId ?? NSNull(),
+            "p_require_prior_provider": requirePriorProvider,
+            "p_max_wait_minutes": min(max(maxWaitMinutes, 5), 240),
+            "p_conversation_id": NSNull(),
+            "p_created_by": createdBy
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/enable_smart_booking_policy_atomic",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to enable Smart Booking."))
+        }
+        let policy = (json["policy"] as? [String: Any]).flatMap { Self.parseSmartPolicy($0, defaultJobId: jobId) }
+        let executed = (json["execution"] as? [String: Any])?["executed"] as? Bool ?? false
+        return (policy, executed)
+    }
+
+    func cancelSmartBookingPolicy(jobId: String, policyId: String? = nil, reason: String = "Stopped by customer") async throws -> Bool {
+        let payload: [String: Any] = [
+            "p_job_id": jobId,
+            "p_policy_id": policyId ?? NSNull(),
+            "p_reason": reason
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/cancel_smart_booking_policy_atomic",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to stop Smart Booking."))
+        }
+        return json["cancelled"] as? Bool ?? false
+    }
+
+    func fetchCustomerDispatchStatus(jobId: String) async throws -> DispatchProgressSnapshot {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/get_customer_dispatch_status",
+            body: ["p_job_id": jobId]
+        )
+        guard (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to fetch dispatch status."))
+        }
+        let dr = json["dispatch_run"] as? [String: Any]
+        let lp = json["latest_policy"] as? [String: Any]
+        return DispatchProgressSnapshot(
+            jobId: Self.cleanString(json["job_id"]) ?? jobId,
+            jobStatus: Self.cleanString(json["job_status"]) ?? "searching",
+            assignmentSource: Self.cleanString(json["assignment_source"]) ?? "manual",
+            pendingOffersCount: json["pending_offers_count"] as? Int ?? 0,
+            eligibleOnlineCount: json["eligible_online_count"] as? Int ?? 0,
+            currentStage: dr?["current_stage"] as? Int ?? 1,
+            stageRadiusKm: dr?["stage_radius_km"] as? Double ?? 10.0,
+            maxRadiusKm: dr?["max_radius_km"] as? Double ?? 40.0,
+            notifiedCountTotal: dr?["notified_count_total"] as? Int ?? 0,
+            dispatchStatus: Self.cleanString(dr?["status"]) ?? "active",
+            latestPolicy: lp.flatMap { Self.parseSmartPolicy($0, defaultJobId: jobId) }
+        )
+    }
+
+    private static func parseSmartPolicy(_ obj: [String: Any], defaultJobId: String) -> SmartBookingPolicySnapshot? {
+        guard let id = cleanString(obj["id"]) else { return nil }
+        return SmartBookingPolicySnapshot(
+            id: id,
+            jobId: cleanString(obj["job_id"]) ?? defaultJobId,
+            status: cleanString(obj["status"]) ?? "active",
+            maxPriceRs: obj["max_price_rs"] as? Int ?? 0,
+            minRating: obj["min_rating"] as? Double,
+            strategy: cleanString(obj["strategy"]) ?? "best_overall",
+            maxWaitMinutes: obj["max_wait_minutes"] as? Int ?? 30,
+            expiresAt: cleanString(obj["expires_at"]) ?? "",
+            version: obj["version"] as? Int ?? 1,
+            statusReason: cleanString(obj["status_reason"]),
+            selectedOfferId: cleanString(obj["selected_offer_id"])
+        )
+    }
 }

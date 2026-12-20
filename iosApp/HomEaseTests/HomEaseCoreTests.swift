@@ -244,9 +244,9 @@ final class HomEaseCoreTests: XCTestCase {
         let level1 = ConciergeActionType.allCases.filter { $0.level == .readOnly }
         let level2 = ConciergeActionType.allCases.filter { $0.level == .preparation }
         let level3 = ConciergeActionType.allCases.filter { $0.level == .consequential }
-        XCTAssertEqual(level1.count, 6)
-        XCTAssertEqual(level2.count, 6)
-        XCTAssertEqual(level3.count, 5)
+        XCTAssertEqual(level1.count, 8)
+        XCTAssertEqual(level2.count, 9)
+        XCTAssertEqual(level3.count, 7)
 
         let payload: [String: Any] = [
             "success": true,
@@ -546,5 +546,89 @@ final class HomEaseCoreTests: XCTestCase {
         voice.onAppBackgrounded()
         XCTAssertFalse(voice.continuousMode)
         XCTAssertEqual(voice.state, .idle)
+    }
+
+    func testPhase4OfferRankingStrategiesAndSmartBookingContracts() {
+        let cheap = JobOffer(
+            id: "off-cheap", jobId: "j1", providerId: "p-new", providerPhone: "+923001111111",
+            providerName: "New Pro", offerPriceRs: 1100, counterPriceRs: 1100,
+            distanceKm: 8.0, providerRating: 0.0, status: "pending", createdAt: Date(), isSamePrice: false, proximitySource: "gps", version: 1
+        )
+        let trusted = JobOffer(
+            id: "off-top", jobId: "j1", providerId: "p-top", providerPhone: "+923002222222",
+            providerName: "Tariq Master", offerPriceRs: 1450, counterPriceRs: 1450,
+            distanceKm: 3.1, providerRating: 4.9, status: "pending", createdAt: Date(), isSamePrice: false, proximitySource: "gps", version: 1
+        )
+        let near = JobOffer(
+            id: "off-near", jobId: "j1", providerId: "p-near", providerPhone: "+923003333333",
+            providerName: "Bilal Near", offerPriceRs: 1400, counterPriceRs: 1400,
+            distanceKm: 0.8, providerRating: 4.5, status: "pending", createdAt: Date(), isSamePrice: false, proximitySource: "gps", version: 1
+        )
+        let suspended = JobOffer(
+            id: "off-susp", jobId: "j1", providerId: "p-susp", providerPhone: "+923004444444",
+            providerName: "Suspended Pro", offerPriceRs: 800, counterPriceRs: 800,
+            distanceKm: 0.4, providerRating: 4.9, status: "pending", createdAt: Date(), isSamePrice: false, proximitySource: "gps", version: 1
+        )
+
+        let overrides: [String: ServerRankedOfferOverride] = [
+            "off-top": ServerRankedOfferOverride(
+                offerId: "off-top", effectivePriceRs: 1450, priceScope: "full_job_offer",
+                ratingCount: 18, completedJobs: 22, experienceYears: 6, distanceKm: 3.1,
+                proximitySource: "gps", isPriorProvider: true, priorPositiveHistory: true,
+                eligible: true, ineligibleReason: nil, meetsConstraints: true,
+                constraintFailureReason: nil, score: 93.0, rankPosition: 1,
+                isRecommended: true, recommendationReason: "Trusted from your past visit"
+            ),
+            "off-susp": ServerRankedOfferOverride(
+                offerId: "off-susp", effectivePriceRs: 800, priceScope: "full_job_offer",
+                ratingCount: 4, completedJobs: 5, experienceYears: 3, distanceKm: 0.4,
+                proximitySource: "gps", isPriorProvider: false, priorPositiveHistory: false,
+                eligible: false, ineligibleReason: "provider_suspended", meetsConstraints: false,
+                constraintFailureReason: "Ineligible", score: 0, rankPosition: 99,
+                isRecommended: false, recommendationReason: nil
+            )
+        ]
+
+        let best = OfferRanker.rankOffers([cheap, trusted, near, suspended], customerBudgetRs: 1500, strategy: .bestOverall, serverOverrides: overrides)
+        XCTAssertEqual(best.count, 3)
+        XCTAssertFalse(best.contains(where: { $0.offer.id == "off-susp" }))
+        XCTAssertEqual(best.first?.offer.id, "off-top")
+        XCTAssertEqual(best.first?.ratingCount, 18)
+
+        let lowest = OfferRanker.rankOffers([cheap, trusted, near, suspended], customerBudgetRs: 1500, strategy: .lowestPrice, serverOverrides: overrides)
+        XCTAssertEqual(lowest.first?.offer.id, "off-cheap")
+
+        let nearest = OfferRanker.rankOffers([cheap, trusted, near, suspended], customerBudgetRs: 1500, strategy: .nearest, serverOverrides: overrides)
+        XCTAssertEqual(nearest.first?.offer.id, "off-near")
+
+        let prior = OfferRanker.rankOffers([cheap, trusted, near, suspended], customerBudgetRs: 1500, strategy: .priorTrusted, serverOverrides: overrides)
+        XCTAssertEqual(prior.first?.offer.id, "off-top")
+
+        let parsed = HomEaseConciergeService.shared.parseTurnJSON([
+            "success": true,
+            "conversation": ["id": "conv-sb-1", "active_draft": ["category_id": "electrical"]],
+            "assistant_message": ["id": "m-sb", "role": "assistant", "content": "Confirm Smart Booking"],
+            "pending_confirmation": [
+                "id": "conf-sb",
+                "conversation_id": "conv-sb-1",
+                "action_name": "enable_smart_booking",
+                "payload_hash": "hash-abc",
+                "target_job_id": "job-1",
+                "status": "pending",
+                "expires_at": "2099-01-01T00:00:00Z",
+                "payload": [
+                    "job_id": "job-1",
+                    "service_title": "Outlet repair",
+                    "max_price_rs": 1500,
+                    "min_rating": 4.5,
+                    "strategy": "best_overall",
+                    "max_wait_minutes": 30
+                ]
+            ],
+            "actions_enabled": true
+        ])
+        XCTAssertTrue(parsed.success)
+        XCTAssertEqual(parsed.pendingConfirmation?.actionType, .enableSmartBooking)
+        XCTAssertEqual(parsed.pendingConfirmation?.primaryAmountRs, 1500)
     }
 }
