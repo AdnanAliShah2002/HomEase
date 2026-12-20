@@ -54,6 +54,8 @@ class RealtimeChannel(
     private var lastEmittedLocation: ProviderLocation? = null
     private val emittedMessageIds = mutableSetOf<String>()
     @Volatile var isJoined: Boolean = false
+    @Volatile private var isUnsubscribed: Boolean = false
+    @Volatile private var reconnectAttempt: Int = 0
     private val pendingBroadcasts = java.util.concurrent.ConcurrentLinkedQueue<String>()
     var onHistoryRequest: ((String) -> Unit)? = null
 
@@ -75,6 +77,7 @@ class RealtimeChannel(
     }
 
     fun subscribe() {
+        isUnsubscribed = false
         val token = accessTokenProvider?.invoke()?.takeIf { it.isNotBlank() }
         val wsUrl = buildString {
             append(
@@ -94,6 +97,7 @@ class RealtimeChannel(
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                reconnectAttempt = 0
                 Log.d(TAG, "Realtime WebSocket opened for topic: $topic")
                 joinChannel(webSocket)
                 startHeartbeat(webSocket)
@@ -104,11 +108,17 @@ class RealtimeChannel(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.w(TAG, "Realtime WebSocket failure: ${t.message}. Reconnecting or relying on fallback...")
+                isJoined = false
+                heartbeatJob?.cancel()
+                Log.w(TAG, "Realtime WebSocket failure on $topic: ${t.message}")
+                scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                Log.d(TAG, "Realtime WebSocket closed: $reason ($code)")
+                isJoined = false
+                heartbeatJob?.cancel()
+                Log.d(TAG, "Realtime WebSocket closed on $topic: $reason ($code)")
+                if (code != 1000) scheduleReconnect()
             }
         })
 
@@ -120,9 +130,25 @@ class RealtimeChannel(
             filterVal.substringAfter("id=eq.").trim()
         } else ""
 
-        // Companion polling fallback for high reliability under all network/emulator environments
-        if (jobId.isNotBlank()) {
+        // Companion polling fallback strictly for message and provider_location streams
+        if (jobId.isNotBlank() && (activeFilter.table == "job_messages" || activeFilter.table == "provider_locations")) {
             startPollingFallback(jobId)
+        }
+    }
+
+    private fun scheduleReconnect() {
+        if (isUnsubscribed) return
+        val attempt = (++reconnectAttempt).coerceAtMost(5)
+        val delayMs = (1500L * (1 shl (attempt - 1))).coerceAtMost(20000L)
+        scope.launch {
+            delay(delayMs)
+            if (!isUnsubscribed && !isJoined) {
+                try {
+                    webSocket?.cancel()
+                } catch (_: Exception) {
+                }
+                subscribe()
+            }
         }
     }
 
@@ -252,13 +278,19 @@ class RealtimeChannel(
             val event = msg.optString("event", "")
 
             if (event == "phx_reply") {
-                isJoined = true
-                val ws = webSocket
-                if (ws != null) {
-                    while (!pendingBroadcasts.isEmpty()) {
-                        val b = pendingBroadcasts.poll() ?: break
-                        ws.send(b)
+                val replyStatus = msg.optJSONObject("payload")?.optString("status", "")
+                if (replyStatus.equals("ok", ignoreCase = true)) {
+                    isJoined = true
+                    val ws = webSocket
+                    if (ws != null) {
+                        while (!pendingBroadcasts.isEmpty()) {
+                            val b = pendingBroadcasts.poll() ?: break
+                            ws.send(b)
+                        }
                     }
+                } else {
+                    isJoined = false
+                    Log.w(TAG, "Realtime phx_reply non-ok on $topic: $text")
                 }
                 return
             }
@@ -335,7 +367,7 @@ class RealtimeChannel(
                     delay(3000L) // Poll every 3 seconds for messages
                     fetchAndEmitMessages(jobId)
                 }
-            } else {
+            } else if (activeFilter.table == "provider_locations") {
                 fetchAndEmitLocation(jobId)
                 while (isActive) {
                     delay(4000L) // Poll every 4 seconds for provider locations
@@ -388,6 +420,8 @@ class RealtimeChannel(
     }
 
     fun unsubscribe() {
+        isUnsubscribed = true
+        isJoined = false
         heartbeatJob?.cancel()
         pollingJob?.cancel()
         try {
@@ -407,7 +441,10 @@ class RealtimeChannel(
         } catch (_: Exception) {
         }
         webSocket = null
+        onUnsubscribed?.invoke(topic)
     }
+
+    internal var onUnsubscribed: ((String) -> Unit)? = null
 }
 
 class RealtimeClient(
@@ -430,7 +467,9 @@ class RealtimeClient(
                 getLatestLocationFallback = getLatestLocationFallback,
                 getLatestMessagesFallback = getLatestMessagesFallback,
                 accessTokenProvider = accessTokenProvider
-            )
+            ).apply {
+                onUnsubscribed = { t -> channels.remove(t) }
+            }
         }
     }
 }

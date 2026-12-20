@@ -421,7 +421,7 @@ fun RepairQuoteReviewScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (isUrdu) "معائنہ فیس" else "Inspection fee",
+                                    text = if (isUrdu) "پہلے سے طے شدہ معائنہ فیس (الگ)" else "Disclosed inspection fee (visit)",
                                     fontSize = 14.sp,
                                     color = ConciergeQuiet
                                 )
@@ -434,12 +434,12 @@ fun RepairQuoteReviewScreen(
                             }
                             Text(
                                 text = if (isUrdu) {
-                                    "معائنہ سمیت کل رقم · Rs ${NumberFormat.getInstance().format(authoritativeTotal)}"
+                                    "منظوری کے بعد مرمت کی قیمت Rs ${NumberFormat.getInstance().format(quotedAmount)} محفوظ ہو جائے گی۔"
                                 } else {
-                                    "Total including inspection · Rs ${NumberFormat.getInstance().format(authoritativeTotal)}"
+                                    "Approving confirms agreed repair price of Rs ${NumberFormat.getInstance().format(quotedAmount)} (separate from inspection fee)."
                                 },
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = ConciergePine
                             )
                         }
@@ -1168,6 +1168,15 @@ fun CustomerActiveJobCard(
                             height = 42.dp,
                             onClick = onStartCall
                         )
+                        if (job.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED")) {
+                            GlassButton(
+                                text = "",
+                                variant = GlassButtonVariant.DESTRUCTIVE,
+                                leadingIcon = Icons.Default.Close,
+                                height = 42.dp,
+                                onClick = onCancelClick
+                            )
+                        }
                     } else {
                         GlassButton(
                             text = Strings.get("view_progress", language),

@@ -154,6 +154,7 @@ class ProviderLocationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                getSharedPreferences("homease_location_prefs", MODE_PRIVATE).edit().clear().apply()
                 stopTracking()
                 stopSelf()
                 return START_NOT_STICKY
@@ -164,6 +165,14 @@ class ProviderLocationService : Service() {
                 destinationLat = if (intent.hasExtra(EXTRA_DEST_LAT)) intent.getDoubleExtra(EXTRA_DEST_LAT, 0.0) else null
                 destinationLng = if (intent.hasExtra(EXTRA_DEST_LNG)) intent.getDoubleExtra(EXTRA_DEST_LNG, 0.0) else null
                 isDemoMode = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEMO_MODE, false)
+
+                getSharedPreferences("homease_location_prefs", MODE_PRIVATE).edit().apply {
+                    putString("active_job_id", activeJobId)
+                    putString("active_provider_id", activeProviderId)
+                    if (destinationLat != null) putFloat("dest_lat", destinationLat!!.toFloat()) else remove("dest_lat")
+                    if (destinationLng != null) putFloat("dest_lng", destinationLng!!.toFloat()) else remove("dest_lng")
+                    apply()
+                }
                 hasLiveFix = false
                 _trackingState.value = LocationTrackingState.WAITING_FOR_GPS
 
@@ -176,6 +185,26 @@ class ProviderLocationService : Service() {
                     startRealLocationUpdates()
                 }
                 _isServiceRunning.value = true
+            }
+            null -> {
+                val prefs = getSharedPreferences("homease_location_prefs", MODE_PRIVATE)
+                val restoredJobId = prefs.getString("active_job_id", "").orEmpty()
+                val restoredProvId = prefs.getString("active_provider_id", "").orEmpty()
+                if (restoredJobId.isNotBlank()) {
+                    activeJobId = restoredJobId
+                    activeProviderId = restoredProvId
+                    destinationLat = if (prefs.contains("dest_lat")) prefs.getFloat("dest_lat", 0f).toDouble() else null
+                    destinationLng = if (prefs.contains("dest_lng")) prefs.getFloat("dest_lng", 0f).toDouble() else null
+                    hasLiveFix = false
+                    _trackingState.value = LocationTrackingState.WAITING_FOR_GPS
+                    startForegroundNotification()
+                    checkLastKnownLocation()
+                    startRealLocationUpdates()
+                    _isServiceRunning.value = true
+                } else {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
         return START_STICKY

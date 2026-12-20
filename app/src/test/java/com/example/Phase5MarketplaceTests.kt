@@ -607,4 +607,18 @@ class Phase5MarketplaceTests {
         )
         assertTrue(exhausted.contains("Too many incorrect attempts"))
     }
+
+    @Test
+    fun `provider onboarding validation enforces cnic dob and mobile wallet`() {
+        assertEquals("61101-1234567-1", com.example.ui.screens.formatPakistaniCnic("6110112345671"))
+        assertTrue(com.example.ui.screens.isValidPakistaniCnic("61101-1234567-1"))
+        assertFalse(com.example.ui.screens.isValidPakistaniCnic("61101-123456"))
+
+        assertTrue(com.example.ui.screens.isAdultDateOfBirth("1995-05-15"))
+        assertFalse(com.example.ui.screens.isAdultDateOfBirth("2015-05-15"))
+
+        assertTrue(com.example.ui.screens.isValidMobileWalletNumber("03001234567"))
+        assertTrue(com.example.ui.screens.isValidMobileWalletNumber("+923001234567"))
+        assertFalse(com.example.ui.screens.isValidMobileWalletNumber("12345"))
+    }
 }

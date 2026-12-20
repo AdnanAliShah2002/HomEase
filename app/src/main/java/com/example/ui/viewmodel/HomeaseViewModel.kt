@@ -210,6 +210,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val _providerActionNotice = MutableStateFlow<String?>(null)
     val providerActionNotice: StateFlow<String?> = _providerActionNotice.asStateFlow()
 
+    private val _providerRejectionReason = MutableStateFlow<String?>(null)
+    val providerRejectionReason: StateFlow<String?> = _providerRejectionReason.asStateFlow()
+
+    private val _isProviderResubmission = MutableStateFlow(false)
+    val isProviderResubmission: StateFlow<Boolean> = _isProviderResubmission.asStateFlow()
+
+    private val _dispatchedEligibleProviders = MutableStateFlow<Int?>(null)
+    val dispatchedEligibleProviders: StateFlow<Int?> = _dispatchedEligibleProviders.asStateFlow()
+
+    private val _providerSubmittedOffers = MutableStateFlow<Map<String, JobOfferEntity>>(emptyMap())
+    val providerSubmittedOffers: StateFlow<Map<String, JobOfferEntity>> = _providerSubmittedOffers.asStateFlow()
+
     fun clearProviderActionNotice() {
         _providerActionNotice.value = null
     }
@@ -382,6 +394,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun isJobEligibleForProvider(job: ServiceRequestEntity, user: UserEntity): Boolean {
+        val statusUpper = user.status.uppercase()
+        if (statusUpper != "APPROVED" && statusUpper != "ACTIVE") {
+            return false
+        }
+
         // Never show a provider their own customer request
         val provDigits = user.phone.filter { it.isDigit() }
         val custDigits = job.customerPhone.filter { it.isDigit() }
@@ -776,17 +793,22 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     val remoteProvider = supabaseClient.getProviderOwnProfile(supabaseSession.userId).getOrNull()
                         ?: supabaseClient.getProviderByPhone(savedPhone).getOrNull()
                     val remoteStatus = remoteProvider?.optString("status", "pending")?.uppercase() ?: "PENDING"
+                    _providerRejectionReason.value = remoteProvider?.optString("rejection_reason", "")
+                        ?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                     val defaultUser = UserEntity(
                         phone = savedPhone,
                         role = "PROVIDER",
                         name = remoteProvider?.optString("full_name")?.takeIf { it.isNotBlank() && it != "null" } ?: "Service Provider",
                         cityArea = remoteProvider?.optString("city_area")?.takeIf { it.isNotBlank() && it != "null" } ?: "",
-                        status = remoteStatus
+                        status = remoteStatus,
+                        isOnline = remoteProvider?.optBoolean("is_online", false) == true &&
+                                (remoteStatus == "APPROVED" || remoteStatus == "ACTIVE")
                     )
                     repository.saveUser(defaultUser)
                     _currentUser.value = defaultUser
                 } else {
-                    val remoteUser = supabaseClient.getUserProfile(savedPhone).getOrNull()
+                    val remoteUser = supabaseClient.getUserProfile(supabaseSession.userId).getOrNull()
+                        ?: supabaseClient.getUserByPhone(savedPhone).getOrNull()
                     val defaultUser = UserEntity(
                         phone = savedPhone,
                         role = "CUSTOMER",
@@ -798,16 +820,57 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     _currentUser.value = defaultUser
                 }
 
-                _currentDestination.value = if (savedRole == UserRole.PROVIDER) {
-                    watchProviderJobsAndOffers(savedPhone)
-                    // Resume open-jobs Realtime listener so new job pings arrive instantly
-                    val wasOnline = user?.isOnline ?: true
-                    if (wasOnline) {
-                        toggleProviderOnline(true)
+                // Hydrate latest remote customer/provider jobs & ratings on app restart
+                launch {
+                    try {
+                        if (savedRole == UserRole.CUSTOMER) {
+                            val remoteCustJobs = supabaseClient.getCustomerJobs(supabaseSession.userId).getOrNull().orEmpty()
+                            for (jObj in remoteCustJobs) {
+                                val entity = jsonToServiceRequestEntity(jObj)
+                                val localId = repository.syncRemoteJob(entity)
+                                if (entity.status == "SEARCHING" && _activeLiveRequest.value == null) {
+                                    val savedReq = entity.copy(id = localId)
+                                    _activeLiveRequest.value = savedReq
+                                    val rId = savedReq.remoteId
+                                    if (!rId.isNullOrBlank()) {
+                                        watchCustomerJobAccepted(rId, localId)
+                                        startWatchingOffersForJob(rId, localId)
+                                    }
+                                }
+                            }
+                        } else {
+                            val remoteProvJobs = supabaseClient.getProviderAssignedJobs(supabaseSession.userId).getOrNull().orEmpty()
+                            for (jObj in remoteProvJobs) {
+                                val entity = jsonToServiceRequestEntity(jObj)
+                                val localId = repository.syncRemoteJob(entity)
+                                if (entity.status == "ON_THE_WAY" && !entity.remoteId.isNullOrBlank()) {
+                                    ProviderLocationService.start(
+                                        context = getApplication(),
+                                        jobId = entity.remoteId,
+                                        providerId = supabaseSession.userId,
+                                        destLat = entity.lat,
+                                        destLng = entity.lng
+                                    )
+                                }
+                                handleJobWonOnProviderSide(jObj.apply { put("_local_id_hint", localId) })
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                if (_currentDestination.value == AppNavDestination.SPLASH) {
+                    _currentDestination.value = if (savedRole == UserRole.PROVIDER) {
+                        watchProviderJobsAndOffers(savedPhone)
+                        val latestUser = _currentUser.value ?: user
+                        val isApproved = latestUser?.status?.uppercase() in setOf("APPROVED", "ACTIVE")
+                        val wasOnline = (latestUser?.isOnline ?: false) && isApproved
+                        if (wasOnline) {
+                            toggleProviderOnline(true)
+                        }
+                        AppNavDestination.PROVIDER_HOME
+                    } else {
+                        AppNavDestination.CUSTOMER_HOME
                     }
-                    AppNavDestination.PROVIDER_HOME
-                } else {
-                    AppNavDestination.CUSTOMER_HOME
                 }
             } else {
                 _currentDestination.value = AppNavDestination.LANGUAGE_SELECT
@@ -1019,6 +1082,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                         val remoteRadiusKm = remoteProviderProfile?.optInt("service_radius_km", 0)?.takeIf { it > 0 }
                             ?: localUser?.serviceRadiusKm?.takeIf { it > 0 } ?: 15
                         val liveGps = LocationHelper.getRawLocation(getApplication())
+                        val isApproved = currentStatus == "APPROVED" || currentStatus == "ACTIVE"
+                        val remoteOnline = remoteProviderProfile?.optBoolean("is_online", false) == true && isApproved
+                        _providerRejectionReason.value = remoteProviderProfile.optClean("rejection_reason")
+                        _isProviderResubmission.value = false
 
                         val user = (localUser ?: UserEntity(
                             phone = phone,
@@ -1028,6 +1095,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                             status = currentStatus
                         )).copy(
                             status = currentStatus,
+                            profilePhotoUri = remoteProviderProfile.optClean("profile_photo_url") ?: localUser?.profilePhotoUri,
+                            cnicFrontUri = remoteProviderProfile.optClean("cnic_front_url") ?: localUser?.cnicFrontUri,
+                            cnicBackUri = remoteProviderProfile.optClean("cnic_back_url") ?: localUser?.cnicBackUri,
+                            dateOfBirth = remoteProviderProfile.optClean("date_of_birth") ?: localUser?.dateOfBirth.orEmpty(),
+                            homeAddress = remoteProviderProfile.optClean("home_address") ?: localUser?.homeAddress.orEmpty(),
+                            businessPhotoUri = remoteProviderProfile.optClean("business_photo_url") ?: localUser?.businessPhotoUri,
+                            referenceName = remoteProviderProfile.optClean("reference_name") ?: localUser?.referenceName.orEmpty(),
+                            referencePhone = remoteProviderProfile.optClean("reference_phone") ?: localUser?.referencePhone.orEmpty(),
+                            payoutMethod = remoteProviderProfile.optClean("payout_method") ?: localUser?.payoutMethod ?: "Cash",
+                            payoutAccountNumber = remoteProviderProfile.optClean("payout_account_number") ?: localUser?.payoutAccountNumber.orEmpty(),
+                            avgRating = remoteProviderProfile?.optDouble("avg_rating", localUser?.avgRating ?: 0.0) ?: (localUser?.avgRating ?: 0.0),
+                            totalJobs = remoteProviderProfile?.optInt("total_jobs", localUser?.totalJobs ?: 0) ?: (localUser?.totalJobs ?: 0),
                             bio = remoteBio,
                             yearsExperience = remoteExp,
                             categoriesCsv = remoteCategories,
@@ -1035,7 +1114,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                             cnicNumber = remoteCnic,
                             cityArea = remoteCity,
                             serviceRadiusKm = remoteRadiusKm,
-                            isOnline = true,
+                            isOnline = remoteOnline,
                             lat = liveGps?.latitude ?: localUser?.lat,
                             lng = liveGps?.longitude ?: localUser?.lng
                         )
@@ -1046,7 +1125,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                         _activeRole.value = UserRole.PROVIDER
                         fetchFcmTokenAndRegister()
                         watchProviderJobsAndOffers(user.phone)
-                        toggleProviderOnline(true)
+                        if (isApproved && remoteOnline) {
+                            toggleProviderOnline(true)
+                        }
                         _currentDestination.value = AppNavDestination.PROVIDER_HOME
                     } else {
                         // Incomplete or new provider: route to Provider Registration screen
@@ -1116,16 +1197,28 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openEditRejectedProviderApplication() {
+        _providerRegistrationError.value = null
+        _isProviderResubmission.value = true
+        _currentDestination.value = AppNavDestination.PROVIDER_REGISTRATION
+    }
+
     fun completeProviderRegistration(user: UserEntity, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _providerRegistrationLoading.value = true
             _providerRegistrationError.value = null
 
-            val pendingUser = user.copy(status = "PENDING")
-            val result = providerRemoteService.submitProviderRegistration(pendingUser)
+            val pendingUser = user.copy(status = "PENDING", isOnline = false)
+            val result = if (_isProviderResubmission.value) {
+                providerRemoteService.resubmitProviderApplication(pendingUser)
+            } else {
+                providerRemoteService.submitProviderRegistration(pendingUser)
+            }
 
             _providerRegistrationLoading.value = false
             if (result.isSuccess) {
+                _providerRejectionReason.value = null
+                _isProviderResubmission.value = false
                 repository.saveUser(pendingUser)
                 sessionManager.saveSession(pendingUser.phone, "PROVIDER")
                 _currentUser.value = pendingUser
@@ -1230,9 +1323,15 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     fun logout() {
         val tokenSnapshot = _fcmToken.value
         val jwtSnapshot = supabaseClient.getSession()?.accessToken
+        val wasProvider = _activeRole.value == UserRole.PROVIDER
         authAttemptSeq.incrementAndGet()
         lastOtpSentEpochMs = 0L
         ProviderLocationService.stop(getApplication())
+        if (wasProvider && !jwtSnapshot.isNullOrBlank()) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching { supabaseClient.updateProviderPresence(isOnline = false) }
+            }
+        }
         unregisterActiveDeviceTokenAsync(tokenSnapshot, jwtSnapshot)
         supabaseClient.acknowledgeSessionExpired()
         firebasePhoneAuthService.signOut()
@@ -1292,6 +1391,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _initialAiIntakeResult.value = prefilledAiResult
         _activeLiveRequest.value = null
         _incomingOffers.value = emptyList()
+        _dispatchedEligibleProviders.value = null
         _currentDestination.value = AppNavDestination.CUSTOMER_REQUEST_FLOW
     }
 
@@ -1392,7 +1492,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     fun openJobChat(job: ServiceRequestEntity) {
         _activeChatJob.value = job
         _currentDestination.value = AppNavDestination.JOB_CHAT
-        val currentUserId = _currentUser.value?.phone ?: _currentPhoneNumber.value
+        val currentUserId = supabaseClient.getSession()?.userId ?: (_currentUser.value?.phone ?: _currentPhoneNumber.value)
         val canonicalJobId = job.remoteId ?: job.id.toString()
         watchCallSignals(canonicalJobId)
         viewModelScope.launch {
@@ -1854,7 +1954,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun sendJobMessage(jobId: String, text: String) {
         if (text.isBlank()) return
-        val currentUserId = _currentUser.value?.phone ?: _currentPhoneNumber.value
+        val currentUserId = supabaseClient.getSession()?.userId ?: (_currentUser.value?.phone ?: _currentPhoneNumber.value)
         val senderType = if (_activeRole.value == UserRole.PROVIDER) "provider" else "customer"
         val tempId = UUID.randomUUID().toString()
         val nowMs = System.currentTimeMillis()
@@ -1893,7 +1993,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun markMessagesAsRead(jobId: String) {
-        val currentUserId = _currentUser.value?.phone ?: _currentPhoneNumber.value
+        val currentUserId = supabaseClient.getSession()?.userId ?: (_currentUser.value?.phone ?: _currentPhoneNumber.value)
         viewModelScope.launch {
             repository.markMessagesAsRead(jobId, currentUserId)
             supabaseClient.markMessagesAsRead(jobId, currentUserId)
@@ -2011,6 +2111,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         val priorServiceContext = obj.optCleanString("prior_service_context")
         val distanceKm = if (obj.has("distance_km") && !obj.isNull("distance_km")) obj.optDouble("distance_km").takeIf { !it.isNaN() } else null
         val proximitySource = obj.optCleanString("proximity_source")
+        val ratingGiven = if (obj.has("rating_given") && !obj.isNull("rating_given")) obj.optInt("rating_given").takeIf { it in 1..5 } else null
+        val ratingComment = obj.optCleanString("rating_comment")
 
         return ServiceRequestEntity(
             id = 0,
@@ -2034,6 +2136,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             cancelledBy = cancelledBy,
             cancellationReason = cancellationReason,
             cancelledAt = cancelledAt,
+            ratingGiven = ratingGiven,
+            ratingComment = ratingComment,
             bookingType = bookingType,
             diagnosticFeeRs = diagnosticFeeRs,
             quotedRepairPriceRs = quotedRepairPriceRs,
@@ -2108,6 +2212,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         val dispatchMode = (obj.optCleanString("dispatch_mode") ?: "compare_offers").lowercase()
         val isSafetySensitive = obj.optBoolean("is_safety_sensitive", false)
         val isRecurringHint = obj.optBoolean("is_recurring_hint", false)
+        val approxLat = if (obj.has("approx_lat") && !obj.isNull("approx_lat")) obj.optDouble("approx_lat").takeIf { !it.isNaN() } else null
+        val approxLng = if (obj.has("approx_lng") && !obj.isNull("approx_lng")) obj.optDouble("approx_lng").takeIf { !it.isNaN() } else null
+        val distKm = if (obj.has("distance_km") && !obj.isNull("distance_km")) obj.optDouble("distance_km").takeIf { !it.isNaN() } else null
+        val proxSource = obj.optCleanString("proximity_source") ?: if (approxLat != null && approxLng != null) "approx" else null
 
         return ServiceRequestEntity(
             id = 0,
@@ -2123,6 +2231,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             customerAskingPrice = budgetRs,
             status = "SEARCHING",
             remoteId = jobId,
+            lat = approxLat,
+            lng = approxLng,
             bookingType = bookingType,
             diagnosticFeeRs = diagnosticFeeRs,
             urgencyLevel = urgencyLevel,
@@ -2133,7 +2243,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             preferredTimeWindow = preferredTimeWindow,
             scheduleFlexibility = scheduleFlexibility,
             isSafetySensitive = isSafetySensitive,
-            priorServiceContext = if (isRecurringHint) "Repeat visit on equipment (full history unlocked upon assignment)" else null
+            priorServiceContext = if (isRecurringHint) "Repeat visit on equipment (full history unlocked upon assignment)" else null,
+            distanceKm = distKm,
+            proximitySource = proxSource
         )
     }
 
@@ -2143,6 +2255,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isSubmittingRequest.value = true
             _requestSubmissionError.value = null
+            _dispatchedEligibleProviders.value = null
 
             val (resolvedPriorId, resolvedPriorContext, resolvedAsset) =
                 resolvePriorHistoryForSubmission(request, customerRequests.value)
@@ -2223,9 +2336,53 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                         put("dispatch_mode", request.dispatchMode)
                         put("status", "searching")
                     }
-                    supabaseClient.dispatchNotificationEvent("INSERT", "jobs", jobJson)
+                    val dispatchRes = supabaseClient.dispatchNotificationEvent("INSERT", "jobs", jobJson)
+                    dispatchRes.getOrNull()?.let { res ->
+                        _dispatchedEligibleProviders.value = res.eligibleProviders
+                    }
                 } catch (_: Exception) {}
             }
+        }
+    }
+
+    fun rejectCustomerOffer(offer: JobOfferEntity) {
+        val remoteOfferId = offer.remoteOfferId ?: return
+        viewModelScope.launch {
+            _requestSubmissionError.value = null
+            val res = supabaseClient.rejectJobOffer(remoteOfferId)
+            if (res.isFailure) {
+                _requestSubmissionError.value = formatActionError(
+                    actionPrefix = "Could not decline offer",
+                    throwable = res.exceptionOrNull(),
+                    defaultMessage = "Failed to decline offer"
+                )
+                return@launch
+            }
+            repository.syncRemoteOffer(offer.copy(status = "rejected", version = offer.version + 1))
+        }
+    }
+
+    fun withdrawProviderOffer(offer: JobOfferEntity) {
+        val remoteOfferId = offer.remoteOfferId ?: return
+        viewModelScope.launch {
+            _isProviderActionLoading.value = true
+            _providerActionError.value = null
+            val res = supabaseClient.withdrawJobOffer(remoteOfferId)
+            _isProviderActionLoading.value = false
+            if (res.isFailure) {
+                _providerActionError.value = formatActionError(
+                    actionPrefix = "Could not withdraw offer",
+                    throwable = res.exceptionOrNull(),
+                    defaultMessage = "Failed to withdraw offer"
+                )
+                return@launch
+            }
+            repository.syncRemoteOffer(offer.copy(status = "withdrawn", version = offer.version + 1))
+            val updatedMap = _providerSubmittedOffers.value.toMutableMap()
+            val remoteJobKey = updatedMap.entries.firstOrNull { it.value.remoteOfferId == remoteOfferId }?.key
+            if (remoteJobKey != null) updatedMap.remove(remoteJobKey)
+            _providerSubmittedOffers.value = updatedMap
+            _providerActionNotice.value = "Offer withdrawn."
         }
     }
 
@@ -2610,6 +2767,25 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun reportCustomerIssue(jobId: Long, category: String, description: String) {
         viewModelScope.launch {
+            if (jobId <= 0L) {
+                val user = _currentUser.value
+                val role = if (_activeRole.value == UserRole.PROVIDER) "provider" else "customer"
+                val reportRes = supabaseClient.submitGeneralIssueReport(
+                    reporterRole = role,
+                    category = category,
+                    description = description,
+                    reporterName = user?.name.orEmpty(),
+                    reporterPhone = user?.phone ?: _currentPhoneNumber.value
+                )
+                if (reportRes.isFailure) {
+                    _requestSubmissionError.value = formatActionError(
+                        "Could not submit support report",
+                        reportRes.exceptionOrNull(),
+                        "Server rejected issue report"
+                    )
+                }
+                return@launch
+            }
             val localJob = repository.getRequestById(jobId) ?: return@launch
             val remoteId = localJob.remoteId ?: return@launch
             val role = if (_activeRole.value == UserRole.PROVIDER) "provider" else "customer"
@@ -3097,17 +3273,30 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     fun toggleProviderOnline(isOnline: Boolean) {
         viewModelScope.launch {
             val phone = _currentPhoneNumber.value
+            val latestUser = _currentUser.value ?: repository.getUser(phone)
+            val statusUpper = latestUser?.status?.uppercase() ?: "PENDING"
+            if (isOnline && statusUpper != "APPROVED" && statusUpper != "ACTIVE") {
+                _providerActionError.value = "Only approved providers can go online."
+                repository.setProviderOnline(phone, false)
+                _currentUser.value = _currentUser.value?.copy(isOnline = false)
+                return@launch
+            }
+
             repository.setProviderOnline(phone, isOnline)
             _currentUser.value = _currentUser.value?.copy(isOnline = isOnline)
 
             // Update is_online & timestamped GPS presence in Supabase service_providers table
-            val latestUser = _currentUser.value ?: repository.getUser(phone)
-            supabaseClient.updateProviderPresence(
+            val presenceRes = supabaseClient.updateProviderPresence(
                 isOnline = isOnline,
                 lat = latestUser?.lat,
                 lng = latestUser?.lng
             )
-            supabaseClient.updateProviderOnlineStatus(phone, isOnline)
+            if (isOnline && presenceRes.isFailure) {
+                repository.setProviderOnline(phone, false)
+                _currentUser.value = _currentUser.value?.copy(isOnline = false)
+                _providerActionError.value = presenceRes.exceptionOrNull()?.message ?: "Could not go online"
+                return@launch
+            }
 
             // Sync genuine FCM token (if available) and online status; Realtime + polling stay active regardless
             val token = _fcmToken.value
@@ -3193,8 +3382,21 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                             if (jobsResult.isSuccess) {
                                 val jobList = jobsResult.getOrThrow()
                                 val openRemoteIds = jobList.mapNotNull { it.optString("id").takeIf { id -> id.isNotBlank() } }
-                                if (openRemoteIds.isNotEmpty()) {
-                                    repository.reconcileOpenJobs(openRemoteIds)
+                                repository.reconcileOpenJobs(openRemoteIds)
+
+                                // Refresh provider's own pending/rejected offers so revise & withdraw stay accurate
+                                val providerUid = supabaseClient.getSession()?.userId
+                                if (!providerUid.isNullOrBlank()) {
+                                    val myOffers = supabaseClient.getProviderSubmittedOffers(providerUid).getOrNull().orEmpty()
+                                    val offerMap = mutableMapOf<String, JobOfferEntity>()
+                                    for (oJson in myOffers) {
+                                        val jid = oJson.optString("job_id")
+                                        val st = oJson.optString("status", "").lowercase()
+                                        if (jid.isNotBlank() && st == "pending") {
+                                            offerMap[jid] = jsonToJobOfferEntity(oJson, 0L)
+                                        }
+                                    }
+                                    _providerSubmittedOffers.value = offerMap
                                 }
 
                                 for (jobObj in jobList) {
@@ -3246,14 +3448,24 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 val profile = result.getOrNull()
                 if (profile != null) {
                     val remoteStatus = profile.optString("status", "pending").uppercase()
-                    val updated = current.copy(status = remoteStatus)
+                    val remoteRejection = profile.optString("rejection_reason", "")
+                        .takeIf { it.isNotBlank() && !it.equals("null", true) }
+                    _providerRejectionReason.value = remoteRejection
+                    val updated = current.copy(
+                        status = remoteStatus,
+                        isOnline = if (remoteStatus == "APPROVED" || remoteStatus == "ACTIVE") current.isOnline else false
+                    )
                     repository.saveUser(updated)
                     _currentUser.value = updated
 
                     if (remoteStatus == "APPROVED" || remoteStatus == "ACTIVE") {
                         _statusCheckMessage.value = "Your application has been approved by admin!"
                     } else if (remoteStatus == "REJECTED") {
-                        _statusCheckMessage.value = "Application was not approved by admin."
+                        _statusCheckMessage.value = remoteRejection?.let { "Application rejected: $it" }
+                            ?: "Application was not approved by admin."
+                    } else if (remoteStatus == "SUSPENDED") {
+                        _statusCheckMessage.value = remoteRejection?.let { "Account suspended: $it" }
+                            ?: "Provider account is currently suspended."
                     } else {
                         _statusCheckMessage.value = "Status: Under review by admin."
                     }

@@ -162,7 +162,6 @@ fun HowDidItGoDialog(
             onSubmit = { category, description ->
                 onReportIssue(category, description)
                 showIssueDialog = false
-                onDismiss()
             },
             onDismiss = { showIssueDialog = false }
         )
@@ -388,19 +387,6 @@ fun HowDidItGoDialog(
                                 color = TextSlateMuted
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Simulate 48h Auto-Complete",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = DeepIndigo,
-                            modifier = Modifier
-                                .clickable {
-                                    onAutoCompleteWithoutRating()
-                                    onDismiss()
-                                }
-                                .padding(4.dp)
-                        )
                     }
                 }
             }
@@ -616,19 +602,32 @@ fun JobDetailDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val badgeBg = when (job.status.uppercase()) {
+                        "COMPLETED" -> StatusGreenContainer
+                        "CANCELLED" -> Color(0xFFFEE2E2)
+                        else -> StatusYellowContainer
+                    }
+                    val badgeLabel = when (job.status.uppercase()) {
+                        "COMPLETED" -> Strings.get("status_completed", language)
+                        "CANCELLED" -> Strings.get("status_cancelled", language)
+                        else -> Strings.get("status_awaiting_rating", language)
+                    }
+                    val badgeFg = when (job.status.uppercase()) {
+                        "COMPLETED" -> Color(0xFF065F46)
+                        "CANCELLED" -> Color(0xFFB91C1C)
+                        else -> Color(0xFF92400E)
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (job.status == "COMPLETED") StatusGreenContainer else StatusYellowContainer
-                            )
+                            .background(badgeBg)
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = if (job.status == "COMPLETED") Strings.get("status_completed", language) else Strings.get("status_awaiting_rating", language),
+                            text = badgeLabel,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (job.status == "COMPLETED") Color(0xFF065F46) else Color(0xFF92400E)
+                            color = badgeFg
                         )
                     }
 

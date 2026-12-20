@@ -97,7 +97,7 @@ class HomeaseRepository(private val database: AppDatabase) {
         requestDao.getRequestByRemoteId(remoteId)
 
     suspend fun reconcileOpenJobs(openRemoteIds: List<String>) {
-        requestDao.clearObsoleteSearchingJobs(openRemoteIds)
+        requestDao.clearObsoleteSearchingJobs(if (openRemoteIds.isEmpty()) listOf("__none__") else openRemoteIds)
     }
 
     suspend fun syncRemoteJob(job: ServiceRequestEntity): Long {
@@ -153,7 +153,7 @@ class HomeaseRepository(private val database: AppDatabase) {
             val existing = offerDao.getOfferByRemoteOfferId(remoteOfferId)
             if (existing != null) {
                 val updated = offer.copy(id = existing.id)
-                offerDao.updateOfferStatus(existing.id, offer.status)
+                offerDao.insertOffer(updated)
                 return existing.id
             }
         }

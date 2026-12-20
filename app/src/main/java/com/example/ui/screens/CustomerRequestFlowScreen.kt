@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -130,6 +131,7 @@ fun CustomerRequestFlowScreen(
     language: AppLanguage,
     activeLiveRequest: ServiceRequestEntity?,
     incomingOffers: List<JobOfferEntity>,
+    dispatchedEligibleProviders: Int? = null,
     isSubmitting: Boolean = false,
     submissionError: String? = null,
     initialProblemDraft: String = "",
@@ -140,6 +142,7 @@ fun CustomerRequestFlowScreen(
     onBack: () -> Unit,
     onSubmitRequest: (ServiceRequestEntity) -> Unit,
     onSelectOffer: (JobOfferEntity) -> Unit,
+    onRejectOffer: (JobOfferEntity) -> Unit = {},
     onDoneViewingConfirmed: () -> Unit,
     onOpenLiveTracking: (ServiceRequestEntity) -> Unit = {},
     onOpenChat: (ServiceRequestEntity) -> Unit = {},
@@ -161,11 +164,13 @@ fun CustomerRequestFlowScreen(
             FindingProvidersView(
                 request = activeLiveRequest,
                 offers = incomingOffers,
+                eligibleProvidersCount = dispatchedEligibleProviders,
                 language = language,
                 submissionError = submissionError,
                 onDismissError = onDismissError,
                 onBack = onBack,
                 onSelectOffer = onSelectOffer,
+                onRejectOffer = onRejectOffer,
                 onCancelRequest = { reason -> onCancelRequest?.invoke(activeLiveRequest, reason) }
             )
         }
@@ -239,7 +244,9 @@ fun CustomerRequestFlowScreen(
     var assetNameInput by remember {
         mutableStateOf(initialAssetDraft.ifBlank { initialAiIntakeResult?.assetName.orEmpty() })
     }
-    var dispatchMode by remember { mutableStateOf("compare_offers") }
+    var dispatchMode by remember(selectedBookingType) {
+        mutableStateOf(if (selectedBookingType == "instant") "fastest_available" else "compare_offers")
+    }
 
     var activeCityArea by remember { mutableStateOf(cityArea) }
     var addressInput by remember { mutableStateOf(savedAddress) }
@@ -283,9 +290,7 @@ fun CustomerRequestFlowScreen(
     }
 
     val isDiagnostic = selectedBookingType == "diagnostic"
-    val inspectionFee = if (isDiagnostic && currentCat.defaultDiagnosticFeeRs > 0) {
-        currentCat.defaultDiagnosticFeeRs
-    } else 400
+    val inspectionFee = currentCat.defaultDiagnosticFeeRs.takeIf { it > 0 } ?: 300
     val parsedOffer = (budgetInput.toIntOrNull() ?: suggestedMidpoint).coerceIn(100, 100000)
 
     CompositionLocalProvider(LocalLayoutDirection provides if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -785,6 +790,8 @@ fun CustomerRequestFlowScreen(
                                             .background(if (selected) ConciergePine else ConciergeTint)
                                             .clickable {
                                                 selectedCatId = cat.id
+                                                selectedBookingType = cat.defaultBookingType.wireValue
+                                                dispatchMode = if (cat.defaultBookingType.wireValue == "instant") "fastest_available" else "compare_offers"
                                                 selectedServiceDetail = cat.popularServices.firstOrNull()
                                                     ?: Strings.get(cat.nameKey, language)
                                             }
@@ -1023,6 +1030,57 @@ fun CustomerRequestFlowScreen(
                 }
 
                 // ================================================================
+                // Booking Model Selector (Instant / Diagnostic / Custom Quote)
+                // ================================================================
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isUrdu) "بکنگ کا انداز" else "Booking type",
+                        fontFamily = uiFont,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeInk
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            Triple("instant", if (isUrdu) "فوری" else "Instant", "Fixed-scope"),
+                            Triple("diagnostic", if (isUrdu) "معائنہ" else "Diagnostic", "Inspect + Quote"),
+                            Triple("custom_quote", if (isUrdu) "بولی" else "Custom Bid", "Negotiate")
+                        ).forEach { (typeKey, label, sub) ->
+                            val selected = selectedBookingType == typeKey
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) ConciergePineSoft else ConciergeCard,
+                                border = BorderStroke(1.dp, if (selected) ConciergePine else ConciergeHairline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("booking_type_$typeKey")
+                                    .clickable {
+                                        selectedBookingType = typeKey
+                                        dispatchMode = if (typeKey == "instant") "fastest_available" else "compare_offers"
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) ConciergePine else ConciergeInk
+                                    )
+                                    Text(
+                                        text = sub,
+                                        fontSize = 11.sp,
+                                        color = ConciergeQuiet
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ================================================================
                 // Transparent Fee / Pricing Explanation
                 // ================================================================
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1221,11 +1279,13 @@ private fun PlanSummaryRow(
 fun FindingProvidersView(
     request: ServiceRequestEntity,
     offers: List<JobOfferEntity>,
+    eligibleProvidersCount: Int? = null,
     language: AppLanguage,
     submissionError: String? = null,
     onDismissError: () -> Unit = {},
     onBack: () -> Unit,
     onSelectOffer: (JobOfferEntity) -> Unit,
+    onRejectOffer: (JobOfferEntity) -> Unit = {},
     onCancelRequest: ((reason: String) -> Unit)? = null
 ) {
     var showCancelDialog by remember { mutableStateOf(false) }
@@ -1424,31 +1484,48 @@ fun FindingProvidersView(
                     ProviderOfferCard(
                         ranked = ranked,
                         language = language,
-                        onSelect = { onSelectOffer(ranked.offer) }
+                        onSelect = { onSelectOffer(ranked.offer) },
+                        onDecline = { onRejectOffer(ranked.offer) }
                     )
                 }
             } else {
+                val noNearbyPros = eligibleProvidersCount == 0
                 item {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(ConciergeTint)
+                            .background(if (noNearbyPros) Color(0xFFFFFBEB) else ConciergeTint)
+                            .border(
+                                1.dp,
+                                if (noNearbyPros) Color(0xFFFDE68A) else ConciergeHairline,
+                                RoundedCornerShape(16.dp)
+                            )
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (isUrdu) "ابھی تک کوئی پیشکش موصول نہیں ہوئی" else "Waiting for eligible technicians",
+                            text = when {
+                                noNearbyPros && isUrdu -> "اس وقت قریب کوئی دستیاب ماہر آن لائن نہیں"
+                                noNearbyPros -> "No online specialists in your radius right now"
+                                isUrdu -> "ابھی تک کوئی پیشکش موصول نہیں ہوئی"
+                                else -> "Waiting for eligible technicians"
+                            },
                             fontFamily = uiFont,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = ConciergeInk
                         )
                         Text(
-                            text = if (isUrdu) {
-                                "آپ کے علاقے کے تصدیق شدہ ماہرین کو اطلاع دی گئی ہے۔ اگر جلد جواب نہ آئے تو آپ درخواست منسوخ کر کے بجٹ یا وقت تبدیل کر سکتے ہیں۔"
-                            } else {
-                                "Only approved technicians within range are notified. If no proposal arrives shortly, you can cancel and adjust your budget or timing."
+                            text = when {
+                                noNearbyPros && isUrdu ->
+                                    "آپ کے علاقے اور وقت کے مطابق فی الحال کوئی منظور شدہ ماہر آن لائن نہیں ملا۔ درخواست کھلی رہے گی یا آپ منسوخ کر کے وقت/بجٹ تبدیل کر سکتے ہیں۔"
+                                noNearbyPros ->
+                                    "0 approved online technicians currently match your category, area/radius, and time window. Your request stays open if one comes online, or you can cancel to adjust schedule/budget."
+                                isUrdu ->
+                                    "آپ کے علاقے کے تصدیق شدہ ماہرین کو اطلاع دی گئی ہے۔ اگر جلد جواب نہ آئے تو آپ درخواست منسوخ کر کے بجٹ یا وقت تبدیل کر سکتے ہیں۔"
+                                else ->
+                                    "Only approved technicians within range are notified. If no proposal arrives shortly, you can cancel and adjust your budget or timing."
                             },
                             fontFamily = uiFont,
                             fontSize = 12.5.sp,
@@ -1494,7 +1571,8 @@ private fun MatchingMilestoneRow(
 fun ProviderOfferCard(
     ranked: RankedOffer,
     language: AppLanguage,
-    onSelect: () -> Unit
+    onSelect: () -> Unit,
+    onDecline: () -> Unit = {}
 ) {
     val offer = ranked.offer
     val isUrgentOrRec = ranked.isRecommended
@@ -1603,11 +1681,32 @@ fun ProviderOfferCard(
                 Text(text = offer.offerNote, fontSize = 13.sp, color = ConciergeQuiet)
             }
 
-            PrimaryCtaButton(
-                text = if (language == AppLanguage.URDU) "اس ماہر کو منتخب کریں" else "Confirm ${offer.providerName.split(" ").first()} · Rs $displayPrice",
-                onClick = onSelect,
-                testTag = "accept_offer_btn_${offer.id}"
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onDecline,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ConciergeHairline),
+                    modifier = Modifier.height(50.dp)
+                ) {
+                    Text(
+                        text = if (language == AppLanguage.URDU) "مسترد" else "Decline",
+                        color = MadderClay,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    PrimaryCtaButton(
+                        text = if (language == AppLanguage.URDU) "اس ماہر کو منتخب کریں" else "Confirm ${offer.providerName.split(" ").first()} · Rs $displayPrice",
+                        onClick = onSelect,
+                        testTag = "accept_offer_btn_${offer.id}"
+                    )
+                }
+            }
         }
     }
 }

@@ -577,7 +577,7 @@ fun ProviderProfileView(
     var name by remember { mutableStateOf(user.name) }
     var cityArea by remember { mutableStateOf(user.cityArea) }
     var yearsExperience by remember { mutableStateOf(user.yearsExperience) }
-    var serviceRadiusKm by remember { mutableFloatStateOf(user.serviceRadiusKm.toFloat().coerceIn(2f, 30f)) }
+    var serviceRadiusKm by remember { mutableFloatStateOf(user.serviceRadiusKm.toFloat().coerceIn(2f, 40f)) }
     var bio by remember { mutableStateOf(user.bio) }
     var shopName by remember { mutableStateOf(user.shopName) }
     var payoutMethod by remember { mutableStateOf(user.payoutMethod) }
@@ -994,7 +994,7 @@ fun ProviderProfileView(
                             payoutAccountNumber
                         )
                     },
-                    valueRange = 2f..30f,
+                    valueRange = 2f..40f,
                     colors = SliderDefaults.colors(
                         thumbColor = DeepIndigo,
                         activeTrackColor = DeepIndigo

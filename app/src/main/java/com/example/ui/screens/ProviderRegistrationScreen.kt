@@ -127,6 +127,9 @@ fun ProviderRegistrationScreen(
     language: AppLanguage,
     isSubmitting: Boolean = false,
     registrationError: String? = null,
+    existingApplication: UserEntity? = null,
+    rejectionReason: String? = null,
+    isResubmission: Boolean = false,
     onSubmit: (UserEntity, () -> Unit) -> Unit = { _, _ -> },
     onGoToDashboard: () -> Unit = {},
     onClearError: () -> Unit = {}
@@ -137,20 +140,28 @@ fun ProviderRegistrationScreen(
     var isSubmittedConfirmation by remember { mutableStateOf(false) }
 
     // --- Step 1: Personal Information ---
-    var fullName by remember { mutableStateOf("") }
-    var profilePhotoUri by remember { mutableStateOf<String?>(null) }
-    var cnicNumber by remember { mutableStateOf("") }
-    var cnicFrontUri by remember { mutableStateOf<String?>(null) }
-    var cnicBackUri by remember { mutableStateOf<String?>(null) }
-    var dateOfBirth by remember { mutableStateOf("") }
-    var homeAddress by remember { mutableStateOf("") }
-    var cityArea by remember { mutableStateOf("") }
-    var providerLat by remember { mutableStateOf<Double?>(null) }
-    var providerLng by remember { mutableStateOf<Double?>(null) }
+    var fullName by remember(existingApplication?.name) { mutableStateOf(existingApplication?.name.orEmpty()) }
+    var profilePhotoUri by remember(existingApplication?.profilePhotoUri) {
+        mutableStateOf(existingApplication?.profilePhotoUri?.takeIf { it.isNotBlank() })
+    }
+    var cnicNumber by remember(existingApplication?.cnicNumber) {
+        mutableStateOf(formatPakistaniCnic(existingApplication?.cnicNumber.orEmpty()))
+    }
+    var cnicFrontUri by remember(existingApplication?.cnicFrontUri) {
+        mutableStateOf(existingApplication?.cnicFrontUri?.takeIf { it.isNotBlank() })
+    }
+    var cnicBackUri by remember(existingApplication?.cnicBackUri) {
+        mutableStateOf(existingApplication?.cnicBackUri?.takeIf { it.isNotBlank() })
+    }
+    var dateOfBirth by remember(existingApplication?.dateOfBirth) { mutableStateOf(existingApplication?.dateOfBirth.orEmpty()) }
+    var homeAddress by remember(existingApplication?.homeAddress) { mutableStateOf(existingApplication?.homeAddress.orEmpty()) }
+    var cityArea by remember(existingApplication?.cityArea) { mutableStateOf(existingApplication?.cityArea.orEmpty()) }
+    var providerLat by remember(existingApplication?.lat) { mutableStateOf(existingApplication?.lat) }
+    var providerLng by remember(existingApplication?.lng) { mutableStateOf(existingApplication?.lng) }
 
-    // Auto-detect device GPS location dynamically on screen launch
+    // Auto-detect device GPS location dynamically on screen launch when not already populated
     LaunchedEffect(Unit) {
-        if (LocationHelper.hasLocationPermission(context) && LocationHelper.isLocationEnabled(context)) {
+        if (homeAddress.isBlank() && LocationHelper.hasLocationPermission(context) && LocationHelper.isLocationEnabled(context)) {
             val loc = LocationHelper.getCurrentLocation(context)
             if (loc != null) {
                 homeAddress = loc.fullAddress
@@ -162,20 +173,38 @@ fun ProviderRegistrationScreen(
     }
 
     // --- Step 2: Professional Information ---
-    val selectedCategories = remember { mutableStateListOf<String>() }
-    var experienceYears by remember { mutableStateOf("") }
-    var radiusKm by remember { mutableFloatStateOf(10f) }
-    var shopName by remember { mutableStateOf("") }
-    var businessPhotoUri by remember { mutableStateOf<String?>(null) }
-    var bio by remember { mutableStateOf("") }
+    val selectedCategories = remember(existingApplication?.categoriesCsv) {
+        mutableStateListOf<String>().apply {
+            existingApplication?.categoriesCsv
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                ?.let { addAll(it) }
+        }
+    }
+    var experienceYears by remember(existingApplication?.yearsExperience) {
+        mutableStateOf(existingApplication?.yearsExperience?.filter { it.isDigit() }.orEmpty())
+    }
+    var radiusKm by remember(existingApplication?.serviceRadiusKm) {
+        mutableFloatStateOf((existingApplication?.serviceRadiusKm ?: 10).coerceIn(2, 40).toFloat())
+    }
+    var shopName by remember(existingApplication?.shopName) { mutableStateOf(existingApplication?.shopName.orEmpty()) }
+    var businessPhotoUri by remember(existingApplication?.businessPhotoUri) {
+        mutableStateOf(existingApplication?.businessPhotoUri?.takeIf { it.isNotBlank() })
+    }
+    var bio by remember(existingApplication?.bio) { mutableStateOf(existingApplication?.bio.orEmpty()) }
 
     // --- Step 3: Verification (Optional at this stage) ---
-    var referenceName by remember { mutableStateOf("") }
-    var referencePhone by remember { mutableStateOf("") }
+    var referenceName by remember(existingApplication?.referenceName) { mutableStateOf(existingApplication?.referenceName.orEmpty()) }
+    var referencePhone by remember(existingApplication?.referencePhone) { mutableStateOf(existingApplication?.referencePhone.orEmpty()) }
 
     // --- Step 4: Payout Preference & Consent ---
-    var payoutMethod by remember { mutableStateOf("JazzCash") } // Cash, JazzCash, EasyPaisa
-    var payoutAccountNumber by remember { mutableStateOf("") }
+    var payoutMethod by remember(existingApplication?.payoutMethod) {
+        mutableStateOf(existingApplication?.payoutMethod?.takeIf { it.isNotBlank() } ?: "JazzCash")
+    } // Cash, JazzCash, EasyPaisa
+    var payoutAccountNumber by remember(existingApplication?.payoutAccountNumber) {
+        mutableStateOf(existingApplication?.payoutAccountNumber.orEmpty())
+    }
     var consentAgreed by remember { mutableStateOf(false) }
 
     // Photo selection target & bottom sheet state
@@ -252,18 +281,29 @@ fun ProviderRegistrationScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     val datePickerState = rememberDatePickerState()
 
-    // Validation checks for steps
-    val isStep1Valid = fullName.isNotBlank() &&
-            cnicNumber.isNotBlank() &&
-            dateOfBirth.isNotBlank() &&
-            homeAddress.isNotBlank() &&
-            cityArea.isNotBlank()
+    // Validation checks for steps (must match backend SQL enforcement)
+    val cnicValid = isValidPakistaniCnic(cnicNumber)
+    val dobAdult = isAdultDateOfBirth(dateOfBirth)
+    val photosComplete = !profilePhotoUri.isNullOrBlank() &&
+            !cnicFrontUri.isNullOrBlank() &&
+            !cnicBackUri.isNullOrBlank()
+    val expInt = experienceYears.filter { it.isDigit() }.toIntOrNull()
+    val expValid = expInt != null && expInt in 0..70
+    val payoutValid = payoutMethod == "Cash" || isValidMobileWalletNumber(payoutAccountNumber)
+
+    val isStep1Valid = fullName.trim().length >= 2 &&
+            cnicValid &&
+            photosComplete &&
+            dobAdult &&
+            homeAddress.trim().length >= 3 &&
+            cityArea.trim().length >= 2
 
     val isStep2Valid = selectedCategories.isNotEmpty() &&
-            experienceYears.isNotBlank() &&
-            cityArea.isNotBlank()
+            expValid &&
+            radiusKm in 2f..40f &&
+            cityArea.trim().length >= 2
 
-    val canSubmit = isStep1Valid && isStep2Valid && consentAgreed
+    val canSubmit = isStep1Valid && isStep2Valid && payoutValid && consentAgreed
 
     val constructedUser = remember(
         phoneNumber, fullName, profilePhotoUri, cityArea, homeAddress,
@@ -579,6 +619,33 @@ fun ProviderRegistrationScreen(
                 ) {
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    if (isResubmission && !rejectionReason.isNullOrBlank()) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = "Previous Review Feedback",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF991B1B)
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = rejectionReason,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFB91C1C),
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
+                    }
+
                     when (currentStep) {
                         1 -> {
                             // -------------------------------------------------------------
@@ -687,9 +754,13 @@ fun ProviderRegistrationScreen(
                                 // CNIC Number
                                 OutlinedTextField(
                                     value = cnicNumber,
-                                    onValueChange = { cnicNumber = it },
+                                    onValueChange = { cnicNumber = formatPakistaniCnic(it) },
                                     label = { Text(Strings.get("cnic_number", language) + " *") },
                                     placeholder = { Text(Strings.get("cnic_hint", language)) },
+                                    isError = cnicNumber.isNotBlank() && !cnicValid,
+                                    supportingText = if (cnicNumber.isNotBlank() && !cnicValid) {
+                                        { Text("Format: XXXXX-XXXXXXX-X (13 digits)", fontSize = 11.sp) }
+                                    } else null,
                                     leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null, tint = DeepIndigo) },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -885,9 +956,10 @@ fun ProviderRegistrationScreen(
                                 // Years of Experience
                                 OutlinedTextField(
                                     value = experienceYears,
-                                    onValueChange = { experienceYears = it },
+                                    onValueChange = { experienceYears = it.filter { ch -> ch.isDigit() }.take(2) },
                                     label = { Text(Strings.get("years_experience", language) + " *") },
                                     placeholder = { Text(Strings.get("years_hint", language)) },
+                                    isError = experienceYears.isNotBlank() && !expValid,
                                     leadingIcon = { Icon(Icons.Default.Handyman, contentDescription = null, tint = DeepIndigo) },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -971,9 +1043,7 @@ fun ProviderRegistrationScreen(
                                     testTag = "upload_business_photo_btn",
                                     modifier = Modifier.fillMaxWidth(),
                                     onClick = {
-                                        businessPhotoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        pendingPhotoTarget = PhotoUploadTarget.BUSINESS
                                     }
                                 )
 
@@ -1149,9 +1219,13 @@ fun ProviderRegistrationScreen(
                                         Spacer(modifier = Modifier.height(8.dp))
                                         OutlinedTextField(
                                             value = payoutAccountNumber,
-                                            onValueChange = { payoutAccountNumber = it },
-                                            label = { Text(Strings.get("payout_account_number", language)) },
+                                            onValueChange = { payoutAccountNumber = it.filter { ch -> ch.isDigit() || ch == '+' }.take(13) },
+                                            label = { Text(Strings.get("payout_account_number", language) + " *") },
                                             placeholder = { Text(Strings.get("payout_account_hint", language)) },
+                                            isError = payoutAccountNumber.isNotBlank() && !payoutValid,
+                                            supportingText = if (payoutMethod != "Cash" && !payoutValid) {
+                                                { Text("Enter a valid mobile wallet number (03XXXXXXXXX)", fontSize = 11.sp) }
+                                            } else null,
                                             leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = DeepIndigo) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1205,10 +1279,17 @@ fun ProviderRegistrationScreen(
                                     )
                                 }
 
-                                if (!isStep1Valid || !isStep2Valid) {
+                                if (!isStep1Valid || !isStep2Valid || !payoutValid) {
                                     Spacer(modifier = Modifier.height(12.dp))
+                                    val missingMsg = when {
+                                        !photosComplete -> "Please upload your profile photo and both CNIC front & back photos in Step 1."
+                                        !cnicValid -> "Please enter a valid 13-digit CNIC (XXXXX-XXXXXXX-X) in Step 1."
+                                        !dobAdult -> "Provider must be at least 18 years old with a valid date of birth."
+                                        !isStep1Valid || !isStep2Valid -> "Please complete all required fields in Step 1 and Step 2 before submitting."
+                                        else -> "Please enter a valid JazzCash / EasyPaisa account number (03XXXXXXXXX)."
+                                    }
                                     Text(
-                                        text = "Please ensure all required fields in Step 1 and Step 2 are completed before submitting.",
+                                        text = missingMsg,
                                         fontSize = 12.sp,
                                         color = Color(0xFFDC2626)
                                     )
@@ -1736,5 +1817,44 @@ private fun formatDobForDisplay(isoDate: String): String {
     } catch (e: Exception) {
         isoDate
     }
+}
+
+internal fun formatPakistaniCnic(raw: String): String {
+    val digits = raw.filter { it.isDigit() }.take(13)
+    return buildString {
+        digits.forEachIndexed { idx, ch ->
+            if (idx == 5 || idx == 12) append('-')
+            append(ch)
+        }
+    }
+}
+
+internal fun isValidPakistaniCnic(cnic: String): Boolean {
+    return Regex("^\\d{5}-\\d{7}-\\d$").matches(cnic.trim())
+}
+
+internal fun isAdultDateOfBirth(isoDate: String): Boolean {
+    val parts = isoDate.trim().split("-")
+    if (parts.size != 3) return false
+    val y = parts[0].toIntOrNull() ?: return false
+    val m = parts[1].toIntOrNull() ?: return false
+    val d = parts[2].toIntOrNull() ?: return false
+    if (m !in 1..12 || d !in 1..31) return false
+    val dob = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        set(Calendar.YEAR, y)
+        set(Calendar.MONTH, m - 1)
+        set(Calendar.DAY_OF_MONTH, d)
+    }
+    val now = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+    var age = now.get(Calendar.YEAR) - dob.get(Calendar.YEAR)
+    if (now.get(Calendar.DAY_OF_YEAR) < dob.get(Calendar.DAY_OF_YEAR)) {
+        age--
+    }
+    return age in 18..100
+}
+
+internal fun isValidMobileWalletNumber(raw: String): Boolean {
+    val digits = raw.filter { it.isDigit() }
+    return digits.matches(Regex("^03\\d{9}$")) || digits.matches(Regex("^923\\d{9}$"))
 }
 

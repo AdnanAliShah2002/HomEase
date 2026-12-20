@@ -26,7 +26,7 @@ class ProviderRemoteService(
      * Uploads an image from a content URI to the private Supabase Storage bucket `provider-documents`.
      * Returns the remote storage path/URL if successful, or the local URI string as fallback.
      */
-    suspend fun uploadDocument(imageUriString: String?, folder: String, phone: String): String? {
+    suspend fun uploadDocument(imageUriString: String?, folder: String, phone: String): Result<String> {
         return supabaseClient.uploadDocument(imageUriString, folder, phone)
     }
 
@@ -36,5 +36,9 @@ class ProviderRemoteService(
      */
     suspend fun submitProviderRegistration(provider: UserEntity): Result<Boolean> {
         return supabaseClient.submitProviderRegistration(provider)
+    }
+
+    suspend fun resubmitProviderApplication(provider: UserEntity): Result<Boolean> {
+        return supabaseClient.resubmitProviderApplication(provider)
     }
 }

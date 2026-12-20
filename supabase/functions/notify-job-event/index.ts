@@ -349,7 +349,7 @@ serve(async (req) => {
     // Load strictly safe non-PII job metadata
     const { data: authoritativeJob, error: jobErr } = await supabaseAdmin
       .from("jobs")
-      .select("id, customer_id, provider_id, provider_name, category_id, category, service_title, budget_rs, agreed_price_rs, city_area, status, dispatch_mode, is_safety_sensitive")
+      .select("id, customer_id, provider_id, provider_name, category_id, category, service_title, budget_rs, agreed_price_rs, city_area, status, dispatch_mode, is_safety_sensitive, booking_type, quoted_repair_price_rs, quote_approved_at")
       .eq("id", jobId)
       .maybeSingle()
 
@@ -676,6 +676,48 @@ serve(async (req) => {
           finalOutcome = computeEventOutcome()
           await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
         }
+      } else if (
+        offerRow &&
+        String(offerRow.status ?? "").toLowerCase() === "rejected" &&
+        String(oldRecord.status ?? "").toLowerCase() === "pending" &&
+        String(authoritativeJob.status ?? "").toLowerCase() === "searching" &&
+        record.provider_id
+      ) {
+        const providerId = String(record.provider_id)
+        const ver = offerRow.version ?? 1
+        const dedupeKey = `offer_declined:${offerId}:v${ver}`
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "offer_rejected", authoritativeJob.id)
+        if (claim.error) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+          )
+        }
+        if (!claim.claimed) {
+          skippedDuplicate = true
+        } else {
+          const { data: tokens } = await supabaseAdmin
+            .from("device_tokens")
+            .select("fcm_token, user_id")
+            .eq("user_id", providerId)
+
+          await dispatchToTargets(
+            dedupeKey,
+            (tokens ?? []) as TokenTarget[],
+            "Offer Declined",
+            `The customer declined your offer for ${authoritativeJob.service_title || "a service request"}.`,
+            {
+              type: "offer_rejected",
+              event_id: dedupeKey,
+              job_id: String(authoritativeJob.id),
+              offer_id: offerId,
+            },
+            "homease_offers",
+            claim.attempts,
+          )
+          finalOutcome = computeEventOutcome()
+          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
+        }
       }
     }
 
@@ -800,6 +842,83 @@ serve(async (req) => {
               claim.attempts,
             )
           }
+          finalOutcome = computeEventOutcome()
+          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
+        }
+      } else if (
+        authoritativeJob.quoted_repair_price_rs &&
+        Number(authoritativeJob.quoted_repair_price_rs) !== Number(oldRecord.quoted_repair_price_rs ?? 0) &&
+        !authoritativeJob.quote_approved_at &&
+        authoritativeJob.customer_id
+      ) {
+        const quoted = Number(authoritativeJob.quoted_repair_price_rs)
+        const dedupeKey = `quote_submitted:${authoritativeJob.id}:${quoted}`
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "quote_submitted", authoritativeJob.id)
+        if (claim.error) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+          )
+        }
+        if (!claim.claimed) {
+          skippedDuplicate = true
+        } else {
+          const { data: tokens } = await supabaseAdmin
+            .from("device_tokens")
+            .select("fcm_token, user_id")
+            .eq("user_id", authoritativeJob.customer_id)
+
+          await dispatchToTargets(
+            dedupeKey,
+            (tokens ?? []) as TokenTarget[],
+            "Repair Quote Ready",
+            `${authoritativeJob.provider_name || "Your technician"} submitted a Rs. ${quoted} repair quote for your approval.`,
+            {
+              type: "quote_submitted",
+              event_id: dedupeKey,
+              job_id: String(authoritativeJob.id),
+              price_rs: String(quoted),
+            },
+            "homease_status",
+            claim.attempts,
+          )
+          finalOutcome = computeEventOutcome()
+          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
+        }
+      } else if (
+        authoritativeJob.quote_approved_at &&
+        !oldRecord.quote_approved_at &&
+        authoritativeJob.provider_id
+      ) {
+        const dedupeKey = `quote_approved:${authoritativeJob.id}`
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "quote_approved", authoritativeJob.id)
+        if (claim.error) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+          )
+        }
+        if (!claim.claimed) {
+          skippedDuplicate = true
+        } else {
+          const { data: tokens } = await supabaseAdmin
+            .from("device_tokens")
+            .select("fcm_token, user_id")
+            .eq("user_id", authoritativeJob.provider_id)
+
+          await dispatchToTargets(
+            dedupeKey,
+            (tokens ?? []) as TokenTarget[],
+            "Repair Quote Approved",
+            `Customer approved the Rs. ${authoritativeJob.agreed_price_rs ?? authoritativeJob.quoted_repair_price_rs ?? 0} repair quote. You can start work.`,
+            {
+              type: "quote_approved",
+              event_id: dedupeKey,
+              job_id: String(authoritativeJob.id),
+            },
+            "homease_status",
+            claim.attempts,
+          )
           finalOutcome = computeEventOutcome()
           await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
         }

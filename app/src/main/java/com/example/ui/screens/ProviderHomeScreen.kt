@@ -162,6 +162,10 @@ fun ProviderHomeScreen(
     onClearProviderActionError: () -> Unit = {},
     providerActionNotice: String? = null,
     onClearProviderActionNotice: () -> Unit = {},
+    rejectionReason: String? = null,
+    submittedOffersByJobId: Map<String, com.example.data.db.JobOfferEntity> = emptyMap(),
+    onEditRejectedApplication: () -> Unit = {},
+    onWithdrawOffer: (com.example.data.db.JobOfferEntity) -> Unit = {},
     onToggleRole: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleOnline: (Boolean) -> Unit,
@@ -202,7 +206,8 @@ fun ProviderHomeScreen(
     var showCompleteConfirmation by remember { mutableStateOf(false) }
     var showCancelDialog by remember { mutableStateOf(false) }
     var currentNavTab by remember { mutableStateOf("jobs") }
-    val isApproved = provider.status == "APPROVED"
+    val providerStatusUpper = provider.status.uppercase()
+    val isApproved = providerStatusUpper == "APPROVED" || providerStatusUpper == "ACTIVE"
 
     var showLocationPermissionExplanation by remember { mutableStateOf(false) }
     var pendingTripJob by remember { mutableStateOf<ServiceRequestEntity?>(null) }
@@ -724,28 +729,35 @@ fun ProviderHomeScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isApproved) {
-                                if (language == AppLanguage.URDU) "حیثیت: تصدیق شدہ کاریگر" else "Status: Approved & Verified"
-                            } else {
-                                if (language == AppLanguage.URDU) "حیثیت: جائزہ جاری ہے" else "Status: Under Review"
+                            text = when {
+                                isApproved -> if (language == AppLanguage.URDU) "حیثیت: تصدیق شدہ کاریگر" else "Status: Approved & Verified"
+                                providerStatusUpper == "REJECTED" -> if (language == AppLanguage.URDU) "درخواست مسترد ہو گئی" else "Status: Needs Resubmission"
+                                providerStatusUpper == "SUSPENDED" -> if (language == AppLanguage.URDU) "اکاؤنٹ معطل ہے" else "Status: Account Suspended"
+                                else -> if (language == AppLanguage.URDU) "حیثیت: جائزہ جاری ہے" else "Status: Under Review"
                             },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isApproved) Color(0xFF065F46) else Color(0xFF92400E)
+                            color = when {
+                                isApproved -> Color(0xFF065F46)
+                                providerStatusUpper in setOf("REJECTED", "SUSPENDED") -> Color(0xFF991B1B)
+                                else -> Color(0xFF92400E)
+                            }
                         )
                     }
                 }
             }
 
-            // Case A: PROVIDER IS UNAPPROVED / PENDING
+            // Case A: PROVIDER IS UNAPPROVED / PENDING / REJECTED / SUSPENDED
             if (!isApproved) {
                 item {
                     PendingProviderVerificationCard(
                         provider = provider,
                         language = language,
+                        rejectionReason = rejectionReason,
                         isRefreshingStatus = isRefreshingStatus,
                         statusCheckMessage = statusCheckMessage,
                         onCheckVerificationStatus = onCheckVerificationStatus,
+                        onEditRejectedApplication = onEditRejectedApplication,
                         onClearStatusMessage = onClearStatusMessage
                     )
                 }
@@ -934,16 +946,23 @@ fun ProviderHomeScreen(
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 incomingJobs.forEach { job ->
+                                    val submittedOffer = job.remoteId?.let { submittedOffersByJobId[it] }
                                     SimplifiedJobPingCard(
                                         job = job,
                                         language = language,
                                         providerLat = provider.lat,
                                         providerLng = provider.lng,
+                                        submittedOffer = submittedOffer,
                                         onAccept = { onAcceptJob(job) },
                                         onReject = { onRejectJob(job) },
+                                        onWithdrawOffer = { submittedOffer?.let { onWithdrawOffer(it) } },
                                         onCounter = {
                                             counterTargetJob = job
-                                            counterPriceInput = (job.budgetRs + 200).toString()
+                                            val curPrice = submittedOffer?.let {
+                                                if (it.counterPriceRs > 0) it.counterPriceRs else it.offerPriceRs
+                                            } ?: (job.budgetRs + 200)
+                                            counterPriceInput = curPrice.toString()
+                                            counterNoteInput = submittedOffer?.offerNote.orEmpty()
                                         }
                                     )
                                 }
@@ -1045,11 +1064,16 @@ fun ProviderHomeScreen(
 fun PendingProviderVerificationCard(
     provider: UserEntity,
     language: AppLanguage,
+    rejectionReason: String? = null,
     isRefreshingStatus: Boolean = false,
     statusCheckMessage: String? = null,
     onCheckVerificationStatus: () -> Unit = {},
+    onEditRejectedApplication: () -> Unit = {},
     onClearStatusMessage: () -> Unit = {}
 ) {
+    val statusUpper = provider.status.uppercase()
+    val isRejected = statusUpper == "REJECTED"
+    val isSuspended = statusUpper == "SUSPENDED"
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1057,7 +1081,7 @@ fun PendingProviderVerificationCard(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, BorderStroke)
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, if (isRejected || isSuspended) Color(0xFFFCA5A5) else BorderStroke)
     ) {
         Column(
             modifier = Modifier.padding(22.dp),
@@ -1067,13 +1091,13 @@ fun PendingProviderVerificationCard(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(StatusYellowContainer),
+                    .background(if (isRejected || isSuspended) Color(0xFFFEE2E2) else StatusYellowContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Shield,
                     contentDescription = null,
-                    tint = Color(0xFFB45309),
+                    tint = if (isRejected || isSuspended) Color(0xFFDC2626) else Color(0xFFB45309),
                     modifier = Modifier.size(40.dp)
                 )
             }
@@ -1081,27 +1105,52 @@ fun PendingProviderVerificationCard(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "Account Under Review",
+                text = when {
+                    isRejected -> "Application Rejected"
+                    isSuspended -> "Account Suspended"
+                    else -> "Account Under Review"
+                },
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextSlate
             )
             Text(
-                text = "اکاؤنٹ کی تصدیق جاری ہے",
+                text = when {
+                    isRejected -> "درخواست مسترد کر دی گئی"
+                    isSuspended -> "اکاؤنٹ عارضی طور پر معطل ہے"
+                    else -> "اکاؤنٹ کی تصدیق جاری ہے"
+                },
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = DeepIndigo
+                color = if (isRejected || isSuspended) Color(0xFF991B1B) else DeepIndigo
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Your profile, trade credentials, and CNIC are being verified by HomEase Admin. Verification normally completes in 24–48 hours.",
+                text = when {
+                    isRejected -> rejectionReason?.takeIf { it.isNotBlank() }
+                        ?: "Your application needs corrections before approval. Update your documents or details and resubmit."
+                    isSuspended -> rejectionReason?.takeIf { it.isNotBlank() }
+                        ?: "Your provider account has been suspended by an administrator. Please contact HomEase Support."
+                    else -> "Your profile, trade credentials, and CNIC are being verified by HomEase Admin. Verification normally completes in 24–48 hours."
+                },
                 fontSize = 14.sp,
-                color = TextSlate,
+                color = if (isRejected || isSuspended) Color(0xFF991B1B) else TextSlate,
                 lineHeight = 20.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
+
+            if (isRejected) {
+                Spacer(modifier = Modifier.height(14.dp))
+                PrimaryCtaButton(
+                    text = if (language == AppLanguage.URDU) "درخواست میں ترمیم اور دوبارہ جمع کریں" else "Edit & Resubmit Application",
+                    onClick = onEditRejectedApplication,
+                    backgroundColor = SoftOrange,
+                    isProviderStyle = true,
+                    testTag = "resubmit_provider_app_btn"
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -1247,8 +1296,10 @@ fun SimplifiedJobPingCard(
     language: AppLanguage,
     providerLat: Double? = null,
     providerLng: Double? = null,
+    submittedOffer: com.example.data.db.JobOfferEntity? = null,
     onAccept: () -> Unit,
     onReject: () -> Unit,
+    onWithdrawOffer: () -> Unit = {},
     onCounter: () -> Unit
 ) {
     val distanceLabel = remember(providerLat, providerLng, job.lat, job.lng, job.distanceKm, job.proximitySource) {
@@ -1431,15 +1482,43 @@ fun SimplifiedJobPingCard(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 1. Primary Evergreen Action Button (Compare offers creates a pending offer; Fastest available assigns)
+            // 1. Primary Evergreen Action Button (Compare offers creates/updates offer; Fastest available assigns)
             val isFastest = job.dispatchMode.equals("fastest_available", ignoreCase = true)
-            val acceptCtaLabel = if (isFastest) {
-                if (language == AppLanguage.URDU) "فوری قبول کریں · Rs ${job.budgetRs}" else "Instant Accept · Rs ${job.budgetRs}"
-            } else {
-                if (language == AppLanguage.URDU) "پیشکش بھیجیں · Rs ${job.budgetRs}" else "Offer at Customer Budget · Rs ${job.budgetRs}"
+            if (submittedOffer != null) {
+                val offeredAmount = if (submittedOffer.counterPriceRs > 0) submittedOffer.counterPriceRs else submittedOffer.offerPriceRs
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ForestContainer)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (language == AppLanguage.URDU) "آپ کی بھیجی گئی پیشکش: Rs $offeredAmount" else "Pending Offer Sent: Rs $offeredAmount",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergePine
+                    )
+                    TextButton(onClick = onWithdrawOffer) {
+                        Text(
+                            text = if (language == AppLanguage.URDU) "واپس لیں" else "Withdraw",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDC2626)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            val acceptCtaLabel = when {
+                submittedOffer != null -> if (language == AppLanguage.URDU) "قیمت میں تبدیلی کریں" else "Revise Offer Price"
+                isFastest -> if (language == AppLanguage.URDU) "فوری قبول کریں · Rs ${job.budgetRs}" else "Instant Accept · Rs ${job.budgetRs}"
+                else -> if (language == AppLanguage.URDU) "پیشکش بھیجیں · Rs ${job.budgetRs}" else "Offer at Customer Budget · Rs ${job.budgetRs}"
             }
             Button(
-                onClick = onAccept,
+                onClick = if (submittedOffer != null) onCounter else onAccept,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -1873,8 +1952,9 @@ fun SimplifiedActiveJobCard(
 
                 "ARRIVED", "IN_PROGRESS" -> {
                     val statusUpper = job.status.uppercase()
-                    // Diagnostic repair quote submission when on-site
-                    if (job.bookingType.equals("diagnostic", ignoreCase = true) || job.quotedRepairPriceRs != null) {
+                    // Diagnostic repair quote submission when on-site (editable until customer approves)
+                    val isDiagnosticJob = job.bookingType.equals("diagnostic", ignoreCase = true) || job.quotedRepairPriceRs != null
+                    if (isDiagnosticJob) {
                         val existingQuote = job.quotedRepairPriceRs
                         if (existingQuote != null && existingQuote > 0) {
                             Box(
@@ -1896,7 +1976,8 @@ fun SimplifiedActiveJobCard(
                                 )
                             }
                             Spacer(modifier = Modifier.height(10.dp))
-                        } else {
+                        }
+                        if (job.quoteApprovedAt == null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1907,7 +1988,11 @@ fun SimplifiedActiveJobCard(
                                     onValueChange = { repairQuoteInput = it.filter { c -> c.isDigit() }.take(6) },
                                     label = {
                                         Text(
-                                            text = if (language == AppLanguage.URDU) "مرمت کی قیمت (PKR)" else "Repair Quote (PKR)",
+                                            text = if (existingQuote != null && existingQuote > 0) {
+                                                if (language == AppLanguage.URDU) "نئی قیمت (PKR)" else "Update Quote (PKR)"
+                                            } else {
+                                                if (language == AppLanguage.URDU) "مرمت کی قیمت (PKR)" else "Repair Quote (PKR)"
+                                            },
                                             fontSize = 12.sp
                                         )
                                     },
@@ -1933,7 +2018,11 @@ fun SimplifiedActiveJobCard(
                                     colors = ButtonDefaults.buttonColors(containerColor = AppleSystemIndigo)
                                 ) {
                                     Text(
-                                        text = if (language == AppLanguage.URDU) "بھیجیں" else "Send Quote",
+                                        text = if (existingQuote != null && existingQuote > 0) {
+                                            if (language == AppLanguage.URDU) "اپ ڈیٹ" else "Update"
+                                        } else {
+                                            if (language == AppLanguage.URDU) "بھیجیں" else "Send Quote"
+                                        },
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -1944,8 +2033,10 @@ fun SimplifiedActiveJobCard(
                     }
 
                     if (statusUpper == "ARRIVED") {
+                        val canStartWork = !job.bookingType.equals("diagnostic", ignoreCase = true) || job.quoteApprovedAt != null
                         Button(
                             onClick = onStartWork,
+                            enabled = canStartWork,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -1963,7 +2054,11 @@ fun SimplifiedActiveJobCard(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (language == AppLanguage.URDU) "کام شروع کریں" else "Start Work",
+                                text = when {
+                                    !canStartWork -> if (language == AppLanguage.URDU) "منظوری کا انتظار کریں" else "Awaiting Quote Approval"
+                                    language == AppLanguage.URDU -> "کام شروع کریں"
+                                    else -> "Start Work"
+                                },
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )

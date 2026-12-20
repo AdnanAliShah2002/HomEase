@@ -238,7 +238,7 @@ class Phase4UiScreenshotTest {
 
         composeTestRule.onNodeWithTag("approve_quote_confirm_btn_101").assertIsDisplayed()
         composeTestRule.onNodeWithText("Rs 2,400").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Total including inspection · Rs 2,800").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Approving confirms agreed repair price of Rs 2,400 (separate from inspection fee).").assertIsDisplayed()
         composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/phase4_quote_approval.png")
 
         composeTestRule.onNodeWithTag("approve_quote_confirm_btn_101").performClick()

@@ -108,6 +108,10 @@ class MainActivity : ComponentActivity() {
             val statusCheckMessage by viewModel.statusCheckMessage.collectAsStateWithLifecycle()
             val providerActionError by viewModel.providerActionError.collectAsStateWithLifecycle()
             val providerActionNotice by viewModel.providerActionNotice.collectAsStateWithLifecycle()
+            val providerRejectionReason by viewModel.providerRejectionReason.collectAsStateWithLifecycle()
+            val isProviderResubmission by viewModel.isProviderResubmission.collectAsStateWithLifecycle()
+            val dispatchedEligibleProviders by viewModel.dispatchedEligibleProviders.collectAsStateWithLifecycle()
+            val providerSubmittedOffers by viewModel.providerSubmittedOffers.collectAsStateWithLifecycle()
             val providerJobWonConfirmation by viewModel.providerJobWonConfirmation.collectAsStateWithLifecycle()
             val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
             val inAppMessageNotification by viewModel.inAppMessageNotification.collectAsStateWithLifecycle()
@@ -205,6 +209,9 @@ class MainActivity : ComponentActivity() {
                                 language = language,
                                 isSubmitting = providerRegistrationLoading,
                                 registrationError = providerRegistrationError,
+                                existingApplication = if (isProviderResubmission) currentUser else null,
+                                rejectionReason = providerRejectionReason,
+                                isResubmission = isProviderResubmission,
                                 onSubmit = { user, onSuccess ->
                                     viewModel.completeProviderRegistration(user, onSuccess)
                                 },
@@ -278,6 +285,10 @@ class MainActivity : ComponentActivity() {
                                 onClearProviderActionError = { viewModel.clearProviderActionError() },
                                 providerActionNotice = providerActionNotice,
                                 onClearProviderActionNotice = { viewModel.clearProviderActionNotice() },
+                                rejectionReason = providerRejectionReason,
+                                submittedOffersByJobId = providerSubmittedOffers,
+                                onEditRejectedApplication = { viewModel.openEditRejectedProviderApplication() },
+                                onWithdrawOffer = { offer -> viewModel.withdrawProviderOffer(offer) },
                                 onToggleRole = { viewModel.toggleRole() },
                                 onToggleLanguage = { viewModel.toggleLanguage() },
                                 onToggleOnline = { online -> viewModel.toggleProviderOnline(online) },
@@ -317,6 +328,7 @@ class MainActivity : ComponentActivity() {
                                 language = language,
                                 activeLiveRequest = activeLiveRequest,
                                 incomingOffers = incomingOffers,
+                                dispatchedEligibleProviders = dispatchedEligibleProviders,
                                 isSubmitting = isSubmittingRequest,
                                 submissionError = requestSubmissionError,
                                 initialProblemDraft = initialProblemDraft,
@@ -327,6 +339,7 @@ class MainActivity : ComponentActivity() {
                                 onBack = { viewModel.navigateBack() },
                                 onSubmitRequest = { req -> viewModel.submitServiceRequest(req) },
                                 onSelectOffer = { offer -> viewModel.selectOfferForRequest(offer) },
+                                onRejectOffer = { offer -> viewModel.rejectCustomerOffer(offer) },
                                 onDoneViewingConfirmed = { viewModel.navigateToHome() },
                                 onOpenLiveTracking = { job -> viewModel.openLiveTracking(job) },
                                 onOpenChat = { job -> viewModel.openJobChat(job) },
