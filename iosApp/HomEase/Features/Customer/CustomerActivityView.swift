@@ -20,6 +20,15 @@ struct CustomerActivityView: View {
                     Spacer()
                 }
 
+                if viewModel.isOfflineBannerVisible {
+                    OfflineStatusBanner(
+                        language: viewModel.language,
+                        isRetrying: viewModel.isRetryingConnection
+                    ) {
+                        Task { await viewModel.retryConnection() }
+                    }
+                }
+
                 Picker("", selection: $showPast) {
                     Text(Strings.copy(en: "Active", ur: "جاری", viewModel.language)).tag(false)
                     Text(Strings.copy(en: "Past", ur: "سابقہ", viewModel.language)).tag(true)

@@ -28,10 +28,20 @@ enum ProviderTab: Int, CaseIterable {
     case account = 2
 }
 
+enum StartupLoadState: Equatable {
+    case loading
+    case slowLoading
+    case offline(String)
+    case ready
+}
+
 @MainActor
 final class HomEaseViewModel: ObservableObject {
     // Navigation & Auth State
     @Published var destination: AppDestination = .splash
+    @Published var startupState: StartupLoadState = .loading
+    @Published var isRetryingStartup: Bool = false
+    @Published var isRetryingConnection: Bool = false
     @Published var customerTab: CustomerTab = .home
     @Published var providerTab: ProviderTab = .work
     @Published var language: AppLanguage = .english
@@ -96,6 +106,8 @@ final class HomEaseViewModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private var pendingAuthCompletion: (() -> Void)?
 
+    private var bootstrapTask: Task<Void, Never>?
+    private var slowStartupTask: Task<Void, Never>?
     private var syncLoopTask: Task<Void, Never>?
     private var offersPollTask: Task<Void, Never>?
     private var trackingPollTask: Task<Void, Never>?
@@ -136,29 +148,106 @@ final class HomEaseViewModel: ObservableObject {
 
     // MARK: - Bootstrap & Persistence
 
-    private func bootstrap() {
-        Task {
-            if let remoteTheme = await client.fetchActiveThemeRemote() {
-                self.activeTheme = remoteTheme
-            }
-            try? await Task.sleep(nanoseconds: 650_000_000)
+    private func bootstrap(isRetry: Bool = false) {
+        bootstrapTask?.cancel()
+        slowStartupTask?.cancel()
 
-            if let session = client.getSession() {
-                self.currentPhoneNumber = session.phone
-                self.isAuthenticated = true
-                self.isGuestMode = false
-                if let cached = currentUser {
-                    self.destination = (cached.role == .provider) ? .providerHome : .customerHome
-                } else {
-                    self.destination = (activeRole == .provider) ? .providerHome : .customerHome
+        if isRetry {
+            isRetryingStartup = true
+        }
+        startupState = .loading
+
+        slowStartupTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled, let self, self.startupState == .loading else { return }
+            self.startupState = .slowLoading
+        }
+
+        bootstrapTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.slowStartupTask?.cancel()
+                self.isRetryingStartup = false
+            }
+
+            let themeResult = await client.fetchActiveThemeStatus()
+            guard !Task.isCancelled else { return }
+
+            switch themeResult {
+            case .success(let remoteTheme):
+                if let remoteTheme {
+                    self.activeTheme = remoteTheme
                 }
-                await hydrateAuthenticatedSession(phone: session.phone, userId: session.userId)
-                startRealtimeAndSyncLoops()
-            } else if defaults.bool(forKey: PrefKeys.onboardingDone) {
-                self.isGuestMode = true
-                self.destination = .customerHome
+                self.isOfflineBannerVisible = false
+                self.startupState = .ready
+                await self.routeAfterStartup(allowRemoteHydration: true)
+
+            case .failure:
+                self.isOfflineBannerVisible = true
+                if (client.getSession() != nil && currentUser != nil) || defaults.bool(forKey: PrefKeys.onboardingDone) {
+                    self.startupState = .ready
+                    await self.routeAfterStartup(allowRemoteHydration: false)
+                } else {
+                    self.startupState = .offline(Strings.copy(
+                        en: "Unable to connect to HomEase. Check your internet connection and tap Retry.",
+                        ur: "ہوم ایز سے رابطہ نہیں ہو سکا۔ انٹرنیٹ چیک کریں اور دوبارہ کوشش کریں۔",
+                        self.language
+                    ))
+                }
+            }
+        }
+    }
+
+    func retryBootstrap() {
+        bootstrap(isRetry: true)
+    }
+
+    func continueOfflineFromStartup() {
+        bootstrapTask?.cancel()
+        slowStartupTask?.cancel()
+        isOfflineBannerVisible = true
+        startupState = .ready
+        Task {
+            await routeAfterStartup(allowRemoteHydration: false)
+        }
+    }
+
+    private func routeAfterStartup(allowRemoteHydration: Bool) async {
+        if let session = client.getSession() {
+            self.currentPhoneNumber = session.phone
+            self.isAuthenticated = true
+            self.isGuestMode = false
+            if let cached = currentUser {
+                self.destination = (cached.role == .provider) ? .providerHome : .customerHome
             } else {
-                self.destination = .languageSelect
+                self.destination = (activeRole == .provider) ? .providerHome : .customerHome
+            }
+            if allowRemoteHydration {
+                await hydrateAuthenticatedSession(phone: session.phone, userId: session.userId)
+            }
+            startRealtimeAndSyncLoops()
+        } else if defaults.bool(forKey: PrefKeys.onboardingDone) {
+            self.isGuestMode = true
+            self.destination = .customerHome
+        } else {
+            self.destination = .languageSelect
+        }
+    }
+
+    func retryConnection() async {
+        guard !isRetryingConnection else { return }
+        isRetryingConnection = true
+        defer { isRetryingConnection = false }
+
+        if isAuthenticated {
+            await refreshAllData()
+        } else {
+            let res = await client.fetchActiveThemeStatus()
+            if case .success(let remoteTheme) = res {
+                if let remoteTheme { self.activeTheme = remoteTheme }
+                self.isOfflineBannerVisible = false
+            } else {
+                self.isOfflineBannerVisible = true
             }
         }
     }

@@ -30,7 +30,12 @@ struct ProviderWorkView: View {
                 }
 
                 if viewModel.isOfflineBannerVisible {
-                    OfflineStatusBanner(language: viewModel.language)
+                    OfflineStatusBanner(
+                        language: viewModel.language,
+                        isRetrying: viewModel.isRetryingConnection
+                    ) {
+                        Task { await viewModel.retryConnection() }
+                    }
                 }
 
                 if let err = viewModel.providerActionError {

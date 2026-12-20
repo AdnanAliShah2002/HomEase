@@ -2,17 +2,86 @@ import SwiftUI
 import Combine
 
 struct SplashView: View {
+    @ObservedObject var viewModel: HomEaseViewModel
+
+    private var isStartupPending: Bool {
+        viewModel.startupState == .loading || viewModel.startupState == .slowLoading
+    }
+
     var body: some View {
         ZStack {
             HomEaseColors.paper.ignoresSafeArea()
-            VStack(spacing: 14) {
-                HomeaseLogoMark(size: 68)
-                Text("HomEase")
-                    .font(HomEaseFont.display(28, weight: .extrabold))
-                    .foregroundStyle(HomEaseColors.ink)
-                Text("Home help, on demand.")
-                    .font(HomEaseFont.ui(14, weight: .medium))
-                    .foregroundStyle(HomEaseColors.quiet)
+
+            VStack(spacing: 24) {
+                Spacer()
+
+                HomEaseLaunchLockup(
+                    markSize: 132,
+                    isPendingAfterEntry: isStartupPending,
+                    variant: .standard
+                )
+
+                if viewModel.startupState == .slowLoading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(HomEaseColors.pine)
+                            .scaleEffect(0.85)
+                        Text(Strings.copy(
+                            en: "Connecting to HomEase…",
+                            ur: "ہوم ایز سے رابطہ ہو رہا ہے…",
+                            viewModel.language
+                        ))
+                        .font(HomEaseFont.ui(13.5, weight: .medium, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.quiet)
+                    }
+                    .transition(.opacity)
+                } else if case .offline(let message) = viewModel.startupState {
+                    ConciergeCard(background: HomEaseColors.card) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "wifi.slash")
+                                    .foregroundStyle(HomEaseColors.cedarAmber)
+                                Text(Strings.copy(
+                                    en: "Connection unavailable",
+                                    ur: "انٹرنیٹ دستیاب نہیں",
+                                    viewModel.language
+                                ))
+                                .font(HomEaseFont.ui(15, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.ink)
+                            }
+
+                            Text(message)
+                                .font(HomEaseFont.ui(13.5, weight: .medium, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.quiet)
+
+                            PrimaryCTAButton(
+                                title: Strings.copy(en: "Retry", ur: "دوبارہ کوشش کریں", viewModel.language),
+                                language: viewModel.language,
+                                isLoading: viewModel.isRetryingStartup
+                            ) {
+                                viewModel.retryBootstrap()
+                            }
+
+                            Button {
+                                viewModel.continueOfflineFromStartup()
+                            } label: {
+                                Text(Strings.copy(
+                                    en: "Continue offline",
+                                    ur: "آف لائن جاری رکھیں",
+                                    viewModel.language
+                                ))
+                                .font(HomEaseFont.ui(13.5, weight: .semibold, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.pine)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .transition(.opacity)
+                }
+
+                Spacer()
             }
         }
     }

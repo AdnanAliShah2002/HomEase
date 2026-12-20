@@ -144,4 +144,28 @@ final class HomEaseCoreTests: XCTestCase {
             "job_4293e593c7e94616"
         )
     }
+
+    func testBrandKitVectorsAndWordmarkBounds() {
+        let markPaths = [
+            HomEaseBrandGeometry.roofUnitPath,
+            HomEaseBrandGeometry.baseDoorUnitPath,
+            HomEaseBrandGeometry.rightWingUnitPath,
+            HomEaseBrandGeometry.outlineTraceUnitPath,
+            HomEaseBrandGeometry.seamTopUnitPath,
+            HomEaseBrandGeometry.seamDoorUnitPath
+        ]
+        for path in markPaths {
+            let rect = path.boundingRect
+            XCTAssertFalse(rect.isEmpty)
+            XCTAssertGreaterThanOrEqual(rect.minX, 20)
+            XCTAssertLessThanOrEqual(rect.maxX, 220)
+            XCTAssertGreaterThanOrEqual(rect.minY, 10)
+            XCTAssertLessThanOrEqual(rect.maxY, 220)
+        }
+
+        let wordRect = HomEaseBrandGeometry.wordmarkUnitPath.boundingRect
+        XCTAssertFalse(wordRect.isEmpty)
+        XCTAssertEqual(wordRect.width, HomEaseBrandGeometry.wordmarkWidth, accuracy: 0.5)
+        XCTAssertEqual(wordRect.height, HomEaseBrandGeometry.wordmarkHeight, accuracy: 0.5)
+    }
 }

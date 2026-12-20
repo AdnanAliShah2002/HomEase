@@ -4,58 +4,33 @@ import SwiftUI
 
 struct HomeaseLogoMark: View {
     var size: CGFloat = 44
-    var primaryColor: Color = HomEaseColors.pine
-    var accentColor: Color = HomEaseColors.peach
+    var variant: HomEaseMarkVariant = .standard
 
     var body: some View {
-        Canvas { context, canvasSize in
-            let w = canvasSize.width
-            let h = canvasSize.height
-            let strokeWidth = max(2.0, w * 0.085)
-
-            var house = Path()
-            house.move(to: CGPoint(x: w * 0.50, y: h * 0.14))
-            house.addLine(to: CGPoint(x: w * 0.86, y: h * 0.43))
-            house.addLine(to: CGPoint(x: w * 0.86, y: h * 0.84))
-            house.addLine(to: CGPoint(x: w * 0.14, y: h * 0.84))
-            house.addLine(to: CGPoint(x: w * 0.14, y: h * 0.43))
-            house.closeSubpath()
-            context.stroke(
-                house,
-                with: .color(primaryColor),
-                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
-            )
-
-            var door = Path()
-            door.move(to: CGPoint(x: w * 0.39, y: h * 0.84))
-            door.addLine(to: CGPoint(x: w * 0.39, y: h * 0.55))
-            door.addLine(to: CGPoint(x: w * 0.61, y: h * 0.55))
-            door.addLine(to: CGPoint(x: w * 0.61, y: h * 0.84))
-            context.stroke(
-                door,
-                with: .color(primaryColor),
-                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
-            )
-
-            let r = w * 0.055
-            let dotRect = CGRect(x: w * 0.50 - r, y: h * 0.34 - r, width: r * 2, height: r * 2)
-            context.fill(Path(ellipseIn: dotRect), with: .color(accentColor))
-        }
-        .frame(width: size, height: size)
+        HomEaseBrandMark(size: size, variant: variant)
     }
 }
 
 struct HomeaseHeaderLogo: View {
     var language: AppLanguage = .english
     var markSize: CGFloat = 26
+    var variant: HomEaseMarkVariant = .standard
+
+    private var wordmarkColor: Color {
+        switch variant {
+        case .standard: return HomEaseColors.pine
+        case .reversed: return HomEaseColors.paper
+        case .monochrome(let color): return color
+        }
+    }
 
     var body: some View {
         HStack(spacing: 8) {
-            HomeaseLogoMark(size: markSize)
-            Text("HomEase")
-                .font(HomEaseFont.display(18, weight: .extrabold, language: .english))
-                .foregroundStyle(HomEaseColors.ink)
+            HomEaseBrandMark(size: markSize, variant: variant)
+            HomEaseWordmark(height: max(13, markSize * 0.64), color: wordmarkColor)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("HomEase")
     }
 }
 
@@ -376,9 +351,11 @@ struct EmptyStateCard: View {
 
 struct OfflineStatusBanner: View {
     let language: AppLanguage
+    var isRetrying: Bool = false
+    var onRetry: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: "wifi.slash")
                 .font(.system(size: 13, weight: .semibold))
             Text(Strings.copy(
@@ -387,10 +364,29 @@ struct OfflineStatusBanner: View {
                 language
             ))
             .font(HomEaseFont.ui(12.5, weight: .semibold, language: language))
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let onRetry {
+                Button(action: onRetry) {
+                    if isRetrying {
+                        ProgressView()
+                            .tint(HomEaseColors.cedarAmber)
+                            .scaleEffect(0.8)
+                    } else {
+                        Text(Strings.copy(en: "Retry", ur: "دوبارہ کوشش", language))
+                            .font(HomEaseFont.ui(12, weight: .bold, language: language))
+                    }
+                }
+                .disabled(isRetrying)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.7))
+                .clipShape(Capsule())
+            }
         }
         .foregroundStyle(HomEaseColors.cedarAmber)
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HomEaseColors.cedarAmberContainer)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

@@ -256,9 +256,10 @@ final class HomEaseSupabaseClient {
         url: URL,
         token: String,
         body: Any?,
-        extraHeaders: [String: String]
+        extraHeaders: [String: String],
+        timeoutInterval: TimeInterval = 20
     ) async throws -> (Data, HTTPURLResponse) {
-        var req = URLRequest(url: url, timeoutInterval: 20)
+        var req = URLRequest(url: url, timeoutInterval: timeoutInterval)
         req.httpMethod = method
         baseHeaders(bearer: token).forEach { req.setValue($1, forHTTPHeaderField: $0) }
         extraHeaders.forEach { req.setValue($1, forHTTPHeaderField: $0) }
@@ -1069,23 +1070,40 @@ final class HomEaseSupabaseClient {
         }
     }
 
-    func fetchActiveThemeRemote() async -> MobileAppTheme? {
-        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/rest/v1/app_themes?is_active=eq.true&select=*&limit=1") else { return nil }
+    func fetchActiveThemeStatus() async -> Result<MobileAppTheme?, Error> {
+        guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/rest/v1/app_themes?is_active=eq.true&select=*&limit=1") else {
+            return .failure(HomEaseAPIError.invalidResponse)
+        }
         do {
-            let (data, http) = try await performRequest(method: "GET", url: url, token: HomEaseConfig.supabaseAnonKey, body: nil, extraHeaders: [:])
-            guard (200...299).contains(http.statusCode),
-                  let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-                  let obj = arr.first else { return nil }
-            return MobileAppTheme(
+            let (data, http) = try await performRequest(
+                method: "GET",
+                url: url,
+                token: HomEaseConfig.supabaseAnonKey,
+                body: nil,
+                extraHeaders: [:],
+                timeoutInterval: 5.0
+            )
+            guard (200...299).contains(http.statusCode) else {
+                return .failure(HomEaseAPIError.httpError(http.statusCode, "Unable to reach HomEase (\(http.statusCode))."))
+            }
+            guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                  let obj = arr.first else {
+                return .success(nil)
+            }
+            return .success(MobileAppTheme(
                 name: Self.cleanString(obj["name"]) ?? "Concierge",
                 primaryHex: Self.cleanString(obj["primary_color"]) ?? "#153C30",
                 accentHex: Self.cleanString(obj["accent_color"]) ?? "#FF9368",
                 backgroundHex: Self.cleanString(obj["background_color"]) ?? "#FAF9F5",
                 textHex: Self.cleanString(obj["text_color"]) ?? "#192A24"
-            )
+            ))
         } catch {
-            return nil
+            return .failure(error)
         }
+    }
+
+    func fetchActiveThemeRemote() async -> MobileAppTheme? {
+        try? await fetchActiveThemeStatus().get()
     }
 
     // MARK: - JSON Parsing Helpers (Clean null-safe mapping)

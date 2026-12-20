@@ -8,7 +8,7 @@ struct RootContentView: View {
             Group {
                 switch viewModel.destination {
                 case .splash:
-                    SplashView()
+                    SplashView(viewModel: viewModel)
                 case .languageSelect:
                     LanguageSelectView(viewModel: viewModel)
                 case .roleSelect:
