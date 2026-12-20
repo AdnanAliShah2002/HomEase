@@ -69,7 +69,9 @@ internal fun CustomerStart(
     onSignIn: () -> Unit,
     onService: (String) -> Unit,
     detect: suspend (String, String?) -> CategoryDetectionResult,
-    onPlan: (String, CategoryDetectionResult) -> Unit
+    onPlan: (String, CategoryDetectionResult) -> Unit,
+    onOpenConcierge: ((String?) -> Unit)? = null,
+    conciergeHasHistory: Boolean = false
 ) {
     val ur = language == AppLanguage.URDU
     fun copy(en: String, urText: String) = if (ur) urText else en
@@ -92,6 +94,12 @@ internal fun CustomerStart(
             return
         }
         val request = draft.trim()
+        if (onOpenConcierge != null && question == null && request.length >= 3) {
+            focus.clearFocus()
+            draft = ""
+            onOpenConcierge(request)
+            return
+        }
         val response = if (question == null) null else answer.trim()
         if (request.length < 3 || response?.isEmpty() == true) return
         focus.clearFocus()
@@ -246,6 +254,25 @@ internal fun CustomerStart(
                             }
                         }
                     } else Spacer(Modifier.height(20.dp))
+                    if (onOpenConcierge != null) {
+                        TextButton(
+                            onClick = { onOpenConcierge(null) },
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .testTag("open_concierge_chat_btn")
+                        ) {
+                            Text(
+                                text = if (conciergeHasHistory) {
+                                    copy("Resume Concierge conversation →", "پچھلی کنسیئرج گفتگو جاری رکھیں ←")
+                                } else {
+                                    copy("Open conversational HomEase Concierge →", "ہوم ایز کنسیئرج چیٹ کھولیں ←")
+                                },
+                                color = Pine,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp
+                            )
+                        }
+                    }
                     HorizontalDivider(color = Color(0xffdfdfd7))
                     Text(copy("Services", "خدمات"), Modifier.padding(vertical = 14.dp),
                         fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)

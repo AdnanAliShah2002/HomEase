@@ -116,6 +116,16 @@ class MainActivity : ComponentActivity() {
             val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
             val inAppMessageNotification by viewModel.inAppMessageNotification.collectAsStateWithLifecycle()
             val sessionExpiredMessage by viewModel.sessionExpiredMessage.collectAsStateWithLifecycle()
+            val isConciergeOpen by viewModel.isConciergeOpen.collectAsStateWithLifecycle()
+            val conciergeMessages by viewModel.conciergeMessages.collectAsStateWithLifecycle()
+            val conciergeDraft by viewModel.conciergeDraft.collectAsStateWithLifecycle()
+            val conciergePendingConfirmation by viewModel.conciergePendingConfirmation.collectAsStateWithLifecycle()
+            val conciergeStreamingText by viewModel.conciergeStreamingText.collectAsStateWithLifecycle()
+            val conciergeStatusText by viewModel.conciergeStatusText.collectAsStateWithLifecycle()
+            val conciergeBusy by viewModel.conciergeBusy.collectAsStateWithLifecycle()
+            val conciergeConfirmBusy by viewModel.conciergeConfirmBusy.collectAsStateWithLifecycle()
+            val conciergeError by viewModel.conciergeError.collectAsStateWithLifecycle()
+            val conciergeActionsEnabled by viewModel.conciergeActionsEnabled.collectAsStateWithLifecycle()
 
             // Handle cold-start and singleTop onNewIntent notification clicks once ViewModel is ready
             LaunchedEffect(pendingNotifClick) {
@@ -260,7 +270,9 @@ class MainActivity : ComponentActivity() {
                                 onUpdateProfile = { name, cityArea, savedAddresses -> viewModel.updateCustomerProfile(name, cityArea, savedAddresses) },
                                 onOpenLiquidGlassShowcase = { viewModel.openLiquidGlassShowcase() },
                                 onSignInFromGuest = { viewModel.startSignIn() },
-                                onLogout = { viewModel.logout() }
+                                onLogout = { viewModel.logout() },
+                                onOpenConcierge = { prompt -> viewModel.openConcierge(prompt) },
+                                conciergeHasHistory = conciergeMessages.isNotEmpty()
                             )
                         }
 
@@ -449,6 +461,30 @@ class MainActivity : ComponentActivity() {
                             onDismiss = {
                                 viewModel.dismissInAppMessageNotification()
                             }
+                        )
+                    }
+
+                    if (isConciergeOpen) {
+                        com.example.ui.components.ConciergeSheet(
+                            language = language,
+                            messages = conciergeMessages,
+                            activeDraft = conciergeDraft,
+                            pendingConfirmation = conciergePendingConfirmation,
+                            streamingText = conciergeStreamingText,
+                            statusText = conciergeStatusText,
+                            isBusy = conciergeBusy,
+                            isConfirming = conciergeConfirmBusy,
+                            actionsEnabled = conciergeActionsEnabled,
+                            errorText = conciergeError,
+                            onSendMessage = { text -> viewModel.sendConciergeMessage(text) },
+                            onConfirmAction = { card -> viewModel.confirmConciergeAction(card) },
+                            onOpenDraftInVisitPlan = { draft -> viewModel.openConciergeDraftInVisitPlan(draft) },
+                            onResetConversation = { viewModel.resetConciergeConversation() },
+                            onFallbackManualBooking = {
+                                viewModel.closeConcierge()
+                                viewModel.startNewRequestFlow(conciergeDraft?.categoryId)
+                            },
+                            onClose = { viewModel.closeConcierge() }
                         )
                     }
 

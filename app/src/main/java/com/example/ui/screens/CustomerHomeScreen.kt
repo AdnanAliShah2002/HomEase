@@ -161,7 +161,9 @@ fun CustomerHomeScreen(
     onUpdateProfile: (name: String, cityArea: String, savedAddresses: String) -> Unit = { _, _, _ -> },
     onOpenLiquidGlassShowcase: () -> Unit = {},
     onSignInFromGuest: () -> Unit = {},
-    onLogout: () -> Unit = {}
+    onLogout: () -> Unit = {},
+    onOpenConcierge: ((String?) -> Unit)? = null,
+    conciergeHasHistory: Boolean = false
 ) {
     var currentNavTab by remember { mutableStateOf("home") }
 
@@ -407,7 +409,9 @@ fun CustomerHomeScreen(
                                             request.contains(past.assetName, ignoreCase = true)
                                     }?.assetName.orEmpty()
                                     launchWithContext(result.categoryId, request, matchedAsset, result)
-                                }
+                                },
+                                onOpenConcierge = onOpenConcierge,
+                                conciergeHasHistory = conciergeHasHistory
                             )
                         }
                     }

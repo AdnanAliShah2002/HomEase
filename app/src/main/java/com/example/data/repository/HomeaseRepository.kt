@@ -28,7 +28,11 @@ class HomeaseRepository(private val database: AppDatabase) {
 
     init {
         CoroutineScope(Dispatchers.IO).launch {
-            seedInitialDataIfEmpty()
+            try {
+                seedInitialDataIfEmpty()
+            } catch (_: Exception) {
+                // Ignore cancellation / closed-db errors during test or process teardown
+            }
         }
     }
 

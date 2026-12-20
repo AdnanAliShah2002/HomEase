@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
@@ -17,6 +18,11 @@ import com.example.data.model.ProviderLocation
 import com.example.data.model.UserRole
 import com.example.data.remote.CategoryDetectionRemoteService
 import com.example.data.remote.CategoryDetectionResult
+import com.example.data.remote.ConciergeConfirmationCard
+import com.example.data.remote.ConciergeDraftPlan
+import com.example.data.remote.ConciergeGateway
+import com.example.data.remote.ConciergeMessage
+import com.example.data.remote.ConciergeRemoteService
 import com.example.data.remote.FirebasePhoneAuthService
 import com.example.data.remote.HomEaseSupabaseClient
 import com.example.data.remote.OtpRemoteService
@@ -106,6 +112,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val providerRemoteService = ProviderRemoteService(application)
     private val supabaseClient = HomEaseSupabaseClient.getInstance(application)
     private val categoryDetectionService = CategoryDetectionRemoteService()
+    private val conciergeService: ConciergeGateway = ConciergeRemoteService()
+    private val conciergePrefs = application.getSharedPreferences("homease_concierge", Context.MODE_PRIVATE)
     private val localThemeStore = LocalThemeStore(application)
     private val agoraVoiceManager = AgoraVoiceManager.getInstance(application)
 
@@ -119,6 +127,42 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     private val _activeChatJob = MutableStateFlow<ServiceRequestEntity?>(null)
     val activeChatJob: StateFlow<ServiceRequestEntity?> = _activeChatJob.asStateFlow()
+
+    // Phase 2 Conversational Concierge State
+    private val _isConciergeOpen = MutableStateFlow(false)
+    val isConciergeOpen: StateFlow<Boolean> = _isConciergeOpen.asStateFlow()
+
+    private val _conciergeConversationId = MutableStateFlow<String?>(
+        conciergePrefs.getString("conv_id", null)
+    )
+    val conciergeConversationId: StateFlow<String?> = _conciergeConversationId.asStateFlow()
+
+    private val _conciergeMessages = MutableStateFlow<List<ConciergeMessage>>(emptyList())
+    val conciergeMessages: StateFlow<List<ConciergeMessage>> = _conciergeMessages.asStateFlow()
+
+    private val _conciergeDraft = MutableStateFlow<ConciergeDraftPlan?>(null)
+    val conciergeDraft: StateFlow<ConciergeDraftPlan?> = _conciergeDraft.asStateFlow()
+
+    private val _conciergePendingConfirmation = MutableStateFlow<ConciergeConfirmationCard?>(null)
+    val conciergePendingConfirmation: StateFlow<ConciergeConfirmationCard?> = _conciergePendingConfirmation.asStateFlow()
+
+    private val _conciergeStreamingText = MutableStateFlow("")
+    val conciergeStreamingText: StateFlow<String> = _conciergeStreamingText.asStateFlow()
+
+    private val _conciergeStatusText = MutableStateFlow<String?>(null)
+    val conciergeStatusText: StateFlow<String?> = _conciergeStatusText.asStateFlow()
+
+    private val _conciergeBusy = MutableStateFlow(false)
+    val conciergeBusy: StateFlow<Boolean> = _conciergeBusy.asStateFlow()
+
+    private val _conciergeConfirmBusy = MutableStateFlow(false)
+    val conciergeConfirmBusy: StateFlow<Boolean> = _conciergeConfirmBusy.asStateFlow()
+
+    private val _conciergeError = MutableStateFlow<String?>(null)
+    val conciergeError: StateFlow<String?> = _conciergeError.asStateFlow()
+
+    private val _conciergeActionsEnabled = MutableStateFlow(true)
+    val conciergeActionsEnabled: StateFlow<Boolean> = _conciergeActionsEnabled.asStateFlow()
 
     // Dynamic Remote Theming State
     private val _currentTheme = MutableStateFlow<MobileAppTheme>(
@@ -824,6 +868,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 launch {
                     try {
                         if (savedRole == UserRole.CUSTOMER) {
+                            restoreConciergeHistory()
                             val remoteCustJobs = supabaseClient.getCustomerJobs(supabaseSession.userId).getOrNull().orEmpty()
                             for (jObj in remoteCustJobs) {
                                 val entity = jsonToServiceRequestEntity(jObj)
@@ -1347,9 +1392,182 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _fullscreenPingJob.value = null
         sessionManager.clearSession()
         supabaseClient.clearSession()
+        conciergePrefs.edit().clear().apply()
+        _isConciergeOpen.value = false
+        _conciergeConversationId.value = null
+        _conciergeMessages.value = emptyList()
+        _conciergeDraft.value = null
+        _conciergePendingConfirmation.value = null
+        _conciergeStreamingText.value = ""
+        _conciergeStatusText.value = null
+        _conciergeError.value = null
         acknowledgedJobWonIds.clear()
         _currentUser.value = null
         _currentDestination.value = AppNavDestination.ROLE_SELECT
+    }
+
+    private suspend fun getBearerTokenOrNull(): String? {
+        if (_isGuestMode.value || !supabaseClient.isAuthenticated()) return null
+        return supabaseClient.requireValidAuthHeaders()
+            .getOrNull()
+            ?.get("Authorization")
+            ?.removePrefix("Bearer ")
+            ?.trim()
+    }
+
+    fun openConcierge(initialPrompt: String? = null) {
+        if (_isGuestMode.value || !supabaseClient.isAuthenticated()) {
+            _isGuestMode.value = false
+            _isSignInMode.value = true
+            _otpSendError.value = "Sign in with WhatsApp to chat with HomEase AI."
+            _currentDestination.value = AppNavDestination.PHONE_ENTRY
+            return
+        }
+        _conciergeError.value = null
+        _isConciergeOpen.value = true
+        viewModelScope.launch {
+            restoreConciergeHistory()
+            val trimmed = initialPrompt?.trim()
+            if (!trimmed.isNullOrBlank()) {
+                sendConciergeMessage(trimmed)
+            }
+        }
+    }
+
+    fun closeConcierge() {
+        _isConciergeOpen.value = false
+    }
+
+    fun restoreConciergeHistory() {
+        viewModelScope.launch {
+            val savedId = _conciergeConversationId.value
+            val hist = conciergeService.loadHistory(savedId) { getBearerTokenOrNull() }
+            if (hist.success) {
+                if (!hist.conversationId.isNullOrBlank()) {
+                    _conciergeConversationId.value = hist.conversationId
+                    conciergePrefs.edit().putString("conv_id", hist.conversationId).apply()
+                }
+                _conciergeMessages.value = hist.messages
+                _conciergeDraft.value = hist.draft
+                _conciergePendingConfirmation.value = hist.pendingConfirmation
+                _conciergeActionsEnabled.value = hist.actionsEnabled
+            }
+        }
+    }
+
+    fun sendConciergeMessage(text: String) {
+        val clean = text.trim().take(700)
+        if (clean.length < 2 || _conciergeBusy.value) return
+        val localMsg = ConciergeMessage(
+            id = "local_${UUID.randomUUID()}",
+            role = "user",
+            content = clean
+        )
+        _conciergeMessages.value = _conciergeMessages.value + localMsg
+        _conciergeBusy.value = true
+        _conciergeError.value = null
+        _conciergeStreamingText.value = ""
+        _conciergeStatusText.value = null
+        val user = _currentUser.value
+        val idempKey = UUID.randomUUID().toString()
+
+        viewModelScope.launch {
+            val res = conciergeService.sendTurn(
+                message = clean,
+                conversationId = _conciergeConversationId.value,
+                cityArea = user?.cityArea?.ifBlank { null },
+                fullAddress = user?.homeAddress?.ifBlank { null },
+                lat = user?.lat,
+                lng = user?.lng,
+                language = _language.value.code,
+                idempotencyKey = idempKey,
+                accessTokenProvider = { getBearerTokenOrNull() },
+                onStatusUpdate = { status -> _conciergeStatusText.value = status },
+                onStreamDelta = { partial -> _conciergeStreamingText.value = partial }
+            )
+            _conciergeBusy.value = false
+            _conciergeStreamingText.value = ""
+            _conciergeStatusText.value = null
+
+            if (!res.success) {
+                _conciergeError.value = res.error ?: "Assistant unavailable right now."
+                return@launch
+            }
+            if (!res.conversationId.isNullOrBlank()) {
+                _conciergeConversationId.value = res.conversationId
+                conciergePrefs.edit().putString("conv_id", res.conversationId).apply()
+            }
+            res.assistantMessage?.let { assistantMsg ->
+                _conciergeMessages.value = _conciergeMessages.value + assistantMsg
+            }
+            if (res.draft != null) _conciergeDraft.value = res.draft
+            _conciergePendingConfirmation.value = res.pendingConfirmation
+            _conciergeActionsEnabled.value = res.actionsEnabled
+        }
+    }
+
+    fun confirmConciergeAction(confirmation: ConciergeConfirmationCard) {
+        if (_conciergeConfirmBusy.value) return
+        _conciergeConfirmBusy.value = true
+        _conciergeError.value = null
+        val idempKey = "confirm_${confirmation.id}"
+
+        viewModelScope.launch {
+            val res = conciergeService.confirmAction(confirmation, idempKey) { getBearerTokenOrNull() }
+            _conciergeConfirmBusy.value = false
+            if (!res.success) {
+                _conciergeError.value = res.error ?: "Confirmation failed."
+                restoreConciergeHistory()
+                return@launch
+            }
+            _conciergePendingConfirmation.value = null
+            if (confirmation.actionName == "submit_service_request") {
+                _conciergeDraft.value = null
+            }
+            res.assistantMessage?.let { msgText ->
+                _conciergeMessages.value = _conciergeMessages.value + ConciergeMessage(
+                    id = "confirm_${UUID.randomUUID()}",
+                    role = "assistant",
+                    content = msgText
+                )
+            }
+            val uid = supabaseClient.getSession()?.userId
+            if (!uid.isNullOrBlank()) {
+                val remoteJobs = supabaseClient.getCustomerJobs(uid).getOrNull().orEmpty()
+                for (jObj in remoteJobs) {
+                    val entity = jsonToServiceRequestEntity(jObj)
+                    val localId = repository.syncRemoteJob(entity)
+                    if (confirmation.actionName == "submit_service_request" && entity.remoteId == res.createdJobId) {
+                        val saved = entity.copy(id = localId)
+                        _activeLiveRequest.value = saved
+                        watchCustomerJobAccepted(entity.remoteId!!, localId)
+                        startWatchingOffersForJob(entity.remoteId, localId)
+                    }
+                }
+            }
+        }
+    }
+
+    fun resetConciergeConversation() {
+        viewModelScope.launch {
+            conciergeService.resetConversation { getBearerTokenOrNull() }
+            conciergePrefs.edit().remove("conv_id").apply()
+            _conciergeConversationId.value = null
+            _conciergeMessages.value = emptyList()
+            _conciergeDraft.value = null
+            _conciergePendingConfirmation.value = null
+            _conciergeError.value = null
+        }
+    }
+
+    fun openConciergeDraftInVisitPlan(draft: ConciergeDraftPlan) {
+        _isConciergeOpen.value = false
+        startNewRequestFlow(
+            categoryId = draft.categoryId,
+            prefilledProblem = draft.serviceNote ?: draft.specificProblem.orEmpty(),
+            prefilledAsset = draft.assetName.orEmpty(),
+            prefilledAiResult = draft.toDetectionResult()
+        )
     }
 
     suspend fun detectCategory(
