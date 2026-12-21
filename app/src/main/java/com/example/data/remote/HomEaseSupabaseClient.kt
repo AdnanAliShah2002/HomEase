@@ -73,7 +73,11 @@ data class PublicProviderProfile(
     val businessName: String?
 )
 
-class HomEaseSupabaseClient(private val context: Context? = null) {
+class HomEaseSupabaseClient(
+    private val context: Context? = null,
+    httpClientOverride: OkHttpClient? = null,
+    initialSession: SupabaseSession? = null
+) {
 
     companion object {
         const val SUPABASE_URL = "https://nsqrfagylbqrwlbvnsug.supabase.co"
@@ -128,7 +132,7 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         } catch (_: Exception) {}
     }
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = httpClientOverride ?: OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
@@ -149,7 +153,7 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         )
     }
 
-    private var inMemorySession: SupabaseSession? = null
+    private var inMemorySession: SupabaseSession? = initialSession
     private val refreshMutex = Mutex()
 
     private val _sessionExpiredEvent = MutableStateFlow<String?>(null)
@@ -1545,7 +1549,10 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 val raw = resp.body?.string().orEmpty().trim()
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(
-                        IOException(parseAuthErrorMessage(raw, "Failed to submit request (HTTP ${resp.code})"))
+                        BookingHttpException(
+                            statusCode = resp.code,
+                            message = parseAuthErrorMessage(raw, "Failed to submit request (HTTP ${resp.code})")
+                        )
                     )
                 }
                 val json = JSONObject(raw)
@@ -1572,6 +1579,33 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 }
                 val immediateExec = sbObj?.optJSONObject("execution")?.optBoolean("executed", false) == true
                 Result.success(Triple(jobId, policy, immediateExec))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getJobByClientRequestId(clientRequestId: String): Result<JSONObject?> = withContext(Dispatchers.IO) {
+        try {
+            if (!isValidUuid(clientRequestId)) return@withContext Result.success(null)
+            val url = "$SUPABASE_URL/rest/v1/jobs?client_request_id=eq.$clientRequestId&select=*&limit=1"
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(url)
+                    .get()
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IOException("Lookup by client_request_id failed (HTTP ${resp.code}): $raw"))
+                }
+                val arr = JSONArray(raw)
+                Result.success(if (arr.length() > 0) arr.getJSONObject(0) else null)
             }
         } catch (e: Exception) {
             Result.failure(e)

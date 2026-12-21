@@ -36,7 +36,7 @@ jobs:
             echo "::error::Missing DEBUG_KEYSTORE_BASE64 repository secret. Do not regenerate ephemeral keystores because Firebase Phone Auth requires stable SHA-1/SHA-256 fingerprints."
             exit 1
           fi
-          printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > debug.keystore
           keytool -list -v \
             -keystore debug.keystore \
             -storepass "${DEBUG_STORE_PASSWORD:-android}" \
@@ -45,13 +45,13 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build debug APK
+      - name: Run unit tests & build debug APK
         env:
           DEBUG_KEYSTORE_PATH: ${{ github.workspace }}/debug.keystore
           DEBUG_STORE_PASSWORD: ${{ secrets.DEBUG_STORE_PASSWORD || 'android' }}
           DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS || 'androiddebugkey' }}
           DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD || 'android' }}
-        run: ./gradlew assembleDebug
+        run: ./gradlew testDebugUnitTest assembleDebug --console=plain
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

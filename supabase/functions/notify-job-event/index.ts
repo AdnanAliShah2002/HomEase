@@ -287,6 +287,113 @@ async function pruneInvalidTokens(
   await supabaseAdmin.from("users").update({ fcm_token: null }).in("fcm_token", unique)
 }
 
+export interface NotificationOutcomeInput {
+  dispatchedNow: number
+  priorSent: number
+  transientFailed: number
+  invalidPruned: number
+  lastError?: string | null
+  totalAttemptedTargets?: number
+}
+
+export interface NotificationOutcomeResult {
+  eventStatus: "sent" | "failed" | "partial_failed"
+  retryable: boolean
+  httpStatus: number
+  summaryError: string | null
+}
+
+export function computeNotificationOutcome(input: NotificationOutcomeInput): NotificationOutcomeResult {
+  const totalSent = Math.max(0, input.dispatchedNow) + Math.max(0, input.priorSent)
+  const transientFailed = Math.max(0, input.transientFailed)
+  const invalidPruned = Math.max(0, input.invalidPruned)
+  const hasTransient = transientFailed > 0
+  const hasInvalid = invalidPruned > 0
+  const anyFailed = hasTransient || hasInvalid
+
+  if (!anyFailed) {
+    return { eventStatus: "sent", retryable: false, httpStatus: 200, summaryError: null }
+  }
+  if (totalSent > 0 && hasTransient) {
+    return {
+      eventStatus: "partial_failed",
+      retryable: true,
+      httpStatus: 207,
+      summaryError: `${transientFailed} transient failure(s), ${invalidPruned} invalid pruned (${input.lastError ?? "partial"})`,
+    }
+  }
+  if (totalSent > 0 && !hasTransient && hasInvalid) {
+    return {
+      eventStatus: "sent",
+      retryable: false,
+      httpStatus: 200,
+      summaryError: `${invalidPruned} invalid token(s) removed`,
+    }
+  }
+  return {
+    eventStatus: "failed",
+    retryable: hasTransient,
+    httpStatus: 502,
+    summaryError: hasTransient
+      ? `${transientFailed} transient failure(s) (${input.lastError ?? "unknown"})`
+      : `${invalidPruned} invalid token(s) pruned (${input.lastError ?? "invalid_tokens"})`,
+  }
+}
+
+export interface ReceiptRetryItem {
+  token: string
+  userId?: string | null
+  sendResult: FcmSendResult
+}
+
+export function evaluateRetryReceiptsBatch(
+  priorSentTokens: number,
+  retryResults: ReceiptRetryItem[],
+): {
+  sentInBatch: number
+  transientFailedInBatch: number
+  invalidTokensInBatch: string[]
+  firstError: string | null
+  outcome: NotificationOutcomeResult
+} {
+  let sentInBatch = 0
+  let transientFailedInBatch = 0
+  const invalidTokensInBatch: string[] = []
+  let firstError: string | null = null
+
+  for (const item of retryResults) {
+    if (item.sendResult.success) {
+      sentInBatch++
+    } else if (item.sendResult.permanentInvalid) {
+      invalidTokensInBatch.push(item.token)
+      if (!firstError && item.sendResult.error) firstError = item.sendResult.error
+    } else {
+      transientFailedInBatch++
+      if (!firstError && item.sendResult.error) firstError = item.sendResult.error
+    }
+  }
+
+  const outcome = computeNotificationOutcome({
+    dispatchedNow: sentInBatch,
+    priorSent: priorSentTokens,
+    transientFailed: transientFailedInBatch,
+    invalidPruned: invalidTokensInBatch.length,
+    lastError: firstError,
+    totalAttemptedTargets: retryResults.length,
+  })
+
+  return {
+    sentInBatch,
+    transientFailedInBatch,
+    invalidTokensInBatch,
+    firstError,
+    outcome,
+  }
+}
+
+const isTestRuntime = Boolean((globalThis as Record<string, unknown>).__HOMEASE_NOTIFY_TEST__)
+
+if (!isTestRuntime) {
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders })
@@ -412,15 +519,17 @@ serve(async (req) => {
 
         let sentThisStage = 0
         let transientFailStage = 0
-        let firstTransientError: string | null = null
+        let firstStageError: string | null = null
         const invalidTokensThisStage: string[] = []
+        let priorSentThisStage = 0
         if (matchingIds.length > 0) {
           const { data: alreadyReceipts } = await supabaseAdmin
             .from("notification_delivery_receipts")
-            .select("fcm_token")
+            .select("fcm_token, dedupe_key")
             .like("dedupe_key", `job_ping:${escJobId}%`)
             .eq("status", "sent")
           const alreadySet = new Set((alreadyReceipts ?? []).map((r) => String(r.fcm_token)))
+          priorSentThisStage = (alreadyReceipts ?? []).filter((r) => String(r.dedupe_key) === dedupeKey).length
           const { data: tokRows } = await supabaseAdmin
             .from("device_tokens")
             .select("fcm_token, user_id")
@@ -444,6 +553,7 @@ serve(async (req) => {
               serviceAccount,
               fcmAccessToken,
             )
+            const nowStageIso = new Date().toISOString()
             if (res.success) {
               sentThisStage++
               await supabaseAdmin.from("notification_delivery_receipts").upsert({
@@ -452,21 +562,32 @@ serve(async (req) => {
                 user_id: target.user_id ?? null,
                 status: "sent",
                 attempts: claim.attempts,
-                updated_at: new Date().toISOString(),
+                last_error: null,
+                updated_at: nowStageIso,
               }, { onConflict: "dedupe_key,fcm_token" })
             } else if (res.permanentInvalid) {
               invalidTokensThisStage.push(target.fcm_token)
-            } else if (res.transientFailure) {
+              if (!firstStageError) firstStageError = res.error ?? "invalid_token"
+              await supabaseAdmin.from("notification_delivery_receipts").upsert({
+                dedupe_key: dedupeKey,
+                fcm_token: target.fcm_token,
+                user_id: target.user_id ?? null,
+                status: "invalid_token",
+                last_error: res.error ?? "invalid_token",
+                attempts: claim.attempts,
+                updated_at: nowStageIso,
+              }, { onConflict: "dedupe_key,fcm_token" })
+            } else {
               transientFailStage++
-              if (!firstTransientError) firstTransientError = res.error ?? "fcm_transient_error"
+              if (!firstStageError) firstStageError = res.error ?? "fcm_transient_error"
               await supabaseAdmin.from("notification_delivery_receipts").upsert({
                 dedupe_key: dedupeKey,
                 fcm_token: target.fcm_token,
                 user_id: target.user_id ?? null,
                 status: "failed_transient",
-                error: res.error ?? "fcm_transient_error",
+                last_error: res.error ?? "fcm_transient_error",
                 attempts: claim.attempts,
-                updated_at: new Date().toISOString(),
+                updated_at: nowStageIso,
               }, { onConflict: "dedupe_key,fcm_token" })
             }
           }
@@ -474,11 +595,18 @@ serve(async (req) => {
             await pruneInvalidTokens(supabaseAdmin, invalidTokensThisStage)
           }
         }
+        const stageOutcome = computeNotificationOutcome({
+          dispatchedNow: sentThisStage,
+          priorSent: priorSentThisStage,
+          transientFailed: transientFailStage,
+          invalidPruned: invalidTokensThisStage.length,
+          lastError: firstStageError,
+        })
         await finalizeNotificationEvent(
           supabaseAdmin,
           dedupeKey,
-          transientFailStage > 0 ? "partial_failed" : "sent",
-          firstTransientError,
+          stageOutcome.eventStatus,
+          stageOutcome.summaryError,
         )
         await supabaseAdmin
           .from("dispatch_orchestration_runs")
@@ -513,14 +641,15 @@ serve(async (req) => {
         if (!dKey || !jId || !eType) continue
         const claim = await claimNotificationEventAtomic(supabaseAdmin, dKey, eType, jId)
         if (!claim.claimed) continue
-        const { data: failedReceipts } = await supabaseAdmin
+        const { data: allReceipts } = await supabaseAdmin
           .from("notification_delivery_receipts")
-          .select("fcm_token, user_id")
+          .select("fcm_token, user_id, status")
           .eq("dedupe_key", dKey)
-          .eq("status", "failed_transient")
-        const invalidBatch: string[] = []
-        let okBatch = 0
-        for (const t of (failedReceipts ?? []) as TokenTarget[]) {
+        const priorSentForEvent = (allReceipts ?? []).filter((r) => String(r.status) === "sent").length
+        const failedReceipts = (allReceipts ?? []).filter((r) => String(r.status) === "failed_transient") as TokenTarget[]
+
+        const retryItems: ReceiptRetryItem[] = []
+        for (const t of failedReceipts) {
           const res = await sendFcmV1Message(
             t.fcm_token,
             "HomEase Booking Update",
@@ -530,26 +659,49 @@ serve(async (req) => {
             serviceAccount,
             fcmAccessToken,
           )
+          retryItems.push({ token: t.fcm_token, userId: t.user_id ?? null, sendResult: res })
+          const nowRetryIso = new Date().toISOString()
           if (res.success) {
-            okBatch++
             await supabaseAdmin.from("notification_delivery_receipts").upsert({
               dedupe_key: dKey,
               fcm_token: t.fcm_token,
               user_id: t.user_id ?? null,
               status: "sent",
               attempts: claim.attempts,
-              updated_at: new Date().toISOString(),
+              last_error: null,
+              updated_at: nowRetryIso,
             }, { onConflict: "dedupe_key,fcm_token" })
           } else if (res.permanentInvalid) {
-            invalidBatch.push(t.fcm_token)
+            await supabaseAdmin.from("notification_delivery_receipts").upsert({
+              dedupe_key: dKey,
+              fcm_token: t.fcm_token,
+              user_id: t.user_id ?? null,
+              status: "invalid_token",
+              attempts: claim.attempts,
+              last_error: res.error ?? "invalid_token",
+              updated_at: nowRetryIso,
+            }, { onConflict: "dedupe_key,fcm_token" })
+          } else {
+            await supabaseAdmin.from("notification_delivery_receipts").upsert({
+              dedupe_key: dKey,
+              fcm_token: t.fcm_token,
+              user_id: t.user_id ?? null,
+              status: "failed_transient",
+              attempts: claim.attempts,
+              last_error: res.error ?? "transient_failure",
+              updated_at: nowRetryIso,
+            }, { onConflict: "dedupe_key,fcm_token" })
           }
         }
-        if (invalidBatch.length > 0) await pruneInvalidTokens(supabaseAdmin, invalidBatch)
+        const batchEval = evaluateRetryReceiptsBatch(priorSentForEvent, retryItems)
+        if (batchEval.invalidTokensInBatch.length > 0) {
+          await pruneInvalidTokens(supabaseAdmin, batchEval.invalidTokensInBatch)
+        }
         await finalizeNotificationEvent(
           supabaseAdmin,
           dKey,
-          okBatch > 0 ? "sent" : "partial_failed",
-          okBatch > 0 ? null : "Transient retry deferred",
+          batchEval.outcome.eventStatus,
+          batchEval.outcome.summaryError,
         )
         retriedCount++
       }
@@ -735,47 +887,15 @@ serve(async (req) => {
       }
     }
 
-    const computeEventOutcome = (): {
-      eventStatus: "sent" | "failed" | "partial_failed"
-      retryable: boolean
-      httpStatus: number
-      summaryError: string | null
-    } => {
-      const totalSent = dispatchedCount + priorSentCount
-      const hasTransient = transientFailedCount > 0
-      const hasInvalid = invalidRemovedCount > 0
-      const anyFailed = hasTransient || hasInvalid
-
-      if (!anyFailed) {
-        return { eventStatus: "sent", retryable: false, httpStatus: 200, summaryError: null }
-      }
-      if (totalSent > 0 && hasTransient) {
-        return {
-          eventStatus: "partial_failed",
-          retryable: true,
-          httpStatus: 207,
-          summaryError: `${transientFailedCount} transient failure(s), ${invalidRemovedCount} invalid pruned (${deliveryError ?? "partial"})`,
-        }
-      }
-      if (totalSent > 0 && !hasTransient && hasInvalid) {
-        // Remaining valid devices received it; dead tokens were cleaned up cleanly
-        return {
-          eventStatus: "sent",
-          retryable: false,
-          httpStatus: 200,
-          summaryError: `${invalidRemovedCount} invalid token(s) removed`,
-        }
-      }
-      // Zero deliveries across attempts
-      return {
-        eventStatus: "failed",
-        retryable: hasTransient,
-        httpStatus: 502,
-        summaryError: hasTransient
-          ? `${transientFailedCount} transient failure(s) (${deliveryError ?? "unknown"})`
-          : `${invalidRemovedCount} invalid token(s) pruned (${deliveryError ?? "invalid_tokens"})`,
-      }
-    }
+    const computeEventOutcome = (): NotificationOutcomeResult =>
+      computeNotificationOutcome({
+        dispatchedNow: dispatchedCount,
+        priorSent: priorSentCount,
+        transientFailed: transientFailedCount,
+        invalidPruned: invalidRemovedCount,
+        lastError: deliveryError,
+        totalAttemptedTargets: totalTargets.count,
+      })
 
     let finalOutcome = {
       eventStatus: "sent" as "sent" | "failed" | "partial_failed",
@@ -1242,3 +1362,4 @@ serve(async (req) => {
     )
   }
 })
+}

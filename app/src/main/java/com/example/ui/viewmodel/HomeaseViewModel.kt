@@ -118,8 +118,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val authAttemptSeq = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile
     private var lastOtpSentEpochMs: Long = 0L
-    @Volatile
-    private var pendingClientRequestId: String? = null
+    private val bookingIdempotencyStore = com.example.data.remote.BookingIdempotencyStore(
+        com.example.data.remote.SharedPrefsIdempotencyStore(
+            application.getSharedPreferences("homease_booking_idempotency", Context.MODE_PRIVATE)
+        )
+    )
     private val providerRemoteService = ProviderRemoteService(application)
     private val supabaseClient = HomEaseSupabaseClient.getInstance(application)
     private val categoryDetectionService = CategoryDetectionRemoteService()
@@ -1493,6 +1496,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 runCatching { supabaseClient.updateProviderPresence(isOnline = false) }
             }
         }
+        bookingIdempotencyStore.clearKey(supabaseClient.getSession()?.userId)
         unregisterActiveDeviceTokenAsync(tokenSnapshot, jwtSnapshot)
         supabaseClient.acknowledgeSessionExpired()
         firebasePhoneAuthService.signOut()
@@ -1979,12 +1983,21 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun syncRemoteCustomerJobs(uid: String) {
+        val pending = bookingIdempotencyStore.peekPendingSubmission(uid)
         val remoteJobs = supabaseClient.getCustomerJobs(uid).getOrNull().orEmpty()
         for (jObj in remoteJobs) {
             val entity = jsonToServiceRequestEntity(jObj)
             val localId = repository.syncRemoteJob(entity)
+            val synced = entity.copy(id = localId)
             if (_activeLiveRequest.value?.remoteId == entity.remoteId) {
-                _activeLiveRequest.value = entity.copy(id = localId)
+                _activeLiveRequest.value = synced
+            }
+            if (pending != null && jObj.optString("client_request_id") == pending.clientRequestId) {
+                bookingIdempotencyStore.clearKey(uid)
+                if (_activeLiveRequest.value == null && entity.status !in listOf("COMPLETED", "CANCELLED")) {
+                    _activeLiveRequest.value = synced
+                    _trackingJob.value = synced
+                }
             }
         }
     }
@@ -2936,7 +2949,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         smartPolicyConfig: SmartBookingPolicyConfig? = null
     ) {
         if (_isSubmittingRequest.value) return
-        val clientRequestId = pendingClientRequestId ?: UUID.randomUUID().toString().also { pendingClientRequestId = it }
+        val sessionUserId = supabaseClient.getSession()?.userId
+        val normalizedCat = com.example.data.model.ServiceCatalog.normalizeCategoryId(request.categoryId)
+        val requestSignature = com.example.data.remote.BookingIdempotencyStore.computeSignature(
+            categoryId = normalizedCat,
+            serviceTitle = request.serviceTitle,
+            fullAddress = request.fullAddress,
+            budgetRs = request.budgetRs,
+            dispatchMode = request.dispatchMode,
+            bookingType = request.bookingType,
+            smartBookingMaxRs = smartPolicyConfig?.takeIf { it.enabled }?.maxPriceRs
+        )
+        val clientRequestId = bookingIdempotencyStore.resolveOrCreateKey(sessionUserId, requestSignature)
         viewModelScope.launch {
             _isSubmittingRequest.value = true
             _requestSubmissionError.value = null
@@ -2952,7 +2976,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 customerPhone = request.customerPhone,
                 customerName = request.customerName,
                 category = request.categoryTitle,
-                categoryId = com.example.data.model.ServiceCatalog.normalizeCategoryId(request.categoryId),
+                categoryId = normalizedCat,
                 serviceTitle = request.serviceTitle,
                 description = request.description,
                 cityArea = request.cityArea,
@@ -2976,9 +3000,13 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 smartPolicyConfig = smartPolicyConfig
             )
 
-            // 2. If the atomic Supabase write fails (including Smart Booking policy activation), DO NOT store any local booking
+            // 2. Preserve clientRequestId on transient/network failure so retries & restarts deduplicate safely;
+            // only clear key on non-retryable validation errors (4xx).
             if (createResult.isFailure) {
                 val ex = createResult.exceptionOrNull()
+                if (!com.example.data.remote.BookingIdempotencyStore.isRetryableSubmissionFailure(ex)) {
+                    bookingIdempotencyStore.clearKey(sessionUserId)
+                }
                 _isSubmittingRequest.value = false
                 _requestSubmissionError.value = formatActionError(
                     actionPrefix = "Could not submit request",
@@ -2988,7 +3016,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
 
-            pendingClientRequestId = null
+            bookingIdempotencyStore.clearKey(sessionUserId)
             val (remoteJobId, smartPolicySnapshot, immediateSmartExec) = createResult.getOrThrow()
 
             // 3. Only save to local Room cache AFTER successful Supabase commit
