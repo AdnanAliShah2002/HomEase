@@ -570,7 +570,7 @@ fun ConciergeSheet(
 }
 
 @Composable
-private fun VoiceOrbPanel(
+internal fun VoiceOrbPanel(
     language: AppLanguage,
     voiceState: VoiceInteractionState,
     voiceLanguageMode: VoiceLanguageMode,
@@ -902,7 +902,7 @@ private fun ConciergeMessageRow(
 }
 
 @Composable
-private fun ConciergeStreamingBubble(text: String, statusText: String?, isUrdu: Boolean) {
+internal fun ConciergeStreamingBubble(text: String, statusText: String?, isUrdu: Boolean) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ConciergeCard,
@@ -1063,7 +1063,7 @@ private fun ConciergeOffersComparisonCard(
 }
 
 @Composable
-private fun ConciergeConfirmationActionCard(
+internal fun ConciergeConfirmationActionCard(
     card: ConciergeConfirmationCard,
     isConfirming: Boolean,
     actionsEnabled: Boolean,

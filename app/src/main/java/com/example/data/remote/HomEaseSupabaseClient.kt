@@ -3030,5 +3030,162 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
             Result.failure(e)
         }
     }
+
+    suspend fun fetchProviderDashboardSummary(): Result<ProviderDashboardSummary> = withContext(Dispatchers.IO) {
+        try {
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url("$SUPABASE_URL/rest/v1/rpc/get_provider_dashboard_summary")
+                    .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) return@withContext Result.failure(IOException("Dashboard summary error (HTTP ${resp.code}): $raw"))
+                val obj = JSONObject(raw)
+                val sched = obj.optJSONObject("schedule")
+                val earn = obj.optJSONObject("earnings")
+                val chk = obj.optJSONObject("onboarding_checklist")
+                val offersObj = obj.optJSONObject("offers")
+                val reasons = buildList {
+                    val arr = obj.optJSONArray("no_jobs_reasons") ?: JSONArray()
+                    for (i in 0 until arr.length()) arr.optString(i, "").takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+                Result.success(
+                    ProviderDashboardSummary(
+                        hasProviderProfile = obj.optBoolean("has_provider_profile", false),
+                        verificationStatus = obj.optString("verification_status", "pending"),
+                        isApproved = obj.optBoolean("is_approved", false),
+                        rejectionReason = obj.optString("rejection_reason", "").takeIf { it.isNotBlank() && it != "null" },
+                        isOnline = obj.optBoolean("is_online", false),
+                        availabilityWindow = obj.optString("availability_window", "all_day"),
+                        serviceRadiusKm = obj.optInt("service_radius_km", 10),
+                        avgRating = obj.optDouble("avg_rating", 0.0),
+                        ratingCount = obj.optInt("rating_count", 0),
+                        pendingOffersCount = offersObj?.optInt("pending_count", 0) ?: 0,
+                        hasGpsFix = obj.optBoolean("has_gps_fix", false),
+                        schedule = ProviderScheduleSummary(
+                            todayAssignedCount = sched?.optInt("today_assigned_count", 0) ?: 0,
+                            upcomingScheduledCount = sched?.optInt("upcoming_scheduled_count", 0) ?: 0,
+                            activeAssignedCount = sched?.optInt("active_assigned_count", 0) ?: 0,
+                            awaitingConfirmationCount = sched?.optInt("awaiting_confirmation_count", 0) ?: 0,
+                            completedCount = sched?.optInt("completed_count", 0) ?: 0,
+                            eligibleOpportunitiesCount = sched?.optInt("eligible_opportunities_count", 0) ?: 0
+                        ),
+                        earnings = ProviderEarningsSummary(
+                            completedAgreedValueRs = earn?.optLong("completed_agreed_value_rs", 0L) ?: 0L,
+                            awaitingConfirmationValueRs = earn?.optLong("awaiting_confirmation_value_rs", 0L) ?: 0L,
+                            activePipelineValueRs = earn?.optLong("active_pipeline_value_rs", 0L) ?: 0L,
+                            recordedInAppPaymentsRs = earn?.optLong("recorded_in_app_payments_rs", 0L) ?: 0L,
+                            paymentStatusSummary = earn?.optString("payment_status_summary", "agreed_value_only_no_inapp_settlement_ledger")
+                                ?: "agreed_value_only_no_inapp_settlement_ledger"
+                        ),
+                        onboardingChecklist = ProviderOnboardingChecklist(
+                            hasProfilePhoto = chk?.optBoolean("has_profile_photo", false) ?: false,
+                            hasCnicNumber = chk?.optBoolean("has_cnic_number", false) ?: false,
+                            hasCnicFront = chk?.optBoolean("has_cnic_front", false) ?: false,
+                            hasCnicBack = chk?.optBoolean("has_cnic_back", false) ?: false,
+                            hasHomeAddress = chk?.optBoolean("has_home_address", false) ?: false,
+                            hasCategories = chk?.optBoolean("has_categories", false) ?: false,
+                            hasPayoutMethod = chk?.optBoolean("has_payout_method", false) ?: false
+                        ),
+                        noJobsReasons = reasons
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchProviderRankedOpportunities(
+        category: String? = null,
+        filter: String = "all"
+    ): Result<List<ProviderRankedOpportunity>> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("p_category", category?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                put("p_filter", filter.ifBlank { "all" })
+            }.toString()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url("$SUPABASE_URL/rest/v1/rpc/get_provider_ranked_opportunities")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) return@withContext Result.failure(IOException("Ranked opportunities error (HTTP ${resp.code}): $raw"))
+                val arr = JSONArray(raw)
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        add(
+                            ProviderRankedOpportunity(
+                                id = o.optString("id", ""),
+                                categoryId = o.optString("category_id", "plumbing"),
+                                serviceTitle = o.optString("service_title", "Service"),
+                                description = o.optString("description", ""),
+                                cityArea = o.optString("city_area", ""),
+                                budgetRs = o.optInt("budget_rs", 0),
+                                bookingType = o.optString("booking_type", "custom_quote"),
+                                diagnosticFeeRs = o.optInt("diagnostic_fee_rs", 0),
+                                urgency = o.optString("urgency", "standard"),
+                                preferredSchedule = o.optString("preferred_schedule", "").takeIf { it.isNotBlank() && it != "null" },
+                                requestedDate = o.optString("requested_date", "").takeIf { it.isNotBlank() && it != "null" },
+                                preferredTimeWindow = o.optString("preferred_time_window", "").takeIf { it.isNotBlank() && it != "null" },
+                                distanceKm = if (o.has("distance_km") && !o.isNull("distance_km")) o.optDouble("distance_km") else null,
+                                proximitySource = o.optString("proximity_source", "").takeIf { it.isNotBlank() && it != "null" },
+                                matchScore = o.optDouble("match_score", 0.0),
+                                matchReason = o.optString("match_reason", "").takeIf { it.isNotBlank() && it != "null" },
+                                hasMyOffer = o.optBoolean("has_my_offer", false),
+                                myOfferId = o.optString("my_offer_id", "").takeIf { it.isNotBlank() && it != "null" },
+                                myOfferPriceRs = if (o.has("my_offer_price_rs") && !o.isNull("my_offer_price_rs")) o.optInt("my_offer_price_rs") else null,
+                                myOfferStatus = o.optString("my_offer_status", "").takeIf { it.isNotBlank() && it != "null" }
+                            )
+                        )
+                    }
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun advanceProviderJobStatusAtomic(
+        jobId: String,
+        nextStatus: String,
+        etaNote: String? = null
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("p_job_id", jobId)
+                put("p_next_status", nextStatus)
+                put("p_eta_note", etaNote?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            }.toString()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url("$SUPABASE_URL/rest/v1/rpc/advance_provider_job_status_atomic")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IOException(parseAuthErrorMessage(raw, "Status update failed (HTTP ${resp.code})")))
+                }
+                Result.success(JSONObject(raw))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }
 

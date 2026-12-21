@@ -646,6 +646,43 @@ fun ProviderRegistrationScreen(
                         }
                     }
 
+                    // Deterministic Bilingual Step Guidance (100% local; zero CNIC/payout data sent to LLM)
+                    val stepGuide = when (currentStep) {
+                        1 -> if (language == AppLanguage.URDU)
+                            "مرحلہ 1 رہنمائی: درست 13 ہندسوں کا شناختی کارڈ نمبر (XXXXX-XXXXXXX-X)، تاریخ پیدائش اور واضح پروفائل تصویر درج کریں۔ شناختی دستاویزات صرف ایڈمن تصدیق کے لیے محفوظ رہتی ہیں۔"
+                        else
+                            "Step 1 Guide: Enter your 13-digit CNIC (XXXXX-XXXXXXX-X), date of birth, and clear profile photo. Identity details stay encrypted and are reviewed solely by Operations."
+                        2 -> if (language == AppLanguage.URDU)
+                            "مرحلہ 2 رہنمائی: اپنی اصل مہارت (پلمبنگ، الیکٹریکل، اے سی یا اپلائنس) اور حقیقی سروس کوریج ریڈیس (2 تا 40 کلومیٹر) منتخب کریں تاکہ قریبی کام مل سکیں۔"
+                        else
+                            "Step 2 Guide: Choose only your genuine repair verticals and realistic travel radius (2-40 km) so nearby matching requests reach you accurately."
+                        3 -> if (language == AppLanguage.URDU)
+                            "مرحلہ 3 رہنمائی: شناختی کارڈ کے آگے اور پیچھے کی روشن اور واضح تصاویر اپ لوڈ کریں۔ دھندلی تصویر سے منظوری میں تاخیر ہو سکتی ہے۔"
+                        else
+                            "Step 3 Guide: Upload crisp, glare-free photos of both CNIC front and back. Blurry or cropped edges are the top reason applications are returned."
+                        else -> if (language == AppLanguage.URDU)
+                            "مرحلہ 4 رہنمائی: کیش، جاز کیش یا ایزی پیسہ کا انتخاب کریں۔ منظور شدہ پروفائلز کو فوری طور پر قریبی کام موصول ہوں گے۔"
+                        else
+                            "Step 4 Guide: Select Cash, JazzCash, or EasyPaisa and review consent. Once approved by admin, your account can go Online for live job requests."
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .testTag("provider_onboarding_guidance_banner"),
+                        color = Color(0xFFF0F7F4),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF153C30).copy(alpha = 0.22f))
+                    ) {
+                        Text(
+                            text = stepGuide,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = Color(0xFF153C30),
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
                     when (currentStep) {
                         1 -> {
                             // -------------------------------------------------------------

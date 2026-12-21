@@ -18,10 +18,14 @@ import java.util.concurrent.TimeUnit
 interface ConciergeGateway {
     suspend fun loadHistory(
         conversationId: String? = null,
+        assistantRole: String = "customer",
         accessTokenProvider: suspend () -> String?
     ): ConciergeHistoryResponse
 
-    suspend fun resetConversation(accessTokenProvider: suspend () -> String?): Boolean
+    suspend fun resetConversation(
+        assistantRole: String = "customer",
+        accessTokenProvider: suspend () -> String?
+    ): Boolean
 
     suspend fun sendTurn(
         message: String,
@@ -33,6 +37,7 @@ interface ConciergeGateway {
         language: String,
         idempotencyKey: String,
         inputModality: String = "text",
+        assistantRole: String = "customer",
         accessTokenProvider: suspend () -> String?,
         onStatusUpdate: ((String) -> Unit)? = null,
         onStreamDelta: ((String) -> Unit)? = null
@@ -41,6 +46,7 @@ interface ConciergeGateway {
     suspend fun confirmAction(
         confirmation: ConciergeConfirmationCard,
         idempotencyKey: String,
+        assistantRole: String = "customer",
         accessTokenProvider: suspend () -> String?
     ): ConciergeConfirmResponse
 
@@ -74,6 +80,7 @@ class ConciergeRemoteService(
 
     override suspend fun loadHistory(
         conversationId: String?,
+        assistantRole: String,
         accessTokenProvider: suspend () -> String?
     ): ConciergeHistoryResponse = withContext(Dispatchers.IO) {
         val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey }
@@ -81,6 +88,7 @@ class ConciergeRemoteService(
 
         val body = JSONObject().apply {
             put("mode", "history")
+            put("assistant_role", assistantRole)
             if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
         }
         val res = postJson(jwt, body) ?: return@withContext ConciergeHistoryResponse(
@@ -108,6 +116,7 @@ class ConciergeRemoteService(
         val activePolicy = json.optJSONObject("active_smart_policy")?.let { parseSmartPolicy(it) }
         ConciergeHistoryResponse(
             success = true,
+            assistantRole = json.optClean("assistant_role") ?: assistantRole,
             conversationId = convId,
             draft = draft,
             messages = messages,
@@ -115,6 +124,8 @@ class ConciergeRemoteService(
             aiEnabled = json.optBoolean("ai_enabled", true),
             actionsEnabled = json.optBoolean("actions_enabled", true),
             smartBookingEnabled = json.optBoolean("smart_booking_enabled", true),
+            providerCopilotEnabled = json.optBoolean("provider_copilot_enabled", true),
+            providerCopilotActionsEnabled = json.optBoolean("provider_copilot_actions_enabled", true),
             activeSmartPolicy = activePolicy
         )
     }
@@ -134,10 +145,16 @@ class ConciergeRemoteService(
         res.first in 200..299 && res.second.optBoolean("success", false)
     }
 
-    override suspend fun resetConversation(accessTokenProvider: suspend () -> String?): Boolean =
+    override suspend fun resetConversation(
+        assistantRole: String,
+        accessTokenProvider: suspend () -> String?
+    ): Boolean =
         withContext(Dispatchers.IO) {
             val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey } ?: return@withContext false
-            val res = postJson(jwt, JSONObject().apply { put("mode", "reset") }) ?: return@withContext false
+            val res = postJson(jwt, JSONObject().apply {
+                put("mode", "reset")
+                put("assistant_role", assistantRole)
+            }) ?: return@withContext false
             res.first in 200..299 && res.second.optBoolean("success", false)
         }
 
@@ -151,6 +168,7 @@ class ConciergeRemoteService(
         language: String,
         idempotencyKey: String,
         inputModality: String,
+        assistantRole: String,
         accessTokenProvider: suspend () -> String?,
         onStatusUpdate: ((String) -> Unit)?,
         onStreamDelta: ((String) -> Unit)?
@@ -166,6 +184,7 @@ class ConciergeRemoteService(
         val useStream = onStreamDelta != null || onStatusUpdate != null
         val body = JSONObject().apply {
             put("mode", "turn")
+            put("assistant_role", assistantRole)
             put("message", message.trim().take(700))
             put("language", language)
             put("input_modality", inputModality)
@@ -246,6 +265,7 @@ class ConciergeRemoteService(
     override suspend fun confirmAction(
         confirmation: ConciergeConfirmationCard,
         idempotencyKey: String,
+        assistantRole: String,
         accessTokenProvider: suspend () -> String?
     ): ConciergeConfirmResponse = withContext(Dispatchers.IO) {
         val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey }
@@ -253,6 +273,7 @@ class ConciergeRemoteService(
 
         val body = JSONObject().apply {
             put("mode", "confirm")
+            put("assistant_role", assistantRole)
             put("confirmation_id", confirmation.id)
             put("payload_hash", confirmation.payloadHash)
             put("idempotency_key", idempotencyKey)
@@ -314,6 +335,7 @@ class ConciergeRemoteService(
         val pending = json.optJSONObject("pending_confirmation")?.let { parseConfirmation(it) }
         return ConciergeTurnResponse(
             success = true,
+            assistantRole = json.optClean("assistant_role") ?: "customer",
             conversationId = conv?.optClean("id"),
             assistantMessage = msgObj?.let { parseMessage(it) },
             draft = draft,
@@ -406,6 +428,37 @@ class ConciergeRemoteService(
                 latestPolicy = smartStatusObj.optJSONObject("latest_policy")?.let { parseSmartPolicy(it) }
             )
         }
+        val providerOpportunities = buildList {
+            val arr = obj.optJSONArray("provider_opportunities") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                add(
+                    ProviderRankedOpportunity(
+                        id = p.optString("id", ""),
+                        categoryId = p.optClean("category_id") ?: "plumbing",
+                        serviceTitle = p.optClean("service_title") ?: "Job",
+                        description = p.optClean("description") ?: "",
+                        cityArea = p.optClean("city_area") ?: "",
+                        budgetRs = p.optInt("budget_rs", 0),
+                        bookingType = p.optClean("booking_type") ?: "custom_quote",
+                        diagnosticFeeRs = p.optInt("diagnostic_fee_rs", 0),
+                        urgency = p.optClean("urgency") ?: "standard",
+                        preferredSchedule = p.optClean("preferred_schedule"),
+                        requestedDate = p.optClean("requested_date"),
+                        preferredTimeWindow = p.optClean("preferred_time_window"),
+                        distanceKm = if (p.has("distance_km") && !p.isNull("distance_km")) p.optDouble("distance_km") else null,
+                        proximitySource = p.optClean("proximity_source"),
+                        matchScore = p.optDouble("match_score", 0.0),
+                        matchReason = p.optClean("match_reason"),
+                        hasMyOffer = p.optBoolean("has_my_offer", false),
+                        myOfferId = p.optClean("my_offer_id"),
+                        myOfferPriceRs = if (p.has("my_offer_price_rs") && !p.isNull("my_offer_price_rs")) p.optInt("my_offer_price_rs") else null,
+                        myOfferStatus = p.optClean("my_offer_status")
+                    )
+                )
+            }
+        }
+        val providerDashboard = obj.optJSONObject("provider_dashboard")?.let { parseProviderDashboard(it) }
         return ConciergeCards(
             draft = draft,
             bookings = bookings,
@@ -413,7 +466,60 @@ class ConciergeRemoteService(
             offersJobId = offersObj?.optClean("job_id"),
             confirmation = confirm,
             navigation = navHint,
-            smartBookingStatus = smartStatus
+            smartBookingStatus = smartStatus,
+            providerOpportunities = providerOpportunities,
+            providerDashboard = providerDashboard
+        )
+    }
+
+    private fun parseProviderDashboard(obj: JSONObject): ProviderDashboardSummary {
+        val sched = obj.optJSONObject("schedule")
+        val earn = obj.optJSONObject("earnings")
+        val chk = obj.optJSONObject("onboarding_checklist")
+        val offersObj = obj.optJSONObject("offers")
+        val reasons = buildList {
+            val arr = obj.optJSONArray("no_jobs_reasons") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                arr.optString(i, "").takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }
+        return ProviderDashboardSummary(
+            hasProviderProfile = obj.optBoolean("has_provider_profile", false),
+            verificationStatus = obj.optClean("verification_status") ?: "pending",
+            isApproved = obj.optBoolean("is_approved", false),
+            rejectionReason = obj.optClean("rejection_reason"),
+            isOnline = obj.optBoolean("is_online", false),
+            availabilityWindow = obj.optClean("availability_window") ?: "all_day",
+            serviceRadiusKm = obj.optInt("service_radius_km", 10),
+            avgRating = obj.optDouble("avg_rating", 0.0),
+            ratingCount = obj.optInt("rating_count", 0),
+            pendingOffersCount = offersObj?.optInt("pending_count", 0) ?: 0,
+            hasGpsFix = obj.optBoolean("has_gps_fix", false),
+            schedule = ProviderScheduleSummary(
+                todayAssignedCount = sched?.optInt("today_assigned_count", 0) ?: 0,
+                upcomingScheduledCount = sched?.optInt("upcoming_scheduled_count", 0) ?: 0,
+                activeAssignedCount = sched?.optInt("active_assigned_count", 0) ?: 0,
+                awaitingConfirmationCount = sched?.optInt("awaiting_confirmation_count", 0) ?: 0,
+                completedCount = sched?.optInt("completed_count", 0) ?: 0,
+                eligibleOpportunitiesCount = sched?.optInt("eligible_opportunities_count", 0) ?: 0
+            ),
+            earnings = ProviderEarningsSummary(
+                completedAgreedValueRs = earn?.optLong("completed_agreed_value_rs", 0L) ?: 0L,
+                awaitingConfirmationValueRs = earn?.optLong("awaiting_confirmation_value_rs", 0L) ?: 0L,
+                activePipelineValueRs = earn?.optLong("active_pipeline_value_rs", 0L) ?: 0L,
+                recordedInAppPaymentsRs = earn?.optLong("recorded_in_app_payments_rs", 0L) ?: 0L,
+                paymentStatusSummary = earn?.optClean("payment_status_summary") ?: "agreed_value_only_no_inapp_settlement_ledger"
+            ),
+            onboardingChecklist = ProviderOnboardingChecklist(
+                hasProfilePhoto = chk?.optBoolean("has_profile_photo", false) ?: false,
+                hasCnicNumber = chk?.optBoolean("has_cnic_number", false) ?: false,
+                hasCnicFront = chk?.optBoolean("has_cnic_front", false) ?: false,
+                hasCnicBack = chk?.optBoolean("has_cnic_back", false) ?: false,
+                hasHomeAddress = chk?.optBoolean("has_home_address", false) ?: false,
+                hasCategories = chk?.optBoolean("has_categories", false) ?: false,
+                hasPayoutMethod = chk?.optBoolean("has_payout_method", false) ?: false
+            ),
+            noJobsReasons = reasons
         )
     }
 
@@ -526,6 +632,52 @@ class ConciergeRemoteService(
                 payload.optClean("service_title")?.let { lines.add("Booking: $it") }
                 payload.optClean("preferred_schedule")?.let { lines.add("New Time: $it") }
                 "Confirm Schedule Change"
+            }
+            "provider_submit_offer" -> {
+                payload.optClean("service_title")?.let { lines.add("Job: $it") }
+                payload.optClean("city_area")?.let { lines.add("Area: $it") }
+                val custB = payload.optInt("customer_budget_rs", 0)
+                if (custB > 0) lines.add("Customer Budget: Rs $custB")
+                payload.optClean("offer_note")?.let { lines.add("Note: $it") }
+                payload.optClean("sanity_warning")?.let { lines.add("Warning: $it") }
+                amount = payload.optInt("offer_price_rs", 0).takeIf { it > 0 }
+                if (payload.optBoolean("is_revision", false)) "Confirm Offer Revision" else "Confirm Offer Submission"
+            }
+            "provider_withdraw_offer" -> {
+                val p = payload.optInt("offer_price_rs", 0)
+                if (p > 0) lines.add("Offer Amount: Rs $p")
+                amount = p.takeIf { it > 0 }
+                "Confirm Offer Withdrawal"
+            }
+            "provider_accept_instant_job" -> {
+                payload.optClean("service_title")?.let { lines.add("Instant Job: $it") }
+                payload.optClean("city_area")?.let { lines.add("Area: $it") }
+                amount = payload.optInt("budget_rs", 0).takeIf { it > 0 }
+                "Confirm Instant Booking Acceptance"
+            }
+            "provider_update_availability" -> {
+                val on = payload.optBoolean("is_online", false)
+                lines.add("Status: ${if (on) "ONLINE (Receive Jobs)" else "OFFLINE"}")
+                payload.optClean("availability_window")?.let { lines.add("Window: $it") }
+                "Confirm Availability Update"
+            }
+            "provider_advance_job_status" -> {
+                payload.optClean("service_title")?.let { lines.add("Job: $it") }
+                payload.optClean("next_status")?.let { lines.add("Next Milestone: ${it.replace('_', ' ')}") }
+                payload.optClean("eta_note")?.let { lines.add("Provider Arrival Note: $it") }
+                "Confirm Job Progress Update"
+            }
+            "provider_submit_diagnostic_quote" -> {
+                payload.optClean("service_title")?.let { lines.add("Job: $it") }
+                val fee = payload.optInt("diagnostic_fee_rs", 0)
+                if (fee > 0) lines.add("Diagnostic Fee: Rs $fee")
+                amount = payload.optInt("quoted_repair_price_rs", 0).takeIf { it > 0 }
+                "Confirm Diagnostic Repair Quote"
+            }
+            "provider_cancel_booking" -> {
+                payload.optClean("service_title")?.let { lines.add("Job: $it") }
+                payload.optClean("reason")?.let { lines.add("Reason: $it") }
+                "Confirm Provider Cancellation"
             }
             else -> "Confirm Action"
         }

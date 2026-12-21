@@ -40,11 +40,16 @@ import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.FilterChip
+import com.example.data.remote.ProviderDashboardSummary
+import com.example.data.remote.ProviderRankedOpportunity
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -98,6 +103,7 @@ import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.ProviderCompleteConfirmationDialog
 import com.example.ui.components.ServiceLifecycleTimeline
 import com.example.ui.components.getCategoryIcon
+import com.example.ui.theme.ConciergePeach
 import com.example.ui.theme.CedarAmber
 import com.example.ui.theme.CedarAmberContainer
 import com.example.ui.theme.ConciergeCard
@@ -196,7 +202,12 @@ fun ProviderHomeScreen(
     onDismissJobWonConfirmation: () -> Unit = {},
     onCancelJob: (ServiceRequestEntity, String) -> Unit = { _, _ -> },
     onOpenLiquidGlassShowcase: () -> Unit = {},
-    onLogout: () -> Unit = {}
+    onLogout: () -> Unit = {},
+    dashboardSummary: ProviderDashboardSummary? = null,
+    rankedOpportunities: List<ProviderRankedOpportunity> = emptyList(),
+    selectedOpportunityFilter: String = "all",
+    onSelectOpportunityFilter: (String) -> Unit = {},
+    onOpenProviderCopilot: (String?, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var isOnline by remember(provider.isOnline) { mutableStateOf(provider.isOnline) }
@@ -747,6 +758,69 @@ fun ProviderHomeScreen(
                 }
             }
 
+            // Voice-First Provider Copilot Launcher Card (role-scoped, accessible for onboarding OR jobs)
+            item {
+                val ur = language == AppLanguage.URDU
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ConciergePine,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("provider_copilot_launcher_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (ur) "پرووائیڈر کوپائلٹ (آواز اور ٹیکسٹ)" else "Provider Copilot · Voice & Text",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = if (isApproved) {
+                                    if (ur) "بول کر کام دیکھیں، بولی لگائیں یا اسٹیٹس اپ ڈیٹ کریں" else "Speak in Urdu/English to browse jobs, bid, or update milestones"
+                                } else {
+                                    if (ur) "تصدیق اور کمی کے بارے میں اردو/انگریزی میں پوچھیں" else "Ask in Urdu/English about onboarding checklist & review status"
+                                },
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Surface(
+                            onClick = { onOpenProviderCopilot(null, true) },
+                            shape = CircleShape,
+                            color = ConciergePeach,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("provider_copilot_mic_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Mic, contentDescription = "Voice Copilot", tint = PineInk, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = { onOpenProviderCopilot(null, false) },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("provider_copilot_open_btn")
+                        ) {
+                            Text(if (ur) "کھولیں" else "Open", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             // Case A: PROVIDER IS UNAPPROVED / PENDING / REJECTED / SUSPENDED
             if (!isApproved) {
                 item {
@@ -787,6 +861,78 @@ fun ProviderHomeScreen(
                             IconButton(onClick = onClearProviderActionNotice, modifier = Modifier.size(26.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = ConciergePine, modifier = Modifier.size(16.dp))
                             }
+                        }
+                    }
+                }
+
+                // 0. Authoritative Operations & Earnings Summary Card
+                item {
+                    val ur = language == AppLanguage.URDU
+                    val ds = dashboardSummary
+                    val completedVal = ds?.earnings?.completedAgreedValueRs ?: completedJobs.sumOf { it.agreedPriceRs.toLong() }
+                    val awaitingVal = ds?.earnings?.awaitingConfirmationValueRs ?: 0L
+                    val todayCount = ds?.schedule?.todayAssignedCount ?: if (activeJob != null) 1 else 0
+                    val upcomingCount = ds?.schedule?.upcomingScheduledCount ?: 0
+                    val pendingOffersCount = ds?.pendingOffersCount ?: submittedOffersByJobId.size
+                    val completedCount = ds?.schedule?.completedCount ?: completedJobs.size
+                    val ratingVal = ds?.avgRating ?: provider.avgRating
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("provider_metrics_summary_card")
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (ur) "آپ کا کاروباری خلاصہ" else "Operations & Agreed Value",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PineInk
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f★ (%d)", ratingVal, ds?.ratingCount ?: 0),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ConciergePine
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text(if (ur) "آج کے کام" else "Today", fontSize = 11.sp, color = TextSlateMuted)
+                                    Text("$todayCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = PineInk)
+                                }
+                                Column {
+                                    Text(if (ur) "آئندہ" else "Upcoming", fontSize = 11.sp, color = TextSlateMuted)
+                                    Text("$upcomingCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = PineInk)
+                                }
+                                Column {
+                                    Text(if (ur) "پیشکشیں" else "Offers", fontSize = 11.sp, color = TextSlateMuted)
+                                    Text("$pendingOffersCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = DeepIndigo)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(if (ur) "مکمل" else "Completed", fontSize = 11.sp, color = TextSlateMuted)
+                                    Text("$completedCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = StatusGreen)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text(if (ur) "مکمل شدہ طے رقم" else "Completed Agreed Value", fontSize = 11.sp, color = TextSlateMuted)
+                                    Text("Rs $completedVal", fontSize = 16.sp, fontWeight = FontWeight.Black, color = StatusGreen)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(if (ur) "تصدیق کا انتظار" else "Awaiting Confirm", fontSize = 11.sp, color = TextSlateMuted)
+                                    Text("Rs $awaitingVal", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
+                                }
+                            }
+                            Text(
+                                text = if (ur) "طے شدہ بکنگ رقم؛ ایپ میں نقد ادائیگی کی تصدیق شامل نہیں ہے۔" else "Agreed booking values only; in-app cash settlement is not tracked.",
+                                fontSize = 10.5.sp,
+                                color = TextSlateMuted
+                            )
                         }
                     }
                 }
@@ -916,9 +1062,36 @@ fun ProviderHomeScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                        if (incomingJobs.isEmpty()) {
+                        val filterOptions = listOf(
+                            "all" to if (language == AppLanguage.URDU) "سب" else "All",
+                            "nearest" to if (language == AppLanguage.URDU) "قریب ترین" else "Nearest",
+                            "today" to if (language == AppLanguage.URDU) "آج" else "Today",
+                            "tomorrow" to if (language == AppLanguage.URDU) "کل" else "Tomorrow",
+                            "urgent" to if (language == AppLanguage.URDU) "فوری" else "Urgent"
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(filterOptions) { (key, label) ->
+                                FilterChip(
+                                    selected = selectedOpportunityFilter == key,
+                                    onClick = { onSelectOpportunityFilter(key) },
+                                    label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        val rankedMap = rankedOpportunities.associateBy { it.id }
+                        val displayJobs = if (rankedOpportunities.isNotEmpty() && selectedOpportunityFilter != "all") {
+                            val rankedIds = rankedOpportunities.map { it.id }.toSet()
+                            incomingJobs.filter { it.remoteId in rankedIds }
+                        } else {
+                            incomingJobs
+                        }
+
+                        if (displayJobs.isEmpty()) {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
@@ -945,26 +1118,38 @@ fun ProviderHomeScreen(
                             }
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                incomingJobs.forEach { job ->
+                                displayJobs.forEach { job ->
                                     val submittedOffer = job.remoteId?.let { submittedOffersByJobId[it] }
-                                    SimplifiedJobPingCard(
-                                        job = job,
-                                        language = language,
-                                        providerLat = provider.lat,
-                                        providerLng = provider.lng,
-                                        submittedOffer = submittedOffer,
-                                        onAccept = { onAcceptJob(job) },
-                                        onReject = { onRejectJob(job) },
-                                        onWithdrawOffer = { submittedOffer?.let { onWithdrawOffer(it) } },
-                                        onCounter = {
-                                            counterTargetJob = job
-                                            val curPrice = submittedOffer?.let {
-                                                if (it.counterPriceRs > 0) it.counterPriceRs else it.offerPriceRs
-                                            } ?: (job.budgetRs + 200)
-                                            counterPriceInput = curPrice.toString()
-                                            counterNoteInput = submittedOffer?.offerNote.orEmpty()
+                                    val rankedMeta = job.remoteId?.let { rankedMap[it] }
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        rankedMeta?.matchReason?.let { reasonTxt ->
+                                            Text(
+                                                text = reasonTxt,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = ConciergePine,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            )
                                         }
-                                    )
+                                        SimplifiedJobPingCard(
+                                            job = job,
+                                            language = language,
+                                            providerLat = provider.lat,
+                                            providerLng = provider.lng,
+                                            submittedOffer = submittedOffer,
+                                            onAccept = { onAcceptJob(job) },
+                                            onReject = { onRejectJob(job) },
+                                            onWithdrawOffer = { submittedOffer?.let { onWithdrawOffer(it) } },
+                                            onCounter = {
+                                                counterTargetJob = job
+                                                val curPrice = submittedOffer?.let {
+                                                    if (it.counterPriceRs > 0) it.counterPriceRs else it.offerPriceRs
+                                                } ?: (job.budgetRs + 200)
+                                                counterPriceInput = curPrice.toString()
+                                                counterNoteInput = submittedOffer?.offerNote.orEmpty()
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }

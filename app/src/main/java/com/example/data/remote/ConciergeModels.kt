@@ -32,7 +32,29 @@ enum class ConciergeActionType(val wireName: String, val level: ConciergeActionL
     CANCEL_BOOKING("cancel_booking", ConciergeActionLevel.CONSEQUENTIAL),
     RESCHEDULE_BOOKING("reschedule_booking", ConciergeActionLevel.CONSEQUENTIAL),
     ENABLE_SMART_BOOKING("enable_smart_booking", ConciergeActionLevel.CONSEQUENTIAL),
-    ADJUST_BOOKING_BUDGET("adjust_booking_budget", ConciergeActionLevel.CONSEQUENTIAL);
+    ADJUST_BOOKING_BUDGET("adjust_booking_budget", ConciergeActionLevel.CONSEQUENTIAL),
+    // Phase 5 Provider Copilot actions
+    PROVIDER_GET_DASHBOARD_SUMMARY("provider_get_dashboard_summary", ConciergeActionLevel.READ_ONLY),
+    PROVIDER_GET_ELIGIBLE_JOBS("provider_get_eligible_jobs", ConciergeActionLevel.READ_ONLY),
+    PROVIDER_EXPLAIN_JOB("provider_explain_job", ConciergeActionLevel.READ_ONLY),
+    PROVIDER_GET_MY_OFFERS("provider_get_my_offers", ConciergeActionLevel.READ_ONLY),
+    PROVIDER_GET_ASSIGNED_JOBS("provider_get_assigned_jobs", ConciergeActionLevel.READ_ONLY),
+    PROVIDER_EXPLAIN_ONBOARDING_STATUS("provider_explain_onboarding_status", ConciergeActionLevel.READ_ONLY),
+    PROVIDER_SUGGEST_BID_RANGE("provider_suggest_bid_range", ConciergeActionLevel.READ_ONLY),
+    PROVIDER_PREPARE_OFFER("provider_prepare_offer", ConciergeActionLevel.PREPARATION),
+    PROVIDER_PREPARE_WITHDRAW_OFFER("provider_prepare_withdraw_offer", ConciergeActionLevel.PREPARATION),
+    PROVIDER_PREPARE_ACCEPT_INSTANT("provider_prepare_accept_instant", ConciergeActionLevel.PREPARATION),
+    PROVIDER_PREPARE_AVAILABILITY_CHANGE("provider_prepare_availability_change", ConciergeActionLevel.PREPARATION),
+    PROVIDER_PREPARE_JOB_STATUS_UPDATE("provider_prepare_job_status_update", ConciergeActionLevel.PREPARATION),
+    PROVIDER_PREPARE_DIAGNOSTIC_QUOTE("provider_prepare_diagnostic_quote", ConciergeActionLevel.PREPARATION),
+    PROVIDER_PREPARE_CANCEL_BOOKING("provider_prepare_cancel_booking", ConciergeActionLevel.PREPARATION),
+    PROVIDER_SUBMIT_OFFER("provider_submit_offer", ConciergeActionLevel.CONSEQUENTIAL),
+    PROVIDER_WITHDRAW_OFFER("provider_withdraw_offer", ConciergeActionLevel.CONSEQUENTIAL),
+    PROVIDER_ACCEPT_INSTANT_JOB("provider_accept_instant_job", ConciergeActionLevel.CONSEQUENTIAL),
+    PROVIDER_UPDATE_AVAILABILITY("provider_update_availability", ConciergeActionLevel.CONSEQUENTIAL),
+    PROVIDER_ADVANCE_JOB_STATUS("provider_advance_job_status", ConciergeActionLevel.CONSEQUENTIAL),
+    PROVIDER_SUBMIT_DIAGNOSTIC_QUOTE("provider_submit_diagnostic_quote", ConciergeActionLevel.CONSEQUENTIAL),
+    PROVIDER_CANCEL_BOOKING("provider_cancel_booking", ConciergeActionLevel.CONSEQUENTIAL);
 
     companion object {
         fun fromWire(value: String?): ConciergeActionType? {
@@ -189,6 +211,139 @@ data class ConciergeNavigationHint(
     val serviceTitle: String? = null
 )
 
+data class ProviderScheduleSummary(
+    val todayAssignedCount: Int = 0,
+    val upcomingScheduledCount: Int = 0,
+    val activeAssignedCount: Int = 0,
+    val awaitingConfirmationCount: Int = 0,
+    val completedCount: Int = 0,
+    val eligibleOpportunitiesCount: Int = 0
+)
+
+data class ProviderEarningsSummary(
+    val completedAgreedValueRs: Long = 0,
+    val awaitingConfirmationValueRs: Long = 0,
+    val activePipelineValueRs: Long = 0,
+    val recordedInAppPaymentsRs: Long = 0,
+    val paymentStatusSummary: String = "agreed_value_only_no_inapp_settlement_ledger"
+)
+
+data class ProviderOnboardingChecklist(
+    val hasProfilePhoto: Boolean = false,
+    val hasCnicNumber: Boolean = false,
+    val hasCnicFront: Boolean = false,
+    val hasCnicBack: Boolean = false,
+    val hasHomeAddress: Boolean = false,
+    val hasCategories: Boolean = false,
+    val hasPayoutMethod: Boolean = false
+)
+
+data class ProviderDashboardSummary(
+    val hasProviderProfile: Boolean = false,
+    val verificationStatus: String = "pending",
+    val isApproved: Boolean = false,
+    val rejectionReason: String? = null,
+    val isOnline: Boolean = false,
+    val availabilityWindow: String = "all_day",
+    val serviceRadiusKm: Int = 10,
+    val avgRating: Double = 0.0,
+    val ratingCount: Int = 0,
+    val pendingOffersCount: Int = 0,
+    val hasGpsFix: Boolean = false,
+    val schedule: ProviderScheduleSummary = ProviderScheduleSummary(),
+    val earnings: ProviderEarningsSummary = ProviderEarningsSummary(),
+    val onboardingChecklist: ProviderOnboardingChecklist = ProviderOnboardingChecklist(),
+    val noJobsReasons: List<String> = emptyList()
+)
+
+data class ProviderRankedOpportunity(
+    val id: String,
+    val categoryId: String,
+    val serviceTitle: String,
+    val description: String = "",
+    val cityArea: String = "",
+    val budgetRs: Int = 0,
+    val bookingType: String = "custom_quote",
+    val diagnosticFeeRs: Int = 0,
+    val urgency: String = "standard",
+    val preferredSchedule: String? = null,
+    val requestedDate: String? = null,
+    val preferredTimeWindow: String? = null,
+    val distanceKm: Double? = null,
+    val proximitySource: String? = null,
+    val matchScore: Double = 0.0,
+    val matchReason: String? = null,
+    val hasMyOffer: Boolean = false,
+    val myOfferId: String? = null,
+    val myOfferPriceRs: Int? = null,
+    val myOfferStatus: String? = null
+)
+
+object SpokenBidPriceParser {
+    private val urduDigitMap = mapOf(
+        '۰' to '0', '۱' to '1', '۲' to '2', '۳' to '3', '۴' to '4',
+        '۵' to '5', '۶' to '6', '۷' to '7', '۸' to '8', '۹' to '9'
+    )
+    private val units = mapOf(
+        "ek" to 1, "aik" to 1, "one" to 1,
+        "do" to 2, "two" to 2,
+        "teen" to 3, "three" to 3,
+        "char" to 4, "chaar" to 4, "four" to 4,
+        "paanch" to 5, "panch" to 5, "five" to 5,
+        "chhe" to 6, "che" to 6, "six" to 6,
+        "saat" to 7, "sat" to 7, "seven" to 7,
+        "aath" to 8, "ath" to 8, "eight" to 8,
+        "nau" to 9, "no" to 9, "nine" to 9,
+        "das" to 10, "ten" to 10,
+        "gyarah" to 11, "barah" to 12, "terah" to 13, "chaudah" to 14,
+        "pandrah" to 15, "pandra" to 15, "fifteen" to 15,
+        "solah" to 16, "satrah" to 17, "atharah" to 18, "unnis" to 19,
+        "bees" to 20, "twenty" to 20,
+        "pachees" to 25, "pachis" to 25, "twentyfive" to 25,
+        "tees" to 30, "chalees" to 40, "pachaas" to 50
+    )
+
+    fun normalizeDigits(raw: String): String =
+        raw.map { urduDigitMap[it] ?: it }.joinToString("")
+
+    fun parsePkrAmount(raw: String): Int? {
+        val cleaned = normalizeDigits(raw)
+            .lowercase()
+            .replace(",", "")
+            .replace(".", " ")
+            .trim()
+        Regex("""(?:rs|pkr)?\s*(\d{3,6})\b""").findAll(cleaned).firstOrNull()?.let { m ->
+            return m.groupValues[1].toIntOrNull()?.takeIf { it in 100..500000 }
+        }
+        if (cleaned.contains("dedh") && (cleaned.contains("hazaar") || cleaned.contains("hazar"))) return 1500
+        if (cleaned.contains("dhai") && (cleaned.contains("hazaar") || cleaned.contains("hazar"))) return 2500
+        val tokens = cleaned.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        var total = 0
+        var matched = false
+        var i = 0
+        while (i < tokens.size) {
+            val w = tokens[i]
+            if (w == "hazaar" || w == "hazar" || w == "thousand") {
+                val mult = if (i > 0) (tokens[i - 1].toIntOrNull() ?: units[tokens[i - 1]] ?: 1) else 1
+                total += mult * 1000
+                matched = true
+            } else if (w == "sau" || w == "so" || w == "hundred") {
+                val mult = if (i > 0) (tokens[i - 1].toIntOrNull() ?: units[tokens[i - 1]] ?: 1) else 1
+                total += mult * 100
+                matched = true
+            }
+            i++
+        }
+        if (matched && total in 100..500000) return total
+        return null
+    }
+
+    fun isOutlierAgainstBudget(offerPriceRs: Int, budgetRs: Int): Boolean {
+        if (budgetRs <= 0 || offerPriceRs <= 0) return false
+        return offerPriceRs < (budgetRs * 0.25) || offerPriceRs > (budgetRs * 3.0)
+    }
+}
+
 data class ConciergeCards(
     val draft: ConciergeDraftPlan? = null,
     val bookings: List<ConciergeBookingSnapshot> = emptyList(),
@@ -196,7 +351,9 @@ data class ConciergeCards(
     val offersJobId: String? = null,
     val confirmation: ConciergeConfirmationCard? = null,
     val navigation: ConciergeNavigationHint? = null,
-    val smartBookingStatus: DispatchProgressSnapshot? = null
+    val smartBookingStatus: DispatchProgressSnapshot? = null,
+    val providerOpportunities: List<ProviderRankedOpportunity> = emptyList(),
+    val providerDashboard: ProviderDashboardSummary? = null
 )
 
 data class ConciergeMessage(
@@ -209,6 +366,7 @@ data class ConciergeMessage(
 
 data class ConciergeHistoryResponse(
     val success: Boolean,
+    val assistantRole: String = "customer",
     val conversationId: String? = null,
     val draft: ConciergeDraftPlan? = null,
     val messages: List<ConciergeMessage> = emptyList(),
@@ -216,12 +374,15 @@ data class ConciergeHistoryResponse(
     val aiEnabled: Boolean = true,
     val actionsEnabled: Boolean = true,
     val smartBookingEnabled: Boolean = true,
+    val providerCopilotEnabled: Boolean = true,
+    val providerCopilotActionsEnabled: Boolean = true,
     val activeSmartPolicy: SmartBookingPolicySnapshot? = null,
     val error: String? = null
 )
 
 data class ConciergeTurnResponse(
     val success: Boolean,
+    val assistantRole: String = "customer",
     val conversationId: String? = null,
     val assistantMessage: ConciergeMessage? = null,
     val draft: ConciergeDraftPlan? = null,

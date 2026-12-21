@@ -25,6 +25,8 @@ import com.example.data.remote.ConciergeMessage
 import com.example.data.remote.ConciergeNavigationHint
 import com.example.data.remote.ConciergeRemoteService
 import com.example.data.remote.DispatchProgressSnapshot
+import com.example.data.remote.ProviderDashboardSummary
+import com.example.data.remote.ProviderRankedOpportunity
 import com.example.data.remote.SmartBookingPolicyConfig
 import com.example.data.remote.SmartBookingPolicySnapshot
 import com.example.voice.VoiceCapabilities
@@ -188,6 +190,51 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val _serverRankedOffers = MutableStateFlow<Map<String, com.example.data.model.ServerRankedOfferOverride>>(emptyMap())
     val serverRankedOffers: StateFlow<Map<String, com.example.data.model.ServerRankedOfferOverride>> = _serverRankedOffers.asStateFlow()
 
+    // Phase 5 Provider Copilot & Dashboard State (strictly isolated from customer Concierge)
+    private val _isProviderCopilotOpen = MutableStateFlow(false)
+    val isProviderCopilotOpen: StateFlow<Boolean> = _isProviderCopilotOpen.asStateFlow()
+
+    private val _providerCopilotConversationId = MutableStateFlow<String?>(
+        conciergePrefs.getString("provider_conv_id", null)
+    )
+    val providerCopilotConversationId: StateFlow<String?> = _providerCopilotConversationId.asStateFlow()
+
+    private val _providerCopilotMessages = MutableStateFlow<List<ConciergeMessage>>(emptyList())
+    val providerCopilotMessages: StateFlow<List<ConciergeMessage>> = _providerCopilotMessages.asStateFlow()
+
+    private val _providerCopilotPendingConfirmation = MutableStateFlow<ConciergeConfirmationCard?>(null)
+    val providerCopilotPendingConfirmation: StateFlow<ConciergeConfirmationCard?> = _providerCopilotPendingConfirmation.asStateFlow()
+
+    private val _providerCopilotStreamingText = MutableStateFlow("")
+    val providerCopilotStreamingText: StateFlow<String> = _providerCopilotStreamingText.asStateFlow()
+
+    private val _providerCopilotStatusText = MutableStateFlow<String?>(null)
+    val providerCopilotStatusText: StateFlow<String?> = _providerCopilotStatusText.asStateFlow()
+
+    private val _providerCopilotBusy = MutableStateFlow(false)
+    val providerCopilotBusy: StateFlow<Boolean> = _providerCopilotBusy.asStateFlow()
+
+    private val _providerCopilotConfirmBusy = MutableStateFlow(false)
+    val providerCopilotConfirmBusy: StateFlow<Boolean> = _providerCopilotConfirmBusy.asStateFlow()
+
+    private val _providerCopilotError = MutableStateFlow<String?>(null)
+    val providerCopilotError: StateFlow<String?> = _providerCopilotError.asStateFlow()
+
+    private val _providerCopilotEnabled = MutableStateFlow(true)
+    val providerCopilotEnabled: StateFlow<Boolean> = _providerCopilotEnabled.asStateFlow()
+
+    private val _providerCopilotActionsEnabled = MutableStateFlow(true)
+    val providerCopilotActionsEnabled: StateFlow<Boolean> = _providerCopilotActionsEnabled.asStateFlow()
+
+    private val _providerDashboardSummary = MutableStateFlow<ProviderDashboardSummary?>(null)
+    val providerDashboardSummary: StateFlow<ProviderDashboardSummary?> = _providerDashboardSummary.asStateFlow()
+
+    private val _providerRankedOpportunities = MutableStateFlow<List<ProviderRankedOpportunity>>(emptyList())
+    val providerRankedOpportunities: StateFlow<List<ProviderRankedOpportunity>> = _providerRankedOpportunities.asStateFlow()
+
+    private val _providerOpportunityFilter = MutableStateFlow("all")
+    val providerOpportunityFilter: StateFlow<String> = _providerOpportunityFilter.asStateFlow()
+
     @Volatile
     private var appInForeground: Boolean = true
     @Volatile
@@ -199,10 +246,18 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             isAgoraCallActive = { agoraVoiceManager.callState.value !is CallState.Idle && agoraVoiceManager.callState.value !is CallState.Ended },
             isAppForeground = { appInForeground },
             onTranscriptReadyForSend = { transcript, _ ->
-                sendConciergeMessage(transcript, fromVoice = true)
+                if (_isProviderCopilotOpen.value && _activeRole.value == UserRole.PROVIDER) {
+                    sendProviderCopilotMessage(transcript, fromVoice = true)
+                } else {
+                    sendConciergeMessage(transcript, fromVoice = true)
+                }
             },
             onConfirmationSpokenAccepted = { card ->
-                confirmConciergeAction(card)
+                if (_isProviderCopilotOpen.value && _activeRole.value == UserRole.PROVIDER) {
+                    confirmProviderCopilotAction(card)
+                } else {
+                    confirmConciergeAction(card)
+                }
             }
         )
     }
@@ -822,6 +877,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleRole() {
         voiceController.stopAll()
+        voiceController.stopAll()
+        _isConciergeOpen.value = false
+        _isProviderCopilotOpen.value = false
         val newRole = if (_activeRole.value == UserRole.CUSTOMER) UserRole.PROVIDER else UserRole.CUSTOMER
         _activeRole.value = newRole
         val phone = _currentPhoneNumber.value
@@ -840,6 +898,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             }
             if (newRole == UserRole.PROVIDER) {
                 watchProviderJobsAndOffers(phone)
+                loadProviderDashboardData()
             }
         }
         _currentDestination.value = if (newRole == UserRole.PROVIDER) {
@@ -1458,6 +1517,15 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _conciergeStreamingText.value = ""
         _conciergeStatusText.value = null
         _conciergeError.value = null
+        _isProviderCopilotOpen.value = false
+        _providerCopilotConversationId.value = null
+        _providerCopilotMessages.value = emptyList()
+        _providerCopilotPendingConfirmation.value = null
+        _providerCopilotStreamingText.value = ""
+        _providerCopilotStatusText.value = null
+        _providerCopilotError.value = null
+        _providerDashboardSummary.value = null
+        _providerRankedOpportunities.value = emptyList()
         acknowledgedJobWonIds.clear()
         _currentUser.value = null
         _currentDestination.value = AppNavDestination.ROLE_SELECT
@@ -1521,8 +1589,191 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppForegroundedForVoice() {
         appInForeground = true
-        if (_isConciergeOpen.value) {
+        if (_isConciergeOpen.value || _isProviderCopilotOpen.value) {
             voiceController.setSessionActive(true, _language.value)
+        }
+    }
+
+    // =========================================================================
+    // PHASE 5 PROVIDER COPILOT & DASHBOARD METHODS
+    // =========================================================================
+
+    fun loadProviderDashboardData() {
+        if (_isGuestMode.value || !supabaseClient.isAuthenticated()) return
+        viewModelScope.launch {
+            supabaseClient.fetchProviderDashboardSummary().getOrNull()?.let { summary ->
+                _providerDashboardSummary.value = summary
+            }
+            val filter = _providerOpportunityFilter.value
+            supabaseClient.fetchProviderRankedOpportunities(null, filter).getOrNull()?.let { list ->
+                _providerRankedOpportunities.value = list
+            }
+        }
+    }
+
+    fun setProviderOpportunityFilter(filter: String) {
+        _providerOpportunityFilter.value = filter
+        loadProviderDashboardData()
+    }
+
+    fun openProviderCopilot(initialPrompt: String? = null, startListeningImmediately: Boolean = false) {
+        if (_isGuestMode.value || !supabaseClient.isAuthenticated()) {
+            _otpSendError.value = "Sign in with WhatsApp to use Provider Copilot."
+            _currentDestination.value = AppNavDestination.PHONE_ENTRY
+            return
+        }
+        _isConciergeOpen.value = false
+        _providerCopilotError.value = null
+        _isProviderCopilotOpen.value = true
+        voiceController.setSessionActive(true, _language.value)
+        viewModelScope.launch {
+            restoreProviderCopilotHistory()
+            loadProviderDashboardData()
+            val trimmed = initialPrompt?.trim()
+            if (!trimmed.isNullOrBlank()) {
+                sendProviderCopilotMessage(trimmed, fromVoice = false)
+            } else if (startListeningImmediately && voiceController.hasMicPermission()) {
+                voiceController.startListening(autoSendFinal = true)
+            }
+        }
+    }
+
+    fun closeProviderCopilot() {
+        voiceController.stopAll()
+        voiceController.setSessionActive(false, _language.value)
+        _isProviderCopilotOpen.value = false
+    }
+
+    fun restoreProviderCopilotHistory() {
+        viewModelScope.launch {
+            val savedId = _providerCopilotConversationId.value
+            val hist = conciergeService.loadHistory(savedId, assistantRole = "provider") { getBearerTokenOrNull() }
+            if (hist.success) {
+                if (!hist.conversationId.isNullOrBlank()) {
+                    _providerCopilotConversationId.value = hist.conversationId
+                    conciergePrefs.edit().putString("provider_conv_id", hist.conversationId).apply()
+                }
+                _providerCopilotMessages.value = hist.messages
+                _providerCopilotPendingConfirmation.value = hist.pendingConfirmation
+                _providerCopilotEnabled.value = hist.providerCopilotEnabled
+                _providerCopilotActionsEnabled.value = hist.actionsEnabled && hist.providerCopilotActionsEnabled
+            }
+        }
+    }
+
+    fun sendProviderCopilotMessage(text: String, fromVoice: Boolean = false) {
+        val clean = text.trim().take(700)
+        if (clean.length < 2 || _providerCopilotBusy.value) return
+        lastTurnWasVoice = fromVoice
+        val localMsg = ConciergeMessage(
+            id = "prov_local_${UUID.randomUUID()}",
+            role = "user",
+            content = clean
+        )
+        _providerCopilotMessages.value = _providerCopilotMessages.value + localMsg
+        _providerCopilotBusy.value = true
+        _providerCopilotError.value = null
+        _providerCopilotStreamingText.value = ""
+        _providerCopilotStatusText.value = null
+        voiceController.onBackendRequestStarted(isVoiceTurn = fromVoice)
+        val idempKey = UUID.randomUUID().toString()
+
+        viewModelScope.launch {
+            val res = conciergeService.sendTurn(
+                message = clean,
+                conversationId = _providerCopilotConversationId.value,
+                cityArea = _currentUser.value?.cityArea?.ifBlank { null },
+                fullAddress = null, // Never send residential street PII to Provider Copilot
+                lat = null,
+                lng = null,
+                language = _language.value.code,
+                idempotencyKey = idempKey,
+                inputModality = if (fromVoice) "voice" else "text",
+                assistantRole = "provider",
+                accessTokenProvider = { getBearerTokenOrNull() },
+                onStatusUpdate = { status ->
+                    _providerCopilotStatusText.value = status
+                    voiceController.onBackendStatusEvent(status)
+                },
+                onStreamDelta = { partial -> _providerCopilotStreamingText.value = partial }
+            )
+            _providerCopilotBusy.value = false
+            _providerCopilotStreamingText.value = ""
+            _providerCopilotStatusText.value = null
+
+            if (!res.success) {
+                val errMsg = res.error ?: "Provider Copilot unavailable right now."
+                _providerCopilotError.value = errMsg
+                voiceController.onBackendResponseReceived(null, null, _providerCopilotActionsEnabled.value, fromVoice, errMsg)
+                return@launch
+            }
+            if (!res.conversationId.isNullOrBlank()) {
+                _providerCopilotConversationId.value = res.conversationId
+                conciergePrefs.edit().putString("provider_conv_id", res.conversationId).apply()
+            }
+            res.assistantMessage?.let { assistantMsg ->
+                _providerCopilotMessages.value = _providerCopilotMessages.value + assistantMsg
+                assistantMsg.cards?.providerDashboard?.let { _providerDashboardSummary.value = it }
+                if (assistantMsg.cards?.providerOpportunities?.isNotEmpty() == true) {
+                    _providerRankedOpportunities.value = assistantMsg.cards.providerOpportunities
+                }
+            }
+            _providerCopilotPendingConfirmation.value = res.pendingConfirmation
+            _providerCopilotActionsEnabled.value = res.actionsEnabled
+            voiceController.onBackendResponseReceived(
+                assistantText = res.assistantMessage?.content,
+                pendingConfirmation = res.pendingConfirmation,
+                actionsEnabled = res.actionsEnabled,
+                wasVoiceTurn = fromVoice,
+                fallbackError = null
+            )
+        }
+    }
+
+    fun confirmProviderCopilotAction(confirmation: ConciergeConfirmationCard) {
+        if (_providerCopilotConfirmBusy.value) return
+        _providerCopilotConfirmBusy.value = true
+        _providerCopilotError.value = null
+        voiceController.stopListening()
+        val idempKey = "prov_confirm_${confirmation.id}"
+
+        viewModelScope.launch {
+            val res = conciergeService.confirmAction(confirmation, idempKey, assistantRole = "provider") { getBearerTokenOrNull() }
+            _providerCopilotConfirmBusy.value = false
+            if (!res.success) {
+                _providerCopilotError.value = res.error ?: "Action confirmation failed."
+                restoreProviderCopilotHistory()
+                return@launch
+            }
+            _providerCopilotPendingConfirmation.value = null
+            voiceController.clearConfirmationState()
+            res.assistantMessage?.let { msgText ->
+                _providerCopilotMessages.value = _providerCopilotMessages.value + ConciergeMessage(
+                    id = "prov_confirm_${UUID.randomUUID()}",
+                    role = "assistant",
+                    content = msgText
+                )
+                if (lastTurnWasVoice && !voiceController.isMuted.value) {
+                    voiceController.speakAssistantText(msgText)
+                }
+            }
+            loadProviderDashboardData()
+            val phone = _currentPhoneNumber.value
+            if (phone.isNotBlank()) {
+                watchProviderJobsAndOffers(phone)
+            }
+        }
+    }
+
+    fun resetProviderCopilotConversation() {
+        voiceController.stopAll()
+        viewModelScope.launch {
+            conciergeService.resetConversation(assistantRole = "provider") { getBearerTokenOrNull() }
+            conciergePrefs.edit().remove("provider_conv_id").apply()
+            _providerCopilotConversationId.value = null
+            _providerCopilotMessages.value = emptyList()
+            _providerCopilotPendingConfirmation.value = null
+            _providerCopilotError.value = null
         }
     }
 
@@ -3583,6 +3834,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         providerOffersRealtimeChannel?.unsubscribe()
         providerOffersRealtimeJob?.cancel()
         providerAcceptedPollingJob?.cancel()
+        loadProviderDashboardData()
 
         // 1. Direct Realtime WebSocket listener on 'jobs' table for this provider
         val channel = supabaseClient.realtime.channel("provider-jobs-$providerPhone")
@@ -3907,6 +4159,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             _isRefreshingStatus.value = false
 
             if (result.isSuccess) {
+                loadProviderDashboardData()
                 val profile = result.getOrNull()
                 if (profile != null) {
                     val remoteStatus = profile.optString("status", "pending").uppercase()

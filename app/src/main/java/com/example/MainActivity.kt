@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
+import com.example.voice.VoiceLanguageMode
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -143,6 +144,18 @@ class MainActivity : ComponentActivity() {
             val voiceMuted by viewModel.voiceMuted.collectAsStateWithLifecycle()
             val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
             val voiceLatency by viewModel.voiceLatency.collectAsStateWithLifecycle()
+            val isProviderCopilotOpen by viewModel.isProviderCopilotOpen.collectAsStateWithLifecycle()
+            val providerCopilotMessages by viewModel.providerCopilotMessages.collectAsStateWithLifecycle()
+            val providerCopilotPendingConfirmation by viewModel.providerCopilotPendingConfirmation.collectAsStateWithLifecycle()
+            val providerCopilotStreamingText by viewModel.providerCopilotStreamingText.collectAsStateWithLifecycle()
+            val providerCopilotStatusText by viewModel.providerCopilotStatusText.collectAsStateWithLifecycle()
+            val providerCopilotBusy by viewModel.providerCopilotBusy.collectAsStateWithLifecycle()
+            val providerCopilotConfirmBusy by viewModel.providerCopilotConfirmBusy.collectAsStateWithLifecycle()
+            val providerCopilotError by viewModel.providerCopilotError.collectAsStateWithLifecycle()
+            val providerCopilotActionsEnabled by viewModel.providerCopilotActionsEnabled.collectAsStateWithLifecycle()
+            val providerDashboardSummary by viewModel.providerDashboardSummary.collectAsStateWithLifecycle()
+            val providerRankedOpportunities by viewModel.providerRankedOpportunities.collectAsStateWithLifecycle()
+            val providerOpportunityFilter by viewModel.providerOpportunityFilter.collectAsStateWithLifecycle()
 
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
@@ -354,7 +367,12 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onCancelJob = { job, reason -> viewModel.cancelJobByProvider(job, reason) },
                                 onOpenLiquidGlassShowcase = { viewModel.openLiquidGlassShowcase() },
-                                onLogout = { viewModel.logout() }
+                                onLogout = { viewModel.logout() },
+                                dashboardSummary = providerDashboardSummary,
+                                rankedOpportunities = providerRankedOpportunities,
+                                selectedOpportunityFilter = providerOpportunityFilter,
+                                onSelectOpportunityFilter = { filter -> viewModel.setProviderOpportunityFilter(filter) },
+                                onOpenProviderCopilot = { prompt, listen -> viewModel.openProviderCopilot(prompt, listen) }
                             )
                         }
 
@@ -545,6 +563,48 @@ class MainActivity : ComponentActivity() {
                                 viewModel.startNewRequestFlow(conciergeDraft?.categoryId)
                             },
                             onClose = { viewModel.closeConcierge() }
+                        )
+                    }
+
+                    if (isProviderCopilotOpen) {
+                        val provStatus = providerDashboardSummary?.verificationStatus ?: currentUser?.status ?: "pending"
+                        val provApproved = (providerDashboardSummary?.isApproved == true) ||
+                            (currentUser?.status?.uppercase() in setOf("APPROVED", "ACTIVE"))
+                        com.example.ui.components.ProviderCopilotSheet(
+                            language = language,
+                            isApproved = provApproved,
+                            verificationStatus = provStatus,
+                            messages = providerCopilotMessages,
+                            streamingText = providerCopilotStreamingText,
+                            statusText = providerCopilotStatusText,
+                            pendingConfirmation = providerCopilotPendingConfirmation,
+                            isBusy = providerCopilotBusy,
+                            isConfirmBusy = providerCopilotConfirmBusy,
+                            actionsEnabled = providerCopilotActionsEnabled,
+                            errorMessage = providerCopilotError,
+                            voiceState = voiceState,
+                            voiceLanguageMode = voiceLanguageMode,
+                            voiceCapabilities = voiceCapabilities,
+                            voicePartialTranscript = voicePartialTranscript,
+                            voiceEditableTranscript = voiceEditableTranscript,
+                            voiceRmsLevel = voiceRmsLevel,
+                            voiceContinuousMode = voiceContinuousMode,
+                            voiceMuted = voiceMuted,
+                            voiceError = voiceError,
+                            voiceLatency = voiceLatency,
+                            onStartVoiceListening = { autoSend -> viewModel.onStartVoiceListening(autoSend) },
+                            onStopVoiceListening = { viewModel.onStopVoiceListening() },
+                            onVoiceLanguageSelected = { mode -> viewModel.onVoiceLanguageSelected(mode) },
+                            onToggleVoiceContinuous = { viewModel.onToggleVoiceContinuous() },
+                            onToggleVoiceMute = { viewModel.onToggleVoiceMute() },
+                            onInterruptVoicePlayback = { viewModel.onInterruptVoicePlayback() },
+                            onUpdateVoiceTranscript = { txt -> viewModel.onUpdateVoiceTranscript(txt) },
+                            onSubmitVoiceTranscript = { viewModel.onSubmitVoiceTranscript() },
+                            onRefreshVoiceCapabilities = { viewModel.onRefreshVoiceCapabilities() },
+                            onSendMessage = { text, fromVoice -> viewModel.sendProviderCopilotMessage(text, fromVoice) },
+                            onConfirmAction = { card -> viewModel.confirmProviderCopilotAction(card) },
+                            onResetConversation = { viewModel.resetProviderCopilotConversation() },
+                            onClose = { viewModel.closeProviderCopilot() }
                         )
                     }
 
