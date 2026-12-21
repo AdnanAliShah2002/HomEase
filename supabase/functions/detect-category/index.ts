@@ -272,12 +272,16 @@ serve(async (req) => {
 
     const recordIntakeMetrics = async (success: boolean, inTokens = 0, outTokens = 0) => {
       const costCents = Math.round(((inTokens / 1_000_000) * 100 + (outTokens / 1_000_000) * 500) * 10000) / 10000
-      await supabaseAdmin.rpc("record_ai_usage_metrics", {
-        p_success: success,
-        p_input_tokens: inTokens,
-        p_output_tokens: outTokens,
-        p_cost_cents: costCents,
-      }).catch(() => null)
+      try {
+        await supabaseAdmin.rpc("record_ai_usage_metrics", {
+          p_success: success,
+          p_input_tokens: inTokens,
+          p_output_tokens: outTokens,
+          p_cost_cents: costCents,
+        })
+      } catch {
+        // Non-fatal telemetry write
+      }
     }
 
     const clock = getKarachiClock()

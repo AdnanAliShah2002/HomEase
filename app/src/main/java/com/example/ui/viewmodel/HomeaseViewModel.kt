@@ -2947,8 +2947,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             val (resolvedPriorId, resolvedPriorContext, resolvedAsset) =
                 resolvePriorHistoryForSubmission(request, customerRequests.value)
 
-            // 1. Primary write to Supabase must happen first and be awaited (with idempotency key)
-            val createResult = supabaseClient.createJob(
+            // 1. Single-transaction Supabase creation (job + optional Smart Booking policy)
+            val createResult = supabaseClient.createJobWithSmartBooking(
                 customerPhone = request.customerPhone,
                 customerName = request.customerName,
                 category = request.categoryTitle,
@@ -2972,10 +2972,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 scheduleFlexibility = request.scheduleFlexibility,
                 isSafetySensitive = request.isSafetySensitive,
                 relatedPriorJobId = resolvedPriorId,
-                priorServiceContext = resolvedPriorContext
+                priorServiceContext = resolvedPriorContext,
+                smartPolicyConfig = smartPolicyConfig
             )
 
-            // 2. If the Supabase write fails, show an accurate error and DO NOT fall back to local-only
+            // 2. If the atomic Supabase write fails (including Smart Booking policy activation), DO NOT store any local booking
             if (createResult.isFailure) {
                 val ex = createResult.exceptionOrNull()
                 _isSubmittingRequest.value = false
@@ -2988,12 +2989,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             }
 
             pendingClientRequestId = null
-            val remoteJobId = createResult.getOrThrow()
+            val (remoteJobId, smartPolicySnapshot, immediateSmartExec) = createResult.getOrThrow()
 
-            // 3. Only save to local Room cache AFTER successful Supabase write
+            // 3. Only save to local Room cache AFTER successful Supabase commit
             val syncedEntity = request.copy(
                 remoteId = remoteJobId,
-                status = "SEARCHING",
+                status = if (immediateSmartExec) "ACCEPTED" else "SEARCHING",
                 assetName = resolvedAsset,
                 relatedPriorJobId = resolvedPriorId,
                 priorServiceContext = resolvedPriorContext
@@ -3004,31 +3005,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             _isSubmittingRequest.value = false
             _activeLiveRequest.value = activeEntity
             _trackingJob.value = activeEntity
-
-            if (smartPolicyConfig != null && smartPolicyConfig.enabled) {
-                val sbRes = supabaseClient.enableSmartBookingPolicy(
-                    jobId = remoteJobId,
-                    maxPriceRs = smartPolicyConfig.maxPriceRs,
-                    minRating = smartPolicyConfig.minRating,
-                    strategy = smartPolicyConfig.strategy,
-                    maxWaitMinutes = smartPolicyConfig.maxWaitMinutes,
-                    requirePriorProvider = smartPolicyConfig.requirePriorProvider,
-                    priorProviderId = smartPolicyConfig.preferredPriorProviderId,
-                    createdBy = "manual_ui"
-                )
-                if (sbRes.isSuccess) {
-                    val (policy, immediate) = sbRes.getOrThrow()
-                    _activeSmartBookingPolicy.value = policy
-                    if (immediate) {
-                        supabaseClient.getSession()?.userId?.let { syncRemoteCustomerJobs(it) }
-                    }
-                } else {
-                    _requestSubmissionError.value = formatActionError(
-                        actionPrefix = "Request posted, Smart Booking note",
-                        throwable = sbRes.exceptionOrNull(),
-                        defaultMessage = "Manual comparison active"
-                    )
-                }
+            _activeSmartBookingPolicy.value = smartPolicySnapshot
+            if (immediateSmartExec) {
+                supabaseClient.getSession()?.userId?.let { syncRemoteCustomerJobs(it) }
             }
 
             // Instant Realtime WebSocket + fast-poll listener for job acceptance and incoming offers
@@ -3080,7 +3059,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isProviderActionLoading.value = true
             _providerActionError.value = null
-            val res = supabaseClient.withdrawJobOffer(remoteOfferId)
+            val res = supabaseClient.withdrawJobOffer(
+                offerId = remoteOfferId,
+                expectedVersion = offer.version.takeIf { it > 0 }
+            )
             _isProviderActionLoading.value = false
             if (res.isFailure) {
                 _providerActionError.value = formatActionError(
@@ -3219,8 +3201,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
             val resolvedRating = if ((provider?.avgRating ?: 0.0) > 0.0) provider!!.avgRating else 0.0
             val sessionUserId = supabaseClient.getSession()?.userId
+            val existingOffer = _providerSubmittedOffers.value[remoteJobId]
 
-            // Server RPC computes authoritative proximity, checks approval & radius, and prevents duplicates
+            // Server RPC computes authoritative proximity, checks approval & radius, and enforces expectedVersion under row lock
             val offerResult = supabaseClient.submitJobOffer(
                 jobId = remoteJobId,
                 providerId = sessionUserId,
@@ -3231,7 +3214,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 distanceKm = job.distanceKm ?: 0.0,
                 providerRating = resolvedRating,
                 offerNote = note,
-                proposedAvailability = proposedAvailability
+                proposedAvailability = proposedAvailability,
+                expectedOfferId = existingOffer?.remoteOfferId,
+                expectedVersion = existingOffer?.version?.takeIf { it > 0 }
             )
 
             if (offerResult.isFailure) {
@@ -3246,6 +3231,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             }
 
             val remoteOfferId = offerResult.getOrThrow()
+            val nextVersion = if (existingOffer != null && existingOffer.remoteOfferId == remoteOfferId) {
+                existingOffer.version + 1
+            } else {
+                1
+            }
 
             val offerWithRemote = JobOfferEntity(
                 requestId = job.id,
@@ -3261,9 +3251,13 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 providerId = sessionUserId,
                 proposedAvailability = proposedAvailability,
                 isSamePrice = (counterPrice == job.budgetRs),
-                proximitySource = job.proximitySource
+                proximitySource = job.proximitySource,
+                version = nextVersion
             )
             repository.syncRemoteOffer(offerWithRemote)
+            _providerSubmittedOffers.value = _providerSubmittedOffers.value.toMutableMap().apply {
+                put(remoteJobId, offerWithRemote)
+            }
 
             _isProviderActionLoading.value = false
             _fullscreenPingJob.value = null

@@ -1459,6 +1459,126 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
     }
 
     /**
+     * Single-transaction job creation + optional Smart Booking policy activation.
+     * Any Smart Booking validation/kill-switch failure rolls back the job insert atomically.
+     */
+    suspend fun createJobWithSmartBooking(
+        customerPhone: String,
+        customerName: String,
+        category: String,
+        categoryId: String,
+        serviceTitle: String,
+        description: String,
+        cityArea: String,
+        fullAddress: String,
+        budgetRs: Int,
+        lat: Double? = null,
+        lng: Double? = null,
+        bookingType: String = "custom_quote",
+        diagnosticFeeRs: Int = 0,
+        clientRequestId: String? = null,
+        urgency: String = "standard",
+        preferredSchedule: String? = null,
+        assetName: String? = null,
+        dispatchMode: String = "compare_offers",
+        requestedDateIso: String? = null,
+        preferredTimeWindow: String? = null,
+        scheduleFlexibility: String? = null,
+        isSafetySensitive: Boolean = false,
+        relatedPriorJobId: String? = null,
+        priorServiceContext: String? = null,
+        smartPolicyConfig: SmartBookingPolicyConfig? = null
+    ): Result<Triple<String, SmartBookingPolicySnapshot?, Boolean>> = withContext(Dispatchers.IO) {
+        try {
+            val enableSb = smartPolicyConfig != null && smartPolicyConfig.enabled
+            val payload = JSONObject().apply {
+                put("p_customer_phone", customerPhone)
+                put("p_customer_name", customerName)
+                put("p_category", category)
+                put("p_category_id", categoryId)
+                put("p_service_title", serviceTitle)
+                put("p_description", description)
+                put("p_city_area", cityArea)
+                put("p_full_address", fullAddress)
+                put("p_budget_rs", budgetRs)
+                put("p_lat", if (lat != null && !lat.isNaN()) lat else JSONObject.NULL)
+                put("p_lng", if (lng != null && !lng.isNaN()) lng else JSONObject.NULL)
+                put("p_booking_type", bookingType)
+                put("p_diagnostic_fee_rs", diagnosticFeeRs.coerceAtLeast(0))
+                put("p_client_request_id", clientRequestId?.takeIf { isValidUuid(it) } ?: JSONObject.NULL)
+                put("p_urgency", urgency.lowercase())
+                put("p_preferred_schedule", preferredSchedule?.takeIf { it.isNotBlank() }?.trim() ?: JSONObject.NULL)
+                put("p_asset_name", assetName?.takeIf { it.isNotBlank() }?.trim()?.take(80) ?: JSONObject.NULL)
+                put("p_dispatch_mode", if (dispatchMode.equals("fastest_available", true)) "fastest_available" else "compare_offers")
+                put("p_requested_date", requestedDateIso?.takeIf { it.isNotBlank() }?.trim() ?: JSONObject.NULL)
+                put("p_preferred_time_window", preferredTimeWindow?.takeIf { it.isNotBlank() }?.trim()?.lowercase() ?: JSONObject.NULL)
+                put("p_schedule_flexibility", scheduleFlexibility?.takeIf { it.isNotBlank() }?.trim()?.lowercase() ?: "same_day")
+                put("p_is_safety_sensitive", isSafetySensitive)
+                put("p_related_prior_job_id", relatedPriorJobId?.takeIf { isValidUuid(it) } ?: JSONObject.NULL)
+                put("p_prior_service_context", priorServiceContext?.takeIf { it.isNotBlank() }?.trim()?.take(240) ?: JSONObject.NULL)
+                put("p_enable_smart_booking", enableSb)
+                put("p_sb_max_price_rs", if (enableSb) smartPolicyConfig!!.maxPriceRs else JSONObject.NULL)
+                put("p_sb_min_rating", if (enableSb && smartPolicyConfig!!.minRating != null) smartPolicyConfig.minRating else JSONObject.NULL)
+                put("p_sb_strategy", smartPolicyConfig?.strategy ?: "best_overall")
+                put("p_sb_require_same_schedule", true)
+                put(
+                    "p_sb_preferred_prior_provider_id",
+                    smartPolicyConfig?.preferredPriorProviderId?.takeIf { isValidUuid(it) } ?: JSONObject.NULL
+                )
+                put("p_sb_require_prior_provider", smartPolicyConfig?.requirePriorProvider == true)
+                put("p_sb_max_wait_minutes", (smartPolicyConfig?.maxWaitMinutes ?: 30).coerceIn(5, 240))
+                put("p_sb_conversation_id", JSONObject.NULL)
+                put("p_sb_created_by", "manual_ui")
+            }.toString()
+
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url("$SUPABASE_URL/rest/v1/rpc/create_job_with_smart_booking_atomic")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(
+                        IOException(parseAuthErrorMessage(raw, "Failed to submit request (HTTP ${resp.code})"))
+                    )
+                }
+                val json = JSONObject(raw)
+                val jobId = json.optString("job_id", "").trim()
+                if (!isValidUuid(jobId)) {
+                    return@withContext Result.failure(IOException("Server did not return a valid booking ID."))
+                }
+                val sbObj = json.optJSONObject("smart_booking")
+                val pObj = sbObj?.optJSONObject("policy")
+                val policy = pObj?.let {
+                    SmartBookingPolicySnapshot(
+                        id = it.optString("id", ""),
+                        jobId = it.optString("job_id", jobId),
+                        status = it.optString("status", "active"),
+                        maxPriceRs = it.optInt("max_price_rs", smartPolicyConfig?.maxPriceRs ?: budgetRs),
+                        minRating = if (it.has("min_rating") && !it.isNull("min_rating")) it.optDouble("min_rating") else null,
+                        strategy = it.optString("strategy", smartPolicyConfig?.strategy ?: "best_overall"),
+                        maxWaitMinutes = it.optInt("max_wait_minutes", smartPolicyConfig?.maxWaitMinutes ?: 30),
+                        expiresAt = it.optString("expires_at", ""),
+                        version = it.optInt("version", 1),
+                        statusReason = it.optString("status_reason", "").takeIf { s -> s.isNotBlank() && s != "null" },
+                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" }
+                    )
+                }
+                val immediateExec = sbObj?.optJSONObject("execution")?.optBoolean("executed", false) == true
+                Result.success(Triple(jobId, policy, immediateExec))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Providers query authoritative server-filtered eligible open jobs via `get_eligible_jobs_for_provider` RPC.
      */
     suspend fun getOpenJobs(category: String? = null): Result<List<JSONObject>> = withContext(Dispatchers.IO) {
@@ -1527,7 +1647,9 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         distanceKm: Double = 1.5,
         providerRating: Double = 4.8,
         offerNote: String? = null,
-        proposedAvailability: String? = null
+        proposedAvailability: String? = null,
+        expectedOfferId: String? = null,
+        expectedVersion: Int? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val targetPrice = if (counterPriceRs > 0) counterPriceRs else offerPriceRs
@@ -1536,6 +1658,8 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
                 put("p_offer_price_rs", targetPrice)
                 put("p_offer_note", offerNote?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 put("p_proposed_availability", proposedAvailability?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                put("p_expected_offer_id", expectedOfferId?.takeIf { isValidUuid(it) } ?: JSONObject.NULL)
+                put("p_expected_version", expectedVersion?.takeIf { it > 0 } ?: JSONObject.NULL)
             }
 
             val url = "$SUPABASE_URL/rest/v1/rpc/submit_job_offer_atomic"
@@ -1696,9 +1820,15 @@ class HomEaseSupabaseClient(private val context: Context? = null) {
         }
     }
 
-    suspend fun withdrawJobOffer(offerId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun withdrawJobOffer(
+        offerId: String,
+        expectedVersion: Int? = null
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
-            val rpcPayload = JSONObject().apply { put("p_offer_id", offerId) }.toString()
+            val rpcPayload = JSONObject().apply {
+                put("p_offer_id", offerId)
+                put("p_expected_version", expectedVersion?.takeIf { it > 0 } ?: JSONObject.NULL)
+            }.toString()
             val execResult = executeAuthenticated { headers ->
                 Request.Builder()
                     .url("$SUPABASE_URL/rest/v1/rpc/withdraw_job_offer_atomic")

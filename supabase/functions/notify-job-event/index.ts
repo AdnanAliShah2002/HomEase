@@ -411,6 +411,8 @@ serve(async (req) => {
           : []
 
         let sentThisStage = 0
+        let transientFailStage = 0
+        let firstTransientError: string | null = null
         const invalidTokensThisStage: string[] = []
         if (matchingIds.length > 0) {
           const { data: alreadyReceipts } = await supabaseAdmin
@@ -454,13 +456,30 @@ serve(async (req) => {
               }, { onConflict: "dedupe_key,fcm_token" })
             } else if (res.permanentInvalid) {
               invalidTokensThisStage.push(target.fcm_token)
+            } else if (res.transientFailure) {
+              transientFailStage++
+              if (!firstTransientError) firstTransientError = res.error ?? "fcm_transient_error"
+              await supabaseAdmin.from("notification_delivery_receipts").upsert({
+                dedupe_key: dedupeKey,
+                fcm_token: target.fcm_token,
+                user_id: target.user_id ?? null,
+                status: "failed_transient",
+                error: res.error ?? "fcm_transient_error",
+                attempts: claim.attempts,
+                updated_at: new Date().toISOString(),
+              }, { onConflict: "dedupe_key,fcm_token" })
             }
           }
           if (invalidTokensThisStage.length > 0) {
             await pruneInvalidTokens(supabaseAdmin, invalidTokensThisStage)
           }
         }
-        await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "sent", null)
+        await finalizeNotificationEvent(
+          supabaseAdmin,
+          dedupeKey,
+          transientFailStage > 0 ? "partial_failed" : "sent",
+          firstTransientError,
+        )
         await supabaseAdmin
           .from("dispatch_orchestration_runs")
           .update({
