@@ -42,7 +42,7 @@ def http_req(method, path, body=None, token=None, extra_headers=None):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(f"{SUPABASE_URL}{path}", data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read().decode("utf-8")
             try:
                 return resp.status, json.loads(raw) if raw else {}

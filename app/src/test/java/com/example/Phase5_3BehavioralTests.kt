@@ -196,6 +196,67 @@ class Phase5_3BehavioralTests {
     }
 
     @Test
+    fun `changed scheduling preferences during booking retry generate a fresh idempotency key`() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = appContext.getSharedPreferences("test_sched_change_${System.nanoTime()}", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        var seq = 0
+        val ids = listOf(
+            "11111111-1111-4111-8111-111111110001",
+            "22222222-2222-4222-8222-222222220002",
+            "33333333-3333-4333-8333-333333330003"
+        )
+        val store = BookingIdempotencyStore(SharedPrefsIdempotencyStore(prefs)) { ids[seq++] }
+
+        val sigMorning = BookingIdempotencyStore.computeSignature(
+            categoryId = "ac_repair",
+            serviceTitle = "AC Cooling Check",
+            fullAddress = "House 9, Banigala",
+            budgetRs = 1800,
+            dispatchMode = "compare_offers",
+            bookingType = "custom_quote",
+            requestedDateIso = "2026-12-22",
+            preferredTimeWindow = "morning",
+            preferredSchedule = "Tomorrow Morning",
+            scheduleFlexibility = "same_day"
+        )
+        val key1 = store.resolveOrCreateKey("cust-1", sigMorning)
+        val key1Retry = store.resolveOrCreateKey("cust-1", sigMorning)
+        assertEquals("Unchanged retry must keep exact idempotency key", key1, key1Retry)
+
+        val sigEvening = BookingIdempotencyStore.computeSignature(
+            categoryId = "ac_repair",
+            serviceTitle = "AC Cooling Check",
+            fullAddress = "House 9, Banigala",
+            budgetRs = 1800,
+            dispatchMode = "compare_offers",
+            bookingType = "custom_quote",
+            requestedDateIso = "2026-12-22",
+            preferredTimeWindow = "evening",
+            preferredSchedule = "Tomorrow Evening",
+            scheduleFlexibility = "same_day"
+        )
+        val key2ChangedWindow = store.resolveOrCreateKey("cust-1", sigEvening)
+        assertNotEquals("Changed time window must generate a distinct key", key1, key2ChangedWindow)
+
+        val sigStrict = BookingIdempotencyStore.computeSignature(
+            categoryId = "ac_repair",
+            serviceTitle = "AC Cooling Check",
+            fullAddress = "House 9, Banigala",
+            budgetRs = 1800,
+            dispatchMode = "compare_offers",
+            bookingType = "custom_quote",
+            requestedDateIso = "2026-12-23",
+            preferredTimeWindow = "evening",
+            preferredSchedule = "Wed, Dec 23 Evening",
+            scheduleFlexibility = "strict"
+        )
+        val key3ChangedDate = store.resolveOrCreateKey("cust-1", sigStrict)
+        assertNotEquals("Changed requested date/flexibility must generate a distinct key", key2ChangedWindow, key3ChangedDate)
+    }
+
+    @Test
     fun `non-retryable 4xx validation error clears key policy while timeout and 5xx preserve it`() {
         assertFalse(BookingIdempotencyStore.isRetryableSubmissionFailure(BookingHttpException(400, "Bad address")))
         assertFalse(BookingIdempotencyStore.isRetryableSubmissionFailure(BookingHttpException(422, "Invalid vertical")))

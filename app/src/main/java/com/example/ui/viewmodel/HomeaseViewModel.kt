@@ -2958,7 +2958,16 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             budgetRs = request.budgetRs,
             dispatchMode = request.dispatchMode,
             bookingType = request.bookingType,
-            smartBookingMaxRs = smartPolicyConfig?.takeIf { it.enabled }?.maxPriceRs
+            smartBookingMaxRs = smartPolicyConfig?.takeIf { it.enabled }?.maxPriceRs,
+            requestedDateIso = request.requestedDateIso,
+            preferredTimeWindow = request.preferredTimeWindow,
+            preferredSchedule = request.preferredSchedule,
+            scheduleFlexibility = request.scheduleFlexibility,
+            urgency = request.urgencyLevel,
+            cityArea = request.cityArea,
+            assetName = request.assetName,
+            smartBookingStrategy = smartPolicyConfig?.takeIf { it.enabled }?.strategy,
+            smartBookingMinRating = smartPolicyConfig?.takeIf { it.enabled }?.minRating
         )
         val clientRequestId = bookingIdempotencyStore.resolveOrCreateKey(sessionUserId, requestSignature)
         viewModelScope.launch {

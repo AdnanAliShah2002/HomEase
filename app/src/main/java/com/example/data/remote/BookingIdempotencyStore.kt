@@ -58,7 +58,16 @@ class BookingIdempotencyStore(
             budgetRs: Int,
             dispatchMode: String,
             bookingType: String = "custom_quote",
-            smartBookingMaxRs: Int? = null
+            smartBookingMaxRs: Int? = null,
+            requestedDateIso: String? = null,
+            preferredTimeWindow: String? = null,
+            preferredSchedule: String? = null,
+            scheduleFlexibility: String? = null,
+            urgency: String? = null,
+            cityArea: String? = null,
+            assetName: String? = null,
+            smartBookingStrategy: String? = null,
+            smartBookingMinRating: Double? = null
         ): String {
             val raw = listOf(
                 categoryId.trim().lowercase(),
@@ -67,7 +76,16 @@ class BookingIdempotencyStore(
                 budgetRs.toString(),
                 dispatchMode.trim().lowercase(),
                 bookingType.trim().lowercase(),
-                smartBookingMaxRs?.toString().orEmpty()
+                smartBookingMaxRs?.toString().orEmpty(),
+                requestedDateIso?.trim()?.lowercase().orEmpty(),
+                preferredTimeWindow?.trim()?.lowercase().orEmpty(),
+                preferredSchedule?.trim()?.lowercase().orEmpty(),
+                scheduleFlexibility?.trim()?.lowercase().orEmpty(),
+                urgency?.trim()?.lowercase().orEmpty(),
+                cityArea?.trim()?.lowercase().orEmpty(),
+                assetName?.trim()?.lowercase().orEmpty(),
+                smartBookingStrategy?.trim()?.lowercase().orEmpty(),
+                smartBookingMinRating?.toString().orEmpty()
             ).joinToString("|")
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
