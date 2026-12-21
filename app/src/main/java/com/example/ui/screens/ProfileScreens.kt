@@ -139,7 +139,8 @@ fun CustomerProfileView(
     onSaveProfile: (name: String, cityArea: String, savedAddresses: String) -> Unit,
     onSignInFromGuest: () -> Unit = {},
     onReportSupportIssue: (category: String, description: String) -> Unit = { _, _ -> },
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onDeleteAccount: ((String?) -> Unit) -> Unit = { cb -> cb("Account deletion unavailable right now.") }
 ) {
     var isEditingName by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(user.name) }
@@ -157,7 +158,36 @@ fun CustomerProfileView(
     var showAddAddressDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var showLicensesDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
+    var deleteAccountError by remember { mutableStateOf<String?>(null) }
     var showSaveToast by remember { mutableStateOf(false) }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountConfirmDialog(
+            language = language,
+            isDeleting = isDeletingAccount,
+            errorMessage = deleteAccountError,
+            onDismiss = {
+                if (!isDeletingAccount) {
+                    showDeleteAccountDialog = false
+                    deleteAccountError = null
+                }
+            },
+            onConfirmDelete = {
+                isDeletingAccount = true
+                deleteAccountError = null
+                onDeleteAccount { err ->
+                    isDeletingAccount = false
+                    if (err == null) {
+                        showDeleteAccountDialog = false
+                    } else {
+                        deleteAccountError = err
+                    }
+                }
+            }
+        )
+    }
 
     if (showHelpDialog) {
         HelpSupportDialog(
@@ -556,13 +586,29 @@ fun CustomerProfileView(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (!isGuestMode) {
+            TextButton(
+                onClick = { showDeleteAccountDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("customer_delete_account_btn")
+            ) {
+                Text(
+                    text = if (language == AppLanguage.URDU) "اکاؤنٹ مستقل طور پر حذف کریں" else "Delete Account Permanently",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MadderClay
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        } else {
+            Spacer(modifier = Modifier.height(14.dp))
+        }
     }
 }
 
-/**
- * Provider Profile Screen
- */
 @Composable
 fun ProviderProfileView(
     user: UserEntity,
@@ -581,7 +627,8 @@ fun ProviderProfileView(
         payoutMethod: String,
         payoutAccountNumber: String
     ) -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onDeleteAccount: ((String?) -> Unit) -> Unit = { cb -> cb("Account deletion unavailable right now.") }
 ) {
     var name by remember { mutableStateOf(user.name) }
     var cityArea by remember { mutableStateOf(user.cityArea) }
@@ -603,6 +650,35 @@ fun ProviderProfileView(
     }
 
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
+    var deleteAccountError by remember { mutableStateOf<String?>(null) }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountConfirmDialog(
+            language = language,
+            isDeleting = isDeletingAccount,
+            errorMessage = deleteAccountError,
+            onDismiss = {
+                if (!isDeletingAccount) {
+                    showDeleteAccountDialog = false
+                    deleteAccountError = null
+                }
+            },
+            onConfirmDelete = {
+                isDeletingAccount = true
+                deleteAccountError = null
+                onDeleteAccount { err ->
+                    isDeletingAccount = false
+                    if (err == null) {
+                        showDeleteAccountDialog = false
+                    } else {
+                        deleteAccountError = err
+                    }
+                }
+            }
+        )
+    }
     var showLicensesDialog by remember { mutableStateOf(false) }
 
     if (showHelpDialog) {
@@ -1271,6 +1347,22 @@ fun ProviderProfileView(
             }
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        TextButton(
+            onClick = { showDeleteAccountDialog = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("provider_delete_account_btn")
+        ) {
+            Text(
+                text = if (language == AppLanguage.URDU) "اکاؤنٹ مستقل طور پر حذف کریں" else "Delete Account Permanently",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MadderClay
+            )
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
@@ -1443,6 +1535,73 @@ fun OpenSourceLicensesDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary)
             ) {
                 Text(Strings.get("close_btn", language), color = Color.White)
+            }
+        }
+    )
+}
+
+@Composable
+fun DeleteAccountConfirmDialog(
+    language: AppLanguage,
+    isDeleting: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    val isUr = language == AppLanguage.URDU
+    AlertDialog(
+        onDismissRequest = { if (!isDeleting) onDismiss() },
+        containerColor = LinenWhite,
+        title = {
+            Text(
+                text = if (isUr) "اکاؤنٹ حذف کریں؟" else "Delete your HomEase account?",
+                fontFamily = com.example.ui.theme.HomEaseDisplayFont,
+                fontWeight = FontWeight.Medium,
+                color = PineInk
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = if (isUr) {
+                        "یہ عمل آپ کا پروفائل، محفوظ پتے، AI گفتگو، اور ذاتی ڈیٹا مستقل طور پر حذف کر دے گا۔ فعال بکنگز مکمل یا منسوخ ہونا ضروری ہیں۔"
+                    } else {
+                        "This permanently deletes your profile, saved addresses, AI history, and personal details. Active or in-progress bookings must be completed or cancelled first."
+                    },
+                    fontSize = 13.sp,
+                    color = SlateMoss,
+                    lineHeight = 19.sp
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = errorMessage,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MadderClay
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                enabled = !isDeleting,
+                colors = ButtonDefaults.buttonColors(containerColor = MadderClay)
+            ) {
+                Text(
+                    text = if (isDeleting) {
+                        if (isUr) "حذف ہو رہا ہے..." else "Deleting..."
+                    } else {
+                        if (isUr) "مستقل حذف کریں" else "Delete Permanently"
+                    },
+                    color = Color.White
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isDeleting) {
+                Text(Strings.get("cancel_btn", language), color = SlateMoss)
             }
         }
     )

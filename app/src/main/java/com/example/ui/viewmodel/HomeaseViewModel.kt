@@ -1535,6 +1535,25 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _currentDestination.value = AppNavDestination.ROLE_SELECT
     }
 
+    fun deleteAccount(onComplete: (String?) -> Unit) {
+        if (_isGuestMode.value || !supabaseClient.isAuthenticated()) {
+            onComplete("Sign in before deleting an account.")
+            return
+        }
+        viewModelScope.launch {
+            val res = supabaseClient.deleteAccount()
+            res.onSuccess {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { AppDatabase.getDatabase(getApplication()).clearAllTables() }
+                }
+                logout()
+                onComplete(null)
+            }.onFailure { err ->
+                onComplete(err.message ?: "Unable to delete account right now.")
+            }
+        }
+    }
+
     private suspend fun getBearerTokenOrNull(): String? {
         if (_isGuestMode.value || !supabaseClient.isAuthenticated()) return null
         return supabaseClient.requireValidAuthHeaders()

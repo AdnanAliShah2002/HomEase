@@ -2969,6 +2969,41 @@ class HomEaseSupabaseClient(
     }
 
     /**
+     * Permanently deletes the caller's authenticated HomEase account and personal PII
+     * via the authenticated `delete-account` Edge Function.
+     */
+    suspend fun deleteAccount(): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val url = "$SUPABASE_URL/functions/v1/delete-account"
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(url)
+                    .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) {
+                return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            }
+            execResult.getOrThrow().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    Result.success(true)
+                } else {
+                    val err = try {
+                        JSONObject(bodyStr).optString("error", "Unable to delete account right now.")
+                    } catch (_: Exception) {
+                        "Unable to delete account right now (HTTP ${response.code})."
+                    }
+                    Result.failure(IOException(err))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(IOException(e.message ?: "Unable to delete account right now.", e))
+        }
+    }
+
+    /**
      * Fetches deterministic server-ranked offers via `rank_job_offers` RPC.
      */
     suspend fun fetchRankedJobOffers(

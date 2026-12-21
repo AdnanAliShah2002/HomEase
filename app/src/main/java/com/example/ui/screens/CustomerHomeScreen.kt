@@ -162,6 +162,7 @@ fun CustomerHomeScreen(
     onOpenLiquidGlassShowcase: () -> Unit = {},
     onSignInFromGuest: () -> Unit = {},
     onLogout: () -> Unit = {},
+    onDeleteAccount: ((String?) -> Unit) -> Unit = { cb -> cb("Account deletion unavailable right now.") },
     onOpenConcierge: ((String?) -> Unit)? = null,
     onOpenVoiceConcierge: (() -> Unit)? = null,
     conciergeHasHistory: Boolean = false
@@ -346,7 +347,8 @@ fun CustomerHomeScreen(
                                     onReportSupportIssue = { category, desc ->
                                         onReportIssue(0L, category, desc)
                                     },
-                                    onLogout = onLogout
+                                    onLogout = onLogout,
+                                    onDeleteAccount = onDeleteAccount
                                 )
                             }
                         }

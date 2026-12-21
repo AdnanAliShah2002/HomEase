@@ -314,6 +314,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenLiquidGlassShowcase = { viewModel.openLiquidGlassShowcase() },
                                 onSignInFromGuest = { viewModel.startSignIn() },
                                 onLogout = { viewModel.logout() },
+                                onDeleteAccount = { cb -> viewModel.deleteAccount(cb) },
                                 onOpenConcierge = { prompt -> viewModel.openConcierge(prompt) },
                                 onOpenVoiceConcierge = { viewModel.openConcierge(startListeningImmediately = true) },
                                 conciergeHasHistory = conciergeMessages.isNotEmpty()
@@ -368,6 +369,7 @@ class MainActivity : ComponentActivity() {
                                 onCancelJob = { job, reason -> viewModel.cancelJobByProvider(job, reason) },
                                 onOpenLiquidGlassShowcase = { viewModel.openLiquidGlassShowcase() },
                                 onLogout = { viewModel.logout() },
+                                onDeleteAccount = { cb -> viewModel.deleteAccount(cb) },
                                 dashboardSummary = providerDashboardSummary,
                                 rankedOpportunities = providerRankedOpportunities,
                                 selectedOpportunityFilter = providerOpportunityFilter,

@@ -203,6 +203,7 @@ fun ProviderHomeScreen(
     onCancelJob: (ServiceRequestEntity, String) -> Unit = { _, _ -> },
     onOpenLiquidGlassShowcase: () -> Unit = {},
     onLogout: () -> Unit = {},
+    onDeleteAccount: ((String?) -> Unit) -> Unit = { cb -> cb("Account deletion unavailable right now.") },
     dashboardSummary: ProviderDashboardSummary? = null,
     rankedOpportunities: List<ProviderRankedOpportunity> = emptyList(),
     selectedOpportunityFilter: String = "all",
@@ -625,7 +626,8 @@ fun ProviderHomeScreen(
                             onToggleLanguage = onToggleLanguage,
                             onCheckVerificationStatus = onCheckVerificationStatus,
                             onSaveProfile = onUpdateProfile,
-                            onLogout = onLogout
+                            onLogout = onLogout,
+                            onDeleteAccount = onDeleteAccount
                         )
                     }
                 }
