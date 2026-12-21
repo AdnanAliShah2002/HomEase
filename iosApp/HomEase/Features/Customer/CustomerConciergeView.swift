@@ -692,3 +692,262 @@ struct CustomerConciergeView: View {
         .accessibilityIdentifier("concierge_confirmation_card")
     }
 }
+
+struct ProviderCopilotView: View {
+    @ObservedObject var viewModel: HomEaseViewModel
+    @ObservedObject var voice: HomEaseVoiceController
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var inputText: String = ""
+    @State private var reviewBeforeSending: Bool = false
+
+    init(viewModel: HomEaseViewModel) {
+        self.viewModel = viewModel
+        self.voice = viewModel.voiceController
+    }
+
+    private var isApproved: Bool {
+        viewModel.providerDashboardSummary?.isApproved == true || viewModel.currentUser?.status.isApproved == true
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(voice.state.label(viewModel.language))
+                            .font(HomEaseFont.ui(13.5, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.pine)
+                        Text(
+                            isApproved
+                                ? Strings.copy(en: "Speak or type to check nearby jobs, bid or update milestones", ur: "نئے کام، بولی یا اسٹیٹس کے لیے بولیں یا لکھیں", viewModel.language)
+                                : Strings.copy(en: "Onboarding & verification guidance", ur: "تصدیق اور آن بورڈنگ رہنمائی", viewModel.language)
+                        )
+                        .font(HomEaseFont.ui(11.5, weight: .medium, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.quiet)
+                    }
+                    Spacer()
+                    Button {
+                        if voice.state == .listening {
+                            voice.stopListening()
+                        } else if voice.state == .speaking {
+                            voice.interruptPlayback()
+                            voice.startListening(autoSendFinal: !reviewBeforeSending)
+                        } else {
+                            voice.startListening(autoSendFinal: !reviewBeforeSending)
+                        }
+                    } label: {
+                        Image(systemName: voice.state == .listening ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(voice.state == .listening ? HomEaseColors.madderClay : HomEaseColors.pine)
+                            .clipShape(Circle())
+                    }
+                    .accessibilityIdentifier("provider_copilot_mic_orb")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(HomEaseColors.pineSoft.opacity(0.45))
+
+                Divider()
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if viewModel.providerCopilotMessages.isEmpty && viewModel.providerCopilotStreamingText.isEmpty {
+                                providerPromptList
+                            }
+
+                            ForEach(viewModel.providerCopilotMessages) { msg in
+                                providerMessageRow(msg)
+                                    .id(msg.id)
+                            }
+
+                            if !viewModel.providerCopilotStreamingText.isEmpty || viewModel.isProviderCopilotBusy {
+                                Text(viewModel.providerCopilotStreamingText.isEmpty ? (viewModel.providerCopilotStatusText ?? "Thinking…") : viewModel.providerCopilotStreamingText)
+                                    .font(HomEaseFont.ui(13.5, weight: .medium))
+                                    .foregroundStyle(HomEaseColors.quiet)
+                                    .padding(12)
+                                    .background(HomEaseColors.card)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                            }
+
+                            if let conf = viewModel.providerCopilotPendingConfirmation, conf.status == "pending" {
+                                providerConfirmationSection(conf)
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .onChange(of: viewModel.providerCopilotMessages.count) { _, _ in
+                        if let last = viewModel.providerCopilotMessages.last {
+                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                }
+
+                if let err = voice.voiceError ?? viewModel.providerCopilotError {
+                    Text(err)
+                        .font(HomEaseFont.ui(12.5, weight: .semibold))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HomEaseColors.madderClayContainer)
+                }
+
+                HStack(spacing: 8) {
+                    TextField(
+                        isApproved
+                            ? Strings.copy(en: "Ask for jobs, offer Rs 1,500, or status…", ur: "کام، پیشکش یا اسٹیٹس لکھیں…", viewModel.language)
+                            : Strings.copy(en: "Ask about verification status…", ur: "تصدیق کے بارے میں پوچھیں…", viewModel.language),
+                        text: $inputText
+                    )
+                    .padding(10)
+                    .background(HomEaseColors.paper)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .accessibilityIdentifier("provider_copilot_input")
+
+                    Button {
+                        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard trimmed.count >= 2, !viewModel.isProviderCopilotBusy else { return }
+                        inputText = ""
+                        viewModel.sendProviderCopilotMessage(trimmed)
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(HomEaseColors.pine)
+                    }
+                    .accessibilityIdentifier("provider_copilot_send_btn")
+                }
+                .padding(12)
+                .background(HomEaseColors.card)
+            }
+            .background(HomEaseColors.paper.ignoresSafeArea())
+            .navigationTitle(Strings.copy(en: "Provider Copilot", ur: "پرووائیڈر کوپائلٹ", viewModel.language))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(Strings.get("close_btn", viewModel.language)) {
+                        viewModel.closeProviderCopilot()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(Strings.copy(en: "New", ur: "نئی", viewModel.language)) {
+                        viewModel.resetProviderCopilotConversation()
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("provider_copilot_sheet")
+    }
+
+    @ViewBuilder
+    private var providerPromptList: some View {
+        let prompts: [String] = isApproved
+            ? [
+                Strings.copy(en: "Mere aas paas kaun se kaam hain?", ur: "میرے آس پاس کون سے کام دستیاب ہیں؟", viewModel.language),
+                Strings.copy(en: "What work do I have today?", ur: "آج میرا کیا شیڈول ہے؟", viewModel.language),
+                Strings.copy(en: "Show my pending offers", ur: "میری زیر التوا پیشکشیں دکھائیں", viewModel.language),
+                Strings.copy(en: "Why am I not receiving jobs?", ur: "مجھے کام کیوں نہیں مل رہے؟", viewModel.language)
+            ]
+            : [
+                Strings.copy(en: "Why is my application pending or what is missing?", ur: "میری درخواست کا اسٹیٹس اور کمی بتائیں", viewModel.language),
+                Strings.copy(en: "Explain CNIC and payout setup steps", ur: "شناختی کارڈ اور ادائیگی کی شرائط سمجھائیں", viewModel.language)
+            ]
+        ForEach(prompts, id: \.self) { p in
+            Button { viewModel.sendProviderCopilotMessage(p) } label: {
+                HStack {
+                    Text(p)
+                        .font(HomEaseFont.ui(13.5, weight: .medium, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.ink)
+                    Spacer()
+                    Image(systemName: "arrow.forward.circle.fill")
+                        .foregroundStyle(HomEaseColors.pine)
+                }
+                .padding(12)
+                .background(HomEaseColors.card)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func providerMessageRow(_ msg: ConciergeMessage) -> some View {
+        VStack(alignment: msg.role == "user" ? .trailing : .leading, spacing: 6) {
+            Text(msg.content)
+                .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
+                .foregroundStyle(msg.role == "user" ? .white : HomEaseColors.ink)
+                .padding(12)
+                .background(msg.role == "user" ? HomEaseColors.pine : HomEaseColors.card)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .frame(maxWidth: .infinity, alignment: msg.role == "user" ? .trailing : .leading)
+
+            if msg.role != "user", let opps = msg.cards?.providerOpportunities, !opps.isEmpty {
+                ForEach(opps.prefix(4)) { opp in
+                    ConciergeCard {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(opp.serviceTitle).font(HomEaseFont.ui(14, weight: .bold))
+                                Spacer()
+                                if opp.budgetRs > 0 {
+                                    Text("Rs \(opp.budgetRs)")
+                                        .font(HomEaseFont.ui(13.5, weight: .extrabold))
+                                        .foregroundStyle(HomEaseColors.pine)
+                                }
+                            }
+                            Text(opp.matchReason ?? opp.cityArea)
+                                .font(HomEaseFont.ui(12, weight: .medium))
+                                .foregroundStyle(HomEaseColors.quiet)
+                            Button(Strings.copy(en: "Prepare Rs \(max(opp.budgetRs, 1000)) Offer", ur: "پیشکش تیار کریں", viewModel.language)) {
+                                viewModel.sendProviderCopilotMessage("Prepare an offer of Rs \(max(opp.budgetRs, 1000)) for job \(opp.id)")
+                            }
+                            .font(HomEaseFont.ui(12, weight: .bold))
+                            .foregroundStyle(HomEaseColors.pine)
+                        }
+                    }
+                }
+            }
+
+            if msg.role != "user", let dash = msg.cards?.providerDashboard {
+                ConciergeCard(background: HomEaseColors.mossJadeContainer) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Completed Agreed Value: Rs \(dash.earnings.completedAgreedValueRs) · Awaiting Confirm: Rs \(dash.earnings.awaitingConfirmationValueRs)")
+                            .font(HomEaseFont.ui(12.5, weight: .bold))
+                            .foregroundStyle(HomEaseColors.mossJade)
+                        Text(Strings.copy(en: "Agreed booking values only; in-app cash settlement is not tracked.", ur: "صرف طے شدہ رقم؛ ایپ میں نقد ادائیگی کی تصدیق شامل نہیں۔", viewModel.language))
+                            .font(HomEaseFont.ui(11, weight: .medium))
+                            .foregroundStyle(HomEaseColors.quiet)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func providerConfirmationSection(_ conf: ConciergeConfirmationCard) -> some View {
+        ConciergeCard(borderColor: HomEaseColors.pine) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(conf.title).font(HomEaseFont.ui(15, weight: .bold))
+                    Spacer()
+                    if let amt = conf.primaryAmountRs {
+                        Text("Rs \(amt)").font(HomEaseFont.ui(15, weight: .extrabold)).foregroundStyle(HomEaseColors.pine)
+                    }
+                }
+                ForEach(conf.summaryLines, id: \.self) { line in
+                    Text(line).font(HomEaseFont.ui(13, weight: .medium)).foregroundStyle(HomEaseColors.quiet)
+                }
+                PrimaryCTAButton(
+                    title: Strings.copy(en: "Confirm & Proceed", ur: "تصدیق کریں", viewModel.language),
+                    language: viewModel.language,
+                    isLoading: viewModel.isProviderCopilotConfirming,
+                    isDisabled: !viewModel.providerCopilotActionsEnabled
+                ) {
+                    viewModel.confirmProviderCopilotAction(conf)
+                }
+                .accessibilityIdentifier("provider_copilot_confirm_btn")
+            }
+        }
+    }
+}

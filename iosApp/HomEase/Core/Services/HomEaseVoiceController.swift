@@ -13,6 +13,21 @@ enum VoiceInteractionState: Equatable {
     case awaitingConfirmation
     case interrupted
     case errorRecovery
+
+    func label(_ language: AppLanguage) -> String {
+        let ur = language == .urdu
+        switch self {
+        case .idle: return ur ? "ہوم ایز وائس" : "Voice & Text Ready"
+        case .listening: return ur ? "سن رہا ہے…" : "Listening (foreground)"
+        case .transcribing: return ur ? "تحریر چیک کریں" : "Review transcript"
+        case .understanding: return ur ? "سمجھ رہا ہے…" : "Understanding…"
+        case .preparingAction: return ur ? "کارروائی تیار ہو رہی ہے…" : "Preparing action…"
+        case .speaking: return ur ? "جواب سنا رہا ہے…" : "Speaking response…"
+        case .awaitingConfirmation: return ur ? "تصدیق کا انتظار" : "Awaiting confirmation"
+        case .interrupted: return ur ? "آواز روک دی گئی" : "Session interrupted"
+        case .errorRecovery: return ur ? "ٹیکسٹ موڈ دستیاب" : "Text fallback ready"
+        }
+    }
 }
 
 enum VoiceLanguageMode: String, CaseIterable, Identifiable {

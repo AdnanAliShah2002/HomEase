@@ -244,9 +244,9 @@ final class HomEaseCoreTests: XCTestCase {
         let level1 = ConciergeActionType.allCases.filter { $0.level == .readOnly }
         let level2 = ConciergeActionType.allCases.filter { $0.level == .preparation }
         let level3 = ConciergeActionType.allCases.filter { $0.level == .consequential }
-        XCTAssertEqual(level1.count, 8)
-        XCTAssertEqual(level2.count, 9)
-        XCTAssertEqual(level3.count, 7)
+        XCTAssertEqual(level1.count, 15)
+        XCTAssertEqual(level2.count, 16)
+        XCTAssertEqual(level3.count, 14)
 
         let payload: [String: Any] = [
             "success": true,
@@ -629,6 +629,81 @@ final class HomEaseCoreTests: XCTestCase {
         ])
         XCTAssertTrue(parsed.success)
         XCTAssertEqual(parsed.pendingConfirmation?.actionType, .enableSmartBooking)
+        XCTAssertEqual(parsed.pendingConfirmation?.primaryAmountRs, 1500)
+    }
+
+    func testPhase5ProviderCopilotActionsSpokenBidsAndDashboardParsing() {
+        XCTAssertEqual(ConciergeActionType(rawValue: "provider_get_eligible_jobs")?.level, .readOnly)
+        XCTAssertEqual(ConciergeActionType(rawValue: "provider_prepare_offer")?.level, .preparation)
+        XCTAssertEqual(ConciergeActionType(rawValue: "provider_submit_offer")?.level, .consequential)
+        XCTAssertNil(ConciergeActionType(rawValue: "provider_self_approve"))
+
+        XCTAssertEqual(SpokenBidPriceParser.parsePkrAmount("pandrah sau rupay"), 1500)
+        XCTAssertEqual(SpokenBidPriceParser.parsePkrAmount("pachees sau"), 2500)
+        XCTAssertEqual(SpokenBidPriceParser.parsePkrAmount("do hazaar"), 2000)
+        XCTAssertEqual(SpokenBidPriceParser.parsePkrAmount("۱۵۰۰"), 1500)
+        XCTAssertTrue(SpokenBidPriceParser.isOutlierAgainstBudget(150, budgetRs: 1500))
+        XCTAssertFalse(SpokenBidPriceParser.isOutlierAgainstBudget(1400, budgetRs: 1500))
+
+        let service = HomEaseConciergeService.shared
+        let parsed = service.parseTurnJSON([
+            "success": true,
+            "assistant_role": "provider",
+            "conversation": ["id": "prov-ios-1"],
+            "assistant_message": [
+                "id": "m-ios-p1",
+                "role": "assistant",
+                "content": "Prepared offer for Rs 1,500",
+                "structured_cards": [
+                    "provider_dashboard": [
+                        "has_provider_profile": true,
+                        "verification_status": "approved",
+                        "is_approved": true,
+                        "is_online": true,
+                        "earnings": [
+                            "completed_agreed_value_rs": 12000,
+                            "awaiting_confirmation_value_rs": 1500,
+                            "recorded_in_app_payments_rs": 0,
+                            "payment_status_summary": "agreed_value_only_no_inapp_settlement_ledger"
+                        ]
+                    ],
+                    "provider_opportunities": [
+                        [
+                            "id": "job-ios-1",
+                            "category_id": "electrical",
+                            "service_title": "Fan Regulator Fix",
+                            "city_area": "Banigala",
+                            "budget_rs": 1500,
+                            "distance_km": 2.1,
+                            "match_reason": "2.1 km straight-line · Budget Rs 1500"
+                        ]
+                    ]
+                ]
+            ],
+            "pending_confirmation": [
+                "id": "conf-ios-p1",
+                "conversation_id": "prov-ios-1",
+                "action_name": "provider_submit_offer",
+                "payload_hash": "hash-p1",
+                "target_job_id": "job-ios-1",
+                "status": "pending",
+                "expires_at": "2099-01-01T00:00:00Z",
+                "payload": [
+                    "job_id": "job-ios-1",
+                    "service_title": "Fan Regulator Fix",
+                    "city_area": "Banigala",
+                    "customer_budget_rs": 1500,
+                    "offer_price_rs": 1500
+                ]
+            ],
+            "actions_enabled": true
+        ])
+        XCTAssertTrue(parsed.success)
+        XCTAssertEqual(parsed.assistantRole, "provider")
+        XCTAssertEqual(parsed.assistantMessage?.cards?.providerDashboard?.earnings.completedAgreedValueRs, 12000)
+        XCTAssertEqual(parsed.assistantMessage?.cards?.providerDashboard?.earnings.recordedInAppPaymentsRs, 0)
+        XCTAssertEqual(parsed.assistantMessage?.cards?.providerOpportunities.first?.id, "job-ios-1")
+        XCTAssertEqual(parsed.pendingConfirmation?.actionType, .providerSubmitOffer)
         XCTAssertEqual(parsed.pendingConfirmation?.primaryAmountRs, 1500)
     }
 }

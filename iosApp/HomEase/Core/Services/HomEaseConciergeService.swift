@@ -1,8 +1,8 @@
 import Foundation
 
 protocol ConciergeGateway {
-    func loadHistory(conversationId: String?, authToken: String?) async -> ConciergeHistoryResponse
-    func resetConversation(authToken: String?) async -> Bool
+    func loadHistory(conversationId: String?, assistantRole: String, authToken: String?) async -> ConciergeHistoryResponse
+    func resetConversation(assistantRole: String, authToken: String?) async -> Bool
     func sendTurn(
         message: String,
         conversationId: String?,
@@ -13,6 +13,7 @@ protocol ConciergeGateway {
         language: String,
         idempotencyKey: String,
         inputModality: String,
+        assistantRole: String,
         authToken: String?,
         onStatusUpdate: (@Sendable (String) -> Void)?,
         onStreamDelta: (@Sendable (String) -> Void)?
@@ -20,8 +21,18 @@ protocol ConciergeGateway {
     func confirmAction(
         confirmation: ConciergeConfirmationCard,
         idempotencyKey: String,
+        assistantRole: String,
         authToken: String?
     ) async -> ConciergeConfirmResponse
+}
+
+extension ConciergeGateway {
+    func loadHistory(conversationId: String?, authToken: String?) async -> ConciergeHistoryResponse {
+        await loadHistory(conversationId: conversationId, assistantRole: "customer", authToken: authToken)
+    }
+    func resetConversation(authToken: String?) async -> Bool {
+        await resetConversation(assistantRole: "customer", authToken: authToken)
+    }
 }
 
 final class HomEaseConciergeService: ConciergeGateway {
@@ -59,12 +70,12 @@ final class HomEaseConciergeService: ConciergeGateway {
         return req
     }
 
-    func loadHistory(conversationId: String?, authToken: String?) async -> ConciergeHistoryResponse {
+    func loadHistory(conversationId: String?, assistantRole: String = "customer", authToken: String?) async -> ConciergeHistoryResponse {
         guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
               !jwt.isEmpty, jwt != anonKey else {
             return ConciergeHistoryResponse(success: false, error: "Sign in required.")
         }
-        var body: [String: Any] = ["mode": "history"]
+        var body: [String: Any] = ["mode": "history", "assistant_role": assistantRole]
         if let conversationId, !conversationId.isEmpty {
             body["conversation_id"] = conversationId
         }
@@ -87,6 +98,7 @@ final class HomEaseConciergeService: ConciergeGateway {
             let pending = (json["pending_confirmation"] as? [String: Any]).map(parseConfirmation)
             return ConciergeHistoryResponse(
                 success: true,
+                assistantRole: cleanString(json["assistant_role"]) ?? assistantRole,
                 conversationId: convId,
                 draft: draft,
                 messages: msgs,
@@ -94,6 +106,8 @@ final class HomEaseConciergeService: ConciergeGateway {
                 aiEnabled: json["ai_enabled"] as? Bool ?? true,
                 actionsEnabled: json["actions_enabled"] as? Bool ?? true,
                 smartBookingEnabled: json["smart_booking_enabled"] as? Bool ?? true,
+                providerCopilotEnabled: json["provider_copilot_enabled"] as? Bool ?? true,
+                providerCopilotActionsEnabled: json["provider_copilot_actions_enabled"] as? Bool ?? true,
                 activeSmartPolicy: (json["active_smart_policy"] as? [String: Any]).flatMap(parseSmartPolicy)
             )
         } catch {
@@ -114,10 +128,10 @@ final class HomEaseConciergeService: ConciergeGateway {
         return json["success"] as? Bool == true
     }
 
-    func resetConversation(authToken: String?) async -> Bool {
+    func resetConversation(assistantRole: String = "customer", authToken: String?) async -> Bool {
         guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
               !jwt.isEmpty, jwt != anonKey,
-              let req = makeRequest(jwt: jwt, body: ["mode": "reset"]) else {
+              let req = makeRequest(jwt: jwt, body: ["mode": "reset", "assistant_role": assistantRole]) else {
             return false
         }
         guard let (data, resp) = try? await session.data(for: req),
@@ -138,6 +152,7 @@ final class HomEaseConciergeService: ConciergeGateway {
         language: String,
         idempotencyKey: String,
         inputModality: String = "text",
+        assistantRole: String = "customer",
         authToken: String?,
         onStatusUpdate: (@Sendable (String) -> Void)?,
         onStreamDelta: (@Sendable (String) -> Void)?
@@ -155,6 +170,7 @@ final class HomEaseConciergeService: ConciergeGateway {
         let wantsStream = onStatusUpdate != nil || onStreamDelta != nil
         var body: [String: Any] = [
             "mode": "turn",
+            "assistant_role": assistantRole,
             "message": String(message.trimmingCharacters(in: .whitespacesAndNewlines).prefix(700)),
             "language": language,
             "input_modality": inputModality,
@@ -225,6 +241,7 @@ final class HomEaseConciergeService: ConciergeGateway {
     func confirmAction(
         confirmation: ConciergeConfirmationCard,
         idempotencyKey: String,
+        assistantRole: String = "customer",
         authToken: String?
     ) async -> ConciergeConfirmResponse {
         guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -233,6 +250,7 @@ final class HomEaseConciergeService: ConciergeGateway {
         }
         let body: [String: Any] = [
             "mode": "confirm",
+            "assistant_role": assistantRole,
             "confirmation_id": confirmation.id,
             "payload_hash": confirmation.payloadHash,
             "idempotency_key": idempotencyKey
@@ -281,6 +299,7 @@ final class HomEaseConciergeService: ConciergeGateway {
         let pending = (json["pending_confirmation"] as? [String: Any]).map(parseConfirmation)
         return ConciergeTurnResponse(
             success: true,
+            assistantRole: cleanString(json["assistant_role"]) ?? "customer",
             conversationId: cleanString(conv?["id"]),
             assistantMessage: msg,
             draft: draft,
@@ -345,6 +364,32 @@ final class HomEaseConciergeService: ConciergeGateway {
                 serviceTitle: cleanString(navObj?["service_title"])
             )
         }
+        let rawProvOpps = obj["provider_opportunities"] as? [[String: Any]] ?? []
+        let provOpps = rawProvOpps.map { p in
+            ProviderRankedOpportunity(
+                id: cleanString(p["id"]) ?? "",
+                categoryId: cleanString(p["category_id"]) ?? "plumbing",
+                serviceTitle: cleanString(p["service_title"]) ?? "Service",
+                description: cleanString(p["description"]) ?? "",
+                cityArea: cleanString(p["city_area"]) ?? "",
+                budgetRs: p["budget_rs"] as? Int ?? 0,
+                bookingType: cleanString(p["booking_type"]) ?? "custom_quote",
+                diagnosticFeeRs: p["diagnostic_fee_rs"] as? Int ?? 0,
+                urgency: cleanString(p["urgency"]) ?? "standard",
+                preferredSchedule: cleanString(p["preferred_schedule"]),
+                requestedDate: cleanString(p["requested_date"]),
+                preferredTimeWindow: cleanString(p["preferred_time_window"]),
+                distanceKm: p["distance_km"] as? Double,
+                proximitySource: cleanString(p["proximity_source"]),
+                matchScore: p["match_score"] as? Double ?? 0.0,
+                matchReason: cleanString(p["match_reason"]),
+                hasMyOffer: p["has_my_offer"] as? Bool ?? false,
+                myOfferId: cleanString(p["my_offer_id"]),
+                myOfferPriceRs: p["my_offer_price_rs"] as? Int,
+                myOfferStatus: cleanString(p["my_offer_status"])
+            )
+        }
+        let provDash = (obj["provider_dashboard"] as? [String: Any]).map(Self.parseProviderDashboard)
         return ConciergeCards(
             draft: draft,
             bookings: bookings,
@@ -352,7 +397,55 @@ final class HomEaseConciergeService: ConciergeGateway {
             offersJobId: cleanString(offersObj?["job_id"]),
             confirmation: conf,
             navigation: navHint,
-            smartBookingStatus: (obj["smart_booking_status"] as? [String: Any]).flatMap(parseDispatchStatus)
+            smartBookingStatus: (obj["smart_booking_status"] as? [String: Any]).flatMap(parseDispatchStatus),
+            providerOpportunities: provOpps,
+            providerDashboard: provDash
+        )
+    }
+
+    static func parseProviderDashboard(_ obj: [String: Any]) -> ProviderDashboardSummary {
+        let sched = obj["schedule"] as? [String: Any]
+        let earn = obj["earnings"] as? [String: Any]
+        let chk = obj["onboarding_checklist"] as? [String: Any]
+        let off = obj["offers"] as? [String: Any]
+        let reasons = (obj["no_jobs_reasons"] as? [Any])?.compactMap { $0 as? String } ?? []
+        return ProviderDashboardSummary(
+            hasProviderProfile: obj["has_provider_profile"] as? Bool ?? false,
+            verificationStatus: (obj["verification_status"] as? String) ?? "pending",
+            isApproved: obj["is_approved"] as? Bool ?? false,
+            rejectionReason: obj["rejection_reason"] as? String,
+            isOnline: obj["is_online"] as? Bool ?? false,
+            availabilityWindow: (obj["availability_window"] as? String) ?? "all_day",
+            serviceRadiusKm: obj["service_radius_km"] as? Int ?? 10,
+            avgRating: obj["avg_rating"] as? Double ?? 0.0,
+            ratingCount: obj["rating_count"] as? Int ?? 0,
+            pendingOffersCount: off?["pending_count"] as? Int ?? 0,
+            hasGpsFix: obj["has_gps_fix"] as? Bool ?? false,
+            schedule: ProviderScheduleSummary(
+                todayAssignedCount: sched?["today_assigned_count"] as? Int ?? 0,
+                upcomingScheduledCount: sched?["upcoming_scheduled_count"] as? Int ?? 0,
+                activeAssignedCount: sched?["active_assigned_count"] as? Int ?? 0,
+                awaitingConfirmationCount: sched?["awaiting_confirmation_count"] as? Int ?? 0,
+                completedCount: sched?["completed_count"] as? Int ?? 0,
+                eligibleOpportunitiesCount: sched?["eligible_opportunities_count"] as? Int ?? 0
+            ),
+            earnings: ProviderEarningsSummary(
+                completedAgreedValueRs: earn?["completed_agreed_value_rs"] as? Int ?? 0,
+                awaitingConfirmationValueRs: earn?["awaiting_confirmation_value_rs"] as? Int ?? 0,
+                activePipelineValueRs: earn?["active_pipeline_value_rs"] as? Int ?? 0,
+                recordedInAppPaymentsRs: earn?["recorded_in_app_payments_rs"] as? Int ?? 0,
+                paymentStatusSummary: (earn?["payment_status_summary"] as? String) ?? "agreed_value_only_no_inapp_settlement_ledger"
+            ),
+            onboardingChecklist: ProviderOnboardingChecklist(
+                hasProfilePhoto: chk?["has_profile_photo"] as? Bool ?? false,
+                hasCnicNumber: chk?["has_cnic_number"] as? Bool ?? false,
+                hasCnicFront: chk?["has_cnic_front"] as? Bool ?? false,
+                hasCnicBack: chk?["has_cnic_back"] as? Bool ?? false,
+                hasHomeAddress: chk?["has_home_address"] as? Bool ?? false,
+                hasCategories: chk?["has_categories"] as? Bool ?? false,
+                hasPayoutMethod: chk?["has_payout_method"] as? Bool ?? false
+            ),
+            noJobsReasons: reasons
         )
     }
 
@@ -478,6 +571,41 @@ final class HomEaseConciergeService: ConciergeGateway {
             if let s = cleanString(payload["service_title"]) { lines.append("Booking: \(s)") }
             if let n = cleanString(payload["preferred_schedule"]) { lines.append("New Time: \(n)") }
             title = "Confirm Schedule Change"
+        case "provider_submit_offer":
+            if let s = cleanString(payload["service_title"]) { lines.append("Job: \(s)") }
+            if let a = cleanString(payload["city_area"]) { lines.append("Area: \(a)") }
+            if let cb = payload["customer_budget_rs"] as? Int, cb > 0 { lines.append("Customer Budget: Rs \(cb)") }
+            if let note = cleanString(payload["offer_note"]) { lines.append("Note: \(note)") }
+            if let warn = cleanString(payload["sanity_warning"]) { lines.append("Warning: \(warn)") }
+            amount = payload["offer_price_rs"] as? Int
+            title = (payload["is_revision"] as? Bool == true) ? "Confirm Offer Revision" : "Confirm Offer Submission"
+        case "provider_withdraw_offer":
+            if let p = payload["offer_price_rs"] as? Int, p > 0 { lines.append("Offer Amount: Rs \(p)"); amount = p }
+            title = "Confirm Offer Withdrawal"
+        case "provider_accept_instant_job":
+            if let s = cleanString(payload["service_title"]) { lines.append("Instant Job: \(s)") }
+            if let a = cleanString(payload["city_area"]) { lines.append("Area: \(a)") }
+            amount = payload["budget_rs"] as? Int
+            title = "Confirm Instant Booking Acceptance"
+        case "provider_update_availability":
+            let on = payload["is_online"] as? Bool ?? false
+            lines.append("Status: \(on ? "ONLINE" : "OFFLINE")")
+            if let w = cleanString(payload["availability_window"]) { lines.append("Window: \(w)") }
+            title = "Confirm Availability Update"
+        case "provider_advance_job_status":
+            if let s = cleanString(payload["service_title"]) { lines.append("Job: \(s)") }
+            if let st = cleanString(payload["next_status"]) { lines.append("Next Milestone: \(st.replacingOccurrences(of: "_", with: " "))") }
+            if let eta = cleanString(payload["eta_note"]) { lines.append("Provider Arrival Note: \(eta)") }
+            title = "Confirm Job Progress Update"
+        case "provider_submit_diagnostic_quote":
+            if let s = cleanString(payload["service_title"]) { lines.append("Job: \(s)") }
+            if let fee = payload["diagnostic_fee_rs"] as? Int, fee > 0 { lines.append("Diagnostic Fee: Rs \(fee)") }
+            amount = payload["quoted_repair_price_rs"] as? Int
+            title = "Confirm Diagnostic Repair Quote"
+        case "provider_cancel_booking":
+            if let s = cleanString(payload["service_title"]) { lines.append("Job: \(s)") }
+            if let r = cleanString(payload["reason"]) { lines.append("Reason: \(r)") }
+            title = "Confirm Provider Cancellation"
         default:
             title = "Confirm Action"
         }

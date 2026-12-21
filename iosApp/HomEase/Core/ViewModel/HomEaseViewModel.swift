@@ -124,6 +124,22 @@ final class HomEaseViewModel: ObservableObject {
     @Published var isProviderResubmission: Bool = false
     @Published var providerRejectionReason: String?
     @Published var providerDisputeTarget: ServiceRequest?
+    @Published var providerDashboardSummary: ProviderDashboardSummary? = nil
+    @Published var providerRankedOpportunities: [ProviderRankedOpportunity] = []
+    @Published var providerOpportunityFilter: String = "all"
+
+    // Phase 5 Provider Copilot State (strictly isolated from customer concierge)
+    @Published var isShowingProviderCopilot: Bool = false
+    @Published var providerCopilotConversationId: String? = nil
+    @Published var providerCopilotMessages: [ConciergeMessage] = []
+    @Published var providerCopilotPendingConfirmation: ConciergeConfirmationCard? = nil
+    @Published var providerCopilotStreamingText: String = ""
+    @Published var providerCopilotStatusText: String? = nil
+    @Published var isProviderCopilotBusy: Bool = false
+    @Published var isProviderCopilotConfirming: Bool = false
+    @Published var providerCopilotError: String? = nil
+    @Published var providerCopilotEnabled: Bool = true
+    @Published var providerCopilotActionsEnabled: Bool = true
 
     // Comms & Notifications
     @Published var incomingCall: IncomingCallInfo?
@@ -162,6 +178,7 @@ final class HomEaseViewModel: ObservableObject {
         static let cachedCustomerJobs = "homease_cached_customer_jobs"
         static let cachedProviderJobs = "homease_cached_provider_jobs"
         static let conciergeConversationId = "homease_concierge_conv_id"
+        static let providerCopilotConversationId = "homease_provider_copilot_conv_id"
     }
 
     init() {
@@ -894,6 +911,194 @@ final class HomEaseViewModel: ObservableObject {
                 assetDraft: draft.assetName ?? "",
                 aiResult: draft.toDetectionResult()
             )
+        }
+    }
+
+    // MARK: - Phase 5 Provider Copilot & Dashboard
+
+    func loadProviderDashboardData() async {
+        guard isAuthenticated, !isGuestMode else { return }
+        if let summary = try? await client.fetchProviderDashboardSummary() {
+            self.providerDashboardSummary = summary
+        }
+        if let opps = try? await client.fetchProviderRankedOpportunities(category: nil, filter: providerOpportunityFilter) {
+            self.providerRankedOpportunities = opps
+        }
+    }
+
+    func setProviderOpportunityFilter(_ filter: String) {
+        providerOpportunityFilter = filter
+        Task { await loadProviderDashboardData() }
+    }
+
+    func openProviderCopilot(initialPrompt: String? = nil, startListeningImmediately: Bool = false) {
+        if isGuestMode || !client.isAuthenticated {
+            promptSignIn()
+            return
+        }
+        isShowingConcierge = false
+        providerCopilotError = nil
+        isShowingProviderCopilot = true
+        voiceController.setSessionActive(true, appLanguage: language)
+        Task {
+            await restoreProviderCopilotHistory()
+            await loadProviderDashboardData()
+            let trimmed = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmed.isEmpty {
+                sendProviderCopilotMessage(trimmed, fromVoice: false)
+            } else if startListeningImmediately {
+                voiceController.startListening(autoSendFinal: true)
+            }
+        }
+    }
+
+    func closeProviderCopilot() {
+        voiceController.stopAll()
+        voiceController.setSessionActive(false, appLanguage: language)
+        isShowingProviderCopilot = false
+    }
+
+    func restoreProviderCopilotHistory() async {
+        let savedId = providerCopilotConversationId ?? defaults.string(forKey: PrefKeys.providerCopilotConversationId)
+        let hist = await HomEaseConciergeService.shared.loadHistory(
+            conversationId: savedId,
+            assistantRole: "provider",
+            authToken: client.getSession()?.accessToken
+        )
+        guard hist.success else { return }
+        if let convId = hist.conversationId, !convId.isEmpty {
+            providerCopilotConversationId = convId
+            defaults.set(convId, forKey: PrefKeys.providerCopilotConversationId)
+        }
+        providerCopilotMessages = hist.messages
+        providerCopilotPendingConfirmation = hist.pendingConfirmation
+        providerCopilotEnabled = hist.providerCopilotEnabled
+        providerCopilotActionsEnabled = hist.actionsEnabled && hist.providerCopilotActionsEnabled
+    }
+
+    func sendProviderCopilotMessage(_ text: String, fromVoice: Bool = false) {
+        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(700))
+        guard clean.count >= 2, !isProviderCopilotBusy else { return }
+        lastConciergeTurnWasVoice = fromVoice
+        providerCopilotMessages.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: clean))
+        isProviderCopilotBusy = true
+        providerCopilotError = nil
+        providerCopilotStreamingText = ""
+        providerCopilotStatusText = nil
+        voiceController.onBackendRequestStarted(isVoiceTurn: fromVoice)
+
+        let idempKey = UUID().uuidString
+        let user = currentUser
+        Task {
+            let res = await HomEaseConciergeService.shared.sendTurn(
+                message: clean,
+                conversationId: providerCopilotConversationId,
+                cityArea: user?.cityArea,
+                fullAddress: nil,
+                lat: nil,
+                lng: nil,
+                language: language.rawValue,
+                idempotencyKey: idempKey,
+                inputModality: fromVoice ? "voice" : "text",
+                assistantRole: "provider",
+                authToken: client.getSession()?.accessToken,
+                onStatusUpdate: { [weak self] st in
+                    Task { @MainActor in
+                        self?.providerCopilotStatusText = st
+                        self?.voiceController.onBackendStatusEvent(st)
+                    }
+                },
+                onStreamDelta: { [weak self] partial in
+                    Task { @MainActor in
+                        self?.providerCopilotStreamingText = partial
+                    }
+                }
+            )
+            isProviderCopilotBusy = false
+            providerCopilotStreamingText = ""
+            providerCopilotStatusText = nil
+
+            guard res.success else {
+                let errMsg = res.error ?? "Provider Copilot unavailable right now."
+                providerCopilotError = errMsg
+                voiceController.onBackendResponseReceived(
+                    assistantText: nil,
+                    pendingConfirmation: nil,
+                    actionsEnabled: providerCopilotActionsEnabled,
+                    wasVoiceTurn: fromVoice,
+                    fallbackError: errMsg
+                )
+                return
+            }
+            if let convId = res.conversationId, !convId.isEmpty {
+                providerCopilotConversationId = convId
+                defaults.set(convId, forKey: PrefKeys.providerCopilotConversationId)
+            }
+            if let msg = res.assistantMessage {
+                providerCopilotMessages.append(msg)
+                if let dash = msg.cards?.providerDashboard {
+                    self.providerDashboardSummary = dash
+                }
+                if let opps = msg.cards?.providerOpportunities, !opps.isEmpty {
+                    self.providerRankedOpportunities = opps
+                }
+            }
+            providerCopilotPendingConfirmation = res.pendingConfirmation
+            providerCopilotActionsEnabled = res.actionsEnabled
+            voiceController.onBackendResponseReceived(
+                assistantText: res.assistantMessage?.content,
+                pendingConfirmation: res.pendingConfirmation,
+                actionsEnabled: res.actionsEnabled,
+                wasVoiceTurn: fromVoice,
+                fallbackError: nil
+            )
+        }
+    }
+
+    func confirmProviderCopilotAction(_ confirmation: ConciergeConfirmationCard) {
+        guard !isProviderCopilotConfirming else { return }
+        isProviderCopilotConfirming = true
+        providerCopilotError = nil
+        voiceController.stopListening()
+        let idempKey = "prov_confirm_\(confirmation.id)"
+
+        Task {
+            let res = await HomEaseConciergeService.shared.confirmAction(
+                confirmation: confirmation,
+                idempotencyKey: idempKey,
+                assistantRole: "provider",
+                authToken: client.getSession()?.accessToken
+            )
+            isProviderCopilotConfirming = false
+            guard res.success else {
+                providerCopilotError = res.error ?? "Could not confirm action."
+                await restoreProviderCopilotHistory()
+                return
+            }
+            providerCopilotPendingConfirmation = nil
+            voiceController.clearConfirmationState()
+            if let msgText = res.assistantMessage, !msgText.isEmpty {
+                providerCopilotMessages.append(ConciergeMessage(id: UUID().uuidString, role: "assistant", content: msgText))
+                if lastConciergeTurnWasVoice && !voiceController.isMuted {
+                    voiceController.speakAssistantText(msgText)
+                }
+            }
+            await refreshAllData()
+        }
+    }
+
+    func resetProviderCopilotConversation() {
+        voiceController.stopAll()
+        Task {
+            _ = await HomEaseConciergeService.shared.resetConversation(
+                assistantRole: "provider",
+                authToken: client.getSession()?.accessToken
+            )
+            defaults.removeObject(forKey: PrefKeys.providerCopilotConversationId)
+            providerCopilotConversationId = nil
+            providerCopilotMessages = []
+            providerCopilotPendingConfirmation = nil
+            providerCopilotError = nil
         }
     }
 

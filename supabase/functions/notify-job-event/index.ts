@@ -296,6 +296,7 @@ serve(async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     const webhookSecret = Deno.env.get("WEBHOOK_SECRET")?.trim() ?? ""
+    const schedulerSecret = Deno.env.get("SCHEDULER_RECONCILE_SECRET")?.trim() ?? ""
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
@@ -308,7 +309,10 @@ serve(async (req) => {
     let isTrustedInternal = false
     let callerUserId: string | null = null
 
-    if (webhookSecret && headerSecret && timingSafeEqual(headerSecret, webhookSecret)) {
+    if (
+      (webhookSecret && headerSecret && timingSafeEqual(headerSecret, webhookSecret)) ||
+      (schedulerSecret && headerSecret && timingSafeEqual(headerSecret, schedulerSecret))
+    ) {
       isTrustedInternal = true
     } else if (bearerToken && timingSafeEqual(bearerToken, serviceRoleKey)) {
       isTrustedInternal = true
@@ -407,6 +411,7 @@ serve(async (req) => {
           : []
 
         let sentThisStage = 0
+        const invalidTokensThisStage: string[] = []
         if (matchingIds.length > 0) {
           const { data: alreadyReceipts } = await supabaseAdmin
             .from("notification_delivery_receipts")
@@ -447,7 +452,12 @@ serve(async (req) => {
                 attempts: claim.attempts,
                 updated_at: new Date().toISOString(),
               }, { onConflict: "dedupe_key,fcm_token" })
+            } else if (res.permanentInvalid) {
+              invalidTokensThisStage.push(target.fcm_token)
             }
+          }
+          if (invalidTokensThisStage.length > 0) {
+            await pruneInvalidTokens(supabaseAdmin, invalidTokensThisStage)
           }
         }
         await finalizeNotificationEvent(supabaseAdmin, dedupeKey, "sent", null)
@@ -466,8 +476,88 @@ serve(async (req) => {
         escalatedCount++
       }
 
+      // Bounded recovery for transient partial/failed notification events (< 3 attempts, older than 30s)
+      let retriedCount = 0
+      const retryCutoffIso = new Date(Date.now() - 30_000).toISOString()
+      const { data: retryCandidates } = await supabaseAdmin
+        .from("notification_events")
+        .select("dedupe_key, event_type, job_id, attempts")
+        .in("status", ["partial_failed", "failed"])
+        .lt("attempts", 3)
+        .lt("updated_at", retryCutoffIso)
+        .limit(5)
+
+      for (const rc of (retryCandidates ?? []) as Array<Record<string, unknown>>) {
+        const dKey = String(rc.dedupe_key ?? "")
+        const jId = String(rc.job_id ?? "")
+        const eType = String(rc.event_type ?? "")
+        if (!dKey || !jId || !eType) continue
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dKey, eType, jId)
+        if (!claim.claimed) continue
+        const { data: failedReceipts } = await supabaseAdmin
+          .from("notification_delivery_receipts")
+          .select("fcm_token, user_id")
+          .eq("dedupe_key", dKey)
+          .eq("status", "failed_transient")
+        const invalidBatch: string[] = []
+        let okBatch = 0
+        for (const t of (failedReceipts ?? []) as TokenTarget[]) {
+          const res = await sendFcmV1Message(
+            t.fcm_token,
+            "HomEase Booking Update",
+            "Tap to view the latest booking or offer update.",
+            { type: eType, event_id: dKey, job_id: jId },
+            eType === "job_ping" ? "homease_job_pings" : "homease_job_updates",
+            serviceAccount,
+            fcmAccessToken,
+          )
+          if (res.success) {
+            okBatch++
+            await supabaseAdmin.from("notification_delivery_receipts").upsert({
+              dedupe_key: dKey,
+              fcm_token: t.fcm_token,
+              user_id: t.user_id ?? null,
+              status: "sent",
+              attempts: claim.attempts,
+              updated_at: new Date().toISOString(),
+            }, { onConflict: "dedupe_key,fcm_token" })
+          } else if (res.permanentInvalid) {
+            invalidBatch.push(t.fcm_token)
+          }
+        }
+        if (invalidBatch.length > 0) await pruneInvalidTokens(supabaseAdmin, invalidBatch)
+        await finalizeNotificationEvent(
+          supabaseAdmin,
+          dKey,
+          okBatch > 0 ? "sent" : "partial_failed",
+          okBatch > 0 ? null : "Transient retry deferred",
+        )
+        retriedCount++
+      }
+
+      const incomingRunId = typeof (payload as Record<string, unknown>).run_id === "string"
+        ? String((payload as Record<string, unknown>).run_id)
+        : null
+      if (incomingRunId) {
+        await supabaseAdmin
+          .from("marketplace_scheduler_runs")
+          .update({
+            escalated_jobs_count: escalatedCount,
+            retried_notifications_count: retriedCount,
+            status: "success",
+            error_message: null,
+            finished_at: new Date().toISOString(),
+          })
+          .eq("id", incomingRunId)
+      }
+
       return new Response(
-        JSON.stringify({ success: true, reconciliation: recOut, escalated_jobs: escalatedCount }),
+        JSON.stringify({
+          success: true,
+          reconciliation: recOut,
+          escalated_jobs: escalatedCount,
+          retried_notifications: retriedCount,
+        }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 200 },
       )
     }

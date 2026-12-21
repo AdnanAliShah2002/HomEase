@@ -90,6 +90,22 @@ struct ProviderRegistrationView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    Text(
+                        step == 0
+                            ? Strings.copy(en: "Step 1 Guide: Enter your 13-digit CNIC, date of birth, and clear photo. Identity details stay encrypted and reviewed solely by Operations.", ur: "مرحلہ 1 رہنمائی: 13 ہندسوں کا شناختی کارڈ نمبر، تاریخ پیدائش اور واضح تصویر درج کریں۔ معلومات صرف ایڈمن تصدیق کے لیے محفوظ رہتی ہیں۔", viewModel.language)
+                            : step == 1
+                                ? Strings.copy(en: "Step 2 Guide: Select your genuine skills and realistic coverage radius (2-40 km) for accurate nearby requests.", ur: "مرحلہ 2 رہنمائی: اپنی اصل مہارت اور حقیقی سروس کوریج ریڈیس (2 تا 40 کلومیٹر) منتخب کریں۔", viewModel.language)
+                                : step == 2
+                                    ? Strings.copy(en: "Step 3 Guide: Upload bright, uncropped front & back CNIC photos to avoid verification delays.", ur: "مرحلہ 3 رہنمائی: شناختی کارڈ کے آگے اور پیچھے کی روشن اور واضح تصاویر اپ لوڈ کریں۔", viewModel.language)
+                                    : Strings.copy(en: "Step 4 Guide: Pick Cash, JazzCash, or EasyPaisa and review consent before submitting for review.", ur: "مرحلہ 4 رہنمائی: ادائیگی کا طریقہ منتخب کریں اور شرائط کی تصدیق کر کے درخواست جمع کروائیں۔", viewModel.language)
+                    )
+                    .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.pine)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(HomEaseColors.mossJadeContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
                     if step == 0 {
                         stepPersonal
                     } else if step == 1 {

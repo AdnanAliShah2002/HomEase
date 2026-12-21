@@ -58,10 +58,49 @@ struct ProviderWorkView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
 
+                // Voice-First Provider Copilot Launcher
+                ConciergeCard(background: HomEaseColors.pine) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(Strings.copy(en: "Provider Copilot · Voice & Text", ur: "پرووائیڈر کوپائلٹ · آواز اور ٹیکسٹ", viewModel.language))
+                                .font(HomEaseFont.ui(15, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(.white)
+                            Text(isApproved
+                                 ? Strings.copy(en: "Browse nearby jobs, send bids, or advance status by voice", ur: "بول کر قریبی کام دیکھیں، بولی لگائیں یا اسٹیٹس اپ ڈیٹ کریں", viewModel.language)
+                                 : Strings.copy(en: "Get bilingual help on onboarding & review status", ur: "تصدیق اور درخواست کے بارے میں اردو/انگریزی میں پوچھیں", viewModel.language))
+                            .font(HomEaseFont.ui(12, weight: .medium, language: viewModel.language))
+                            .foregroundStyle(.white.opacity(0.84))
+                        }
+                        Spacer()
+                        Button {
+                            viewModel.openProviderCopilot(startListeningImmediately: true)
+                        } label: {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(HomEaseColors.ink)
+                                .frame(width: 44, height: 44)
+                                .background(HomEaseColors.peach)
+                                .clipShape(Circle())
+                        }
+                        .accessibilityIdentifier("provider_copilot_mic_btn")
+
+                        Button(Strings.copy(en: "Open", ur: "کھولیں", viewModel.language)) {
+                            viewModel.openProviderCopilot()
+                        }
+                        .font(HomEaseFont.ui(12.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.5), lineWidth: 1))
+                        .accessibilityIdentifier("provider_copilot_open_btn")
+                    }
+                }
+
                 if !isApproved {
                     verificationGateCard
                 } else {
                     onlineToggleCard
+                    operationsSummaryCard
 
                     if let active = viewModel.providerActiveJob {
                         activeJobWorkspace(active)
@@ -260,6 +299,95 @@ struct ProviderWorkView: View {
         }
     }
 
+    private var operationsSummaryCard: some View {
+        let s = viewModel.providerDashboardSummary
+        let todayCount = s?.schedule.todayAssignedCount ?? 0
+        let upcomingCount = s?.schedule.upcomingScheduledCount ?? 0
+        let pendingOffers = s?.pendingOffersCount ?? viewModel.providerSubmittedOffers.filter { ($0.status ?? "pending") == "pending" }.count
+        let completedCount = s?.schedule.completedCount ?? viewModel.providerAssignedJobs.filter { $0.status == .completed }.count
+        let agreedRs = s?.earnings.completedAgreedValueRs ?? viewModel.providerTotalEarnedRs
+        let pipelineRs = s?.earnings.activePipelineValueRs ?? 0
+        let avgRating = s?.avgRating ?? (viewModel.currentUser?.avgRating ?? 0.0)
+        let ratingCount = s?.ratingCount ?? 0
+        let hasGps = s?.hasGpsFix ?? false
+
+        return ConciergeCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(Strings.copy(en: "Operations & Agreed Value", ur: "کام اور طے شدہ رقم", viewModel.language))
+                        .font(HomEaseFont.ui(13.5, weight: .bold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.pine)
+                    Spacer()
+                    Text(hasGps
+                         ? Strings.copy(en: "GPS Fresh", ur: "لوکیشن فعال", viewModel.language)
+                         : Strings.copy(en: "GPS Idle", ur: "لوکیشن معطل", viewModel.language))
+                        .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(hasGps ? HomEaseColors.pineSoft : HomEaseColors.paper)
+                        .foregroundStyle(hasGps ? HomEaseColors.pine : HomEaseColors.quiet)
+                        .clipShape(Capsule())
+                }
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    metricPill(label: Strings.copy(en: "Today", ur: "آج", viewModel.language), value: "\(todayCount)")
+                    metricPill(label: Strings.copy(en: "Upcoming", ur: "آئندہ", viewModel.language), value: "\(upcomingCount)")
+                    metricPill(label: Strings.copy(en: "Offers", ur: "بولی", viewModel.language), value: "\(pendingOffers)")
+                    metricPill(label: Strings.copy(en: "Done", ur: "مکمل", viewModel.language), value: "\(completedCount)")
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Strings.copy(en: "Agreed Completed", ur: "طے شدہ مکمل", viewModel.language))
+                            .font(HomEaseFont.ui(11.5, weight: .medium, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.quiet)
+                        Text("Rs \(agreedRs)")
+                            .font(HomEaseFont.ui(15, weight: .extrabold))
+                            .foregroundStyle(HomEaseColors.pine)
+                    }
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Strings.copy(en: "Active Pipeline", ur: "جاری رقم", viewModel.language))
+                            .font(HomEaseFont.ui(11.5, weight: .medium, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.quiet)
+                        Text("Rs \(pipelineRs)")
+                            .font(HomEaseFont.ui(15, weight: .bold))
+                            .foregroundStyle(HomEaseColors.ink)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(Strings.copy(en: "Rating", ur: "درجہ بندی", viewModel.language))
+                            .font(HomEaseFont.ui(11.5, weight: .medium, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.quiet)
+                        Text(ratingCount > 0 ? String(format: "%.1f (%d)", avgRating, ratingCount) : "—")
+                            .font(HomEaseFont.ui(13.5, weight: .bold))
+                            .foregroundStyle(HomEaseColors.ink)
+                    }
+                }
+
+                Text(Strings.copy(en: "Agreed booking values only; cash settlement outside app is not tracked.", ur: "صرف طے شدہ رقم؛ ایپ سے باہر نقد ادائیگی کی تصدیق شامل نہیں۔", viewModel.language))
+                    .font(HomEaseFont.ui(11, weight: .medium, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.quiet)
+            }
+        }
+    }
+
+    private func metricPill(label: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(HomEaseFont.ui(15, weight: .extrabold))
+                .foregroundStyle(HomEaseColors.pine)
+            Text(label)
+                .font(HomEaseFont.ui(11, weight: .semibold, language: viewModel.language))
+                .foregroundStyle(HomEaseColors.quiet)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(HomEaseColors.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
     private func activeJobWorkspace(_ job: ServiceRequest) -> some View {
         ConciergeCard(background: HomEaseColors.card, borderColor: HomEaseColors.pine) {
             VStack(alignment: .leading, spacing: 14) {
@@ -389,6 +517,40 @@ struct ProviderWorkView: View {
                 .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
                 .foregroundStyle(HomEaseColors.quiet)
 
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([
+                        ("all", Strings.copy(en: "All", ur: "سب", viewModel.language)),
+                        ("nearest", Strings.copy(en: "Nearest", ur: "قریب ترین", viewModel.language)),
+                        ("today", Strings.copy(en: "Today", ur: "آج", viewModel.language)),
+                        ("tomorrow", Strings.copy(en: "Tomorrow", ur: "کل", viewModel.language)),
+                        ("urgent", Strings.copy(en: "Urgent", ur: "فوری", viewModel.language))
+                    ], id: \.0) { key, label in
+                        let sel = viewModel.providerOpportunityFilter == key
+                        Button {
+                            viewModel.setProviderOpportunityFilter(key)
+                        } label: {
+                            Text(label)
+                                .font(HomEaseFont.ui(12, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(sel ? .white : HomEaseColors.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(sel ? HomEaseColors.pine : HomEaseColors.card)
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+
+            let rankedMap = Dictionary(uniqueKeysWithValues: viewModel.providerRankedOpportunities.map { ($0.id, $0) })
+            let filteredJobs: [ServiceRequest] = {
+                if viewModel.providerOpportunityFilter == "all" || viewModel.providerRankedOpportunities.isEmpty {
+                    return viewModel.availableJobs
+                }
+                let ids = Set(viewModel.providerRankedOpportunities.map { $0.id })
+                return viewModel.availableJobs.filter { ids.contains($0.id) }
+            }()
+
             if viewModel.currentUser?.isOnline != true {
                 EmptyStateCard(
                     systemImage: "moon.zzz",
@@ -396,7 +558,7 @@ struct ProviderWorkView: View {
                     subtitle: Strings.copy(en: "Toggle online above to receive eligible requests within your coverage radius.", ur: "قریبی کام حاصل کرنے کے لیے آن لائن ہوں۔", viewModel.language),
                     language: viewModel.language
                 )
-            } else if viewModel.availableJobs.isEmpty {
+            } else if filteredJobs.isEmpty {
                 EmptyStateCard(
                     systemImage: "radar",
                     title: Strings.copy(en: "No open requests nearby", ur: "اس وقت کوئی نئی درخواست نہیں", viewModel.language),
@@ -404,12 +566,17 @@ struct ProviderWorkView: View {
                     language: viewModel.language
                 )
             } else {
-                ForEach(viewModel.availableJobs) { job in
+                ForEach(filteredJobs) { job in
                     Button {
                         selectedOpenJob = job
                     } label: {
                         ConciergeCard {
                             VStack(alignment: .leading, spacing: 10) {
+                                if let reason = rankedMap[job.id]?.matchReason, !reason.isEmpty {
+                                    Text(reason)
+                                        .font(HomEaseFont.ui(11.5, weight: .bold))
+                                        .foregroundStyle(HomEaseColors.pine)
+                                }
                                 HStack {
                                     CategoryVectorEmblem(categoryId: job.categoryId, size: 28)
                                     VStack(alignment: .leading, spacing: 2) {

@@ -1829,4 +1829,55 @@ final class HomEaseSupabaseClient {
             selectedOfferId: cleanString(obj["selected_offer_id"])
         )
     }
+
+    func fetchProviderDashboardSummary() async throws -> ProviderDashboardSummary {
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/get_provider_dashboard_summary",
+            body: [:]
+        )
+        guard (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to load provider summary."))
+        }
+        return HomEaseConciergeService.parseProviderDashboard(json)
+    }
+
+    func fetchProviderRankedOpportunities(category: String? = nil, filter: String = "all") async throws -> [ProviderRankedOpportunity] {
+        var payload: [String: Any] = ["p_filter": filter.isEmpty ? "all" : filter]
+        if let category, !category.isEmpty { payload["p_category"] = category }
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/get_provider_ranked_opportunities",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Unable to load opportunities."))
+        }
+        return arr.map { p in
+            ProviderRankedOpportunity(
+                id: Self.cleanString(p["id"]) ?? "",
+                categoryId: Self.cleanString(p["category_id"]) ?? "plumbing",
+                serviceTitle: Self.cleanString(p["service_title"]) ?? "Service",
+                description: Self.cleanString(p["description"]) ?? "",
+                cityArea: Self.cleanString(p["city_area"]) ?? "",
+                budgetRs: p["budget_rs"] as? Int ?? 0,
+                bookingType: Self.cleanString(p["booking_type"]) ?? "custom_quote",
+                diagnosticFeeRs: p["diagnostic_fee_rs"] as? Int ?? 0,
+                urgency: Self.cleanString(p["urgency"]) ?? "standard",
+                preferredSchedule: Self.cleanString(p["preferred_schedule"]),
+                requestedDate: Self.cleanString(p["requested_date"]),
+                preferredTimeWindow: Self.cleanString(p["preferred_time_window"]),
+                distanceKm: p["distance_km"] as? Double,
+                proximitySource: Self.cleanString(p["proximity_source"]),
+                matchScore: p["match_score"] as? Double ?? 0.0,
+                matchReason: Self.cleanString(p["match_reason"]),
+                hasMyOffer: p["has_my_offer"] as? Bool ?? false,
+                myOfferId: Self.cleanString(p["my_offer_id"]),
+                myOfferPriceRs: p["my_offer_price_rs"] as? Int,
+                myOfferStatus: Self.cleanString(p["my_offer_status"])
+            )
+        }
+    }
 }
