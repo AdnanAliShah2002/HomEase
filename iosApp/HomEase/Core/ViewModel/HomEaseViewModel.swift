@@ -506,6 +506,20 @@ final class HomEaseViewModel: ObservableObject {
         destination = .phoneEntry
     }
 
+    func deleteAccount() async -> String? {
+        guard isAuthenticated, !isGuestMode else {
+            return Strings.copy(en: "Sign in before deleting an account.", ur: "اکاؤنٹ حذف کرنے سے پہلے سائن ان کریں۔", language)
+        }
+        let res = await client.deleteAccount()
+        switch res {
+        case .success:
+            signOut()
+            return nil
+        case .failure(let err):
+            return err.localizedDescription
+        }
+    }
+
     // MARK: - WhatsApp OTP Flow
 
     func sendOtp(phoneInput: String) {

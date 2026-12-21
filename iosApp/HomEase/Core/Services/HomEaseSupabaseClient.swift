@@ -1626,6 +1626,23 @@ final class HomEaseSupabaseClient {
         }
     }
 
+    func deleteAccount() async -> Result<Void, Error> {
+        do {
+            let (data, http) = try await executeAuthenticated(
+                method: "POST",
+                urlString: "\(HomEaseConfig.supabaseURL)/functions/v1/delete-account",
+                body: [:]
+            )
+            if (200...299).contains(http.statusCode) {
+                return .success(())
+            }
+            let err = Self.parseErrorMessage(data: data, fallback: "Unable to delete account right now (HTTP \(http.statusCode)).")
+            return .failure(HomEaseAPIError.httpError(http.statusCode, err))
+        } catch {
+            return .failure(error)
+        }
+    }
+
     func fetchActiveThemeStatus() async -> Result<MobileAppTheme?, Error> {
         guard let url = URL(string: "\(HomEaseConfig.supabaseURL)/rest/v1/app_themes?is_active=eq.true&select=*&limit=1") else {
             return .failure(HomEaseAPIError.invalidResponse)

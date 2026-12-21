@@ -14,6 +14,9 @@ struct ProviderAccountView: View {
     @State private var payoutMethod = "Cash"
     @State private var payoutAccount = ""
     @State private var saveMessage: String?
+    @State private var showDeleteConfirm = false
+    @State private var isDeletingAccount = false
+    @State private var deleteAccountError: String?
 
     var body: some View {
         ScrollView {
@@ -175,6 +178,23 @@ struct ProviderAccountView: View {
                 SecondaryPillButton(title: Strings.get("logout_btn", viewModel.language), language: viewModel.language, tint: HomEaseColors.madderClay) {
                     viewModel.signOut()
                 }
+
+                Button {
+                    showDeleteConfirm = true
+                } label: {
+                    Text(Strings.copy(en: "Delete Account Permanently", ur: "اکاؤنٹ مستقل طور پر حذف کریں", viewModel.language))
+                        .font(HomEaseFont.ui(13.5, weight: .semibold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .disabled(isDeletingAccount)
+
+                if let deleteAccountError {
+                    Text(deleteAccountError)
+                        .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.madderClay)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
@@ -184,5 +204,25 @@ struct ProviderAccountView: View {
         .background(HomEaseColors.paper.ignoresSafeArea())
         .navigationTitle(Strings.get("nav_account", viewModel.language))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(Strings.copy(en: "Delete your HomEase account?", ur: "اکاؤنٹ حذف کریں؟", viewModel.language), isPresented: $showDeleteConfirm) {
+            Button(Strings.get("cancel", viewModel.language), role: .cancel) {}
+            Button(Strings.copy(en: "Delete Permanently", ur: "مستقل حذف کریں", viewModel.language), role: .destructive) {
+                isDeletingAccount = true
+                deleteAccountError = nil
+                Task {
+                    let err = await viewModel.deleteAccount()
+                    await MainActor.run {
+                        isDeletingAccount = false
+                        deleteAccountError = err
+                    }
+                }
+            }
+        } message: {
+            Text(Strings.copy(
+                en: "This permanently deletes your profile, verification records, AI history, and personal details. Active bookings must be completed or cancelled first.",
+                ur: "یہ عمل آپ کا پروفائل، تصدیقی ریکارڈز، AI گفتگو اور ذاتی معلومات مستقل طور پر حذف کر دے گا۔",
+                viewModel.language
+            ))
+        }
     }
 }
