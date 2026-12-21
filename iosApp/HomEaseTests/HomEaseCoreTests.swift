@@ -706,4 +706,41 @@ final class HomEaseCoreTests: XCTestCase {
         XCTAssertEqual(parsed.pendingConfirmation?.actionType, .providerSubmitOffer)
         XCTAssertEqual(parsed.pendingConfirmation?.primaryAmountRs, 1500)
     }
+
+    func testPhase5_2ReleaseHardeningContracts() {
+        let offer = JobOffer(
+            id: "11111111-1111-4111-8111-111111111111",
+            jobId: "22222222-2222-4222-8222-222222222222",
+            providerId: "33333333-3333-4333-8333-333333333333",
+            providerPhone: "+923001234567",
+            providerName: "Verified Specialist",
+            offerPriceRs: 1400,
+            counterPriceRs: 1400,
+            distanceKm: 1.8,
+            providerRating: 4.8,
+            status: "pending",
+            offerNote: nil,
+            createdAt: Date(),
+            proposedAvailability: "Today Evening",
+            isSamePrice: true,
+            proximitySource: "gps",
+            version: 4
+        )
+        XCTAssertEqual(offer.version, 4)
+        XCTAssertEqual(offer.effectivePriceRs, 1400)
+
+        let sb = SmartBookingPolicyConfig(
+            enabled: true,
+            maxPriceRs: 1600,
+            minRating: 4.5,
+            strategy: "best_overall",
+            maxWaitMinutes: 30,
+            requirePriorProvider: false,
+            preferredPriorProviderId: nil
+        )
+        XCTAssertTrue(sb.enabled)
+        XCTAssertEqual(sb.maxPriceRs, 1600)
+        XCTAssertEqual(ConciergeActionType.submitServiceRequest.level, .consequential)
+        XCTAssertNotEqual(ConciergeActionType.providerGetEligibleJobs.level, .consequential)
+    }
 }

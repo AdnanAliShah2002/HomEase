@@ -1312,7 +1312,7 @@ final class HomEaseViewModel: ObservableObject {
         let categoryTitle = catItem?.localizedName(.english) ?? "Plumbing & Water"
 
         do {
-            let jobId = try await client.createJob(
+            let result = try await client.createJobWithSmartBooking(
                 customerPhone: user.phone,
                 customerName: user.name.isEmpty ? "Customer" : user.name,
                 category: categoryTitle,
@@ -1335,8 +1335,10 @@ final class HomEaseViewModel: ObservableObject {
                 scheduleFlexibility: scheduleFlexibility,
                 isSafetySensitive: isSafetySensitive,
                 relatedPriorJobId: relatedPriorJobId,
-                priorServiceContext: priorServiceContext
+                priorServiceContext: priorServiceContext,
+                smartPolicy: smartPolicy
             )
+            let jobId = result.jobId
 
             let created = ServiceRequest(
                 id: jobId,
@@ -1350,7 +1352,7 @@ final class HomEaseViewModel: ObservableObject {
                 cityArea: cityArea,
                 fullAddress: fullAddress,
                 budgetRs: budgetRs,
-                status: .searching,
+                status: result.immediateExecution ? .accepted : .searching,
                 createdAt: Date(),
                 lat: lat,
                 lng: lng,
@@ -1370,29 +1372,12 @@ final class HomEaseViewModel: ObservableObject {
             customerRequests.insert(created, at: 0)
             activeLiveRequest = created
             dispatchedEligibleProviders = nil
-            activeSmartBookingPolicy = nil
+            activeSmartBookingPolicy = result.policy
             dispatchProgress = nil
             cacheCustomerJobs(customerRequests)
             startWatchingOffers(for: jobId)
-            if let smartPolicy, smartPolicy.enabled {
-                do {
-                    let res = try await client.enableSmartBookingPolicy(
-                        jobId: jobId,
-                        maxPriceRs: smartPolicy.maxPriceRs,
-                        minRating: smartPolicy.minRating,
-                        strategy: smartPolicy.strategy,
-                        maxWaitMinutes: smartPolicy.maxWaitMinutes,
-                        requirePriorProvider: smartPolicy.requirePriorProvider,
-                        priorProviderId: smartPolicy.preferredPriorProviderId,
-                        createdBy: "manual_ui"
-                    )
-                    self.activeSmartBookingPolicy = res.policy
-                    if res.immediateExecution {
-                        await refreshOffersAndActiveJob(jobId: jobId)
-                    }
-                } catch {
-                    self.requestSubmissionError = error.localizedDescription
-                }
+            if result.immediateExecution {
+                await refreshOffersAndActiveJob(jobId: jobId)
             }
             Task {
                 let res = await client.dispatchNotificationEvent(jobId: jobId, event: "job_created")
@@ -1685,7 +1670,7 @@ final class HomEaseViewModel: ObservableObject {
         providerActionError = nil
         defer { providerActionLoading = false }
         do {
-            let ok = try await client.withdrawJobOffer(offerId: offer.id)
+            let ok = try await client.withdrawJobOffer(offerId: offer.id, expectedVersion: offer.version)
             if ok {
                 providerActionNotice = Strings.copy(en: "Offer withdrawn.", ur: "پیشکش واپس لے لی گئی۔", language)
                 await refreshOpenJobs()
@@ -1726,11 +1711,14 @@ final class HomEaseViewModel: ObservableObject {
         providerActionError = nil
         defer { providerActionLoading = false }
         do {
+            let existing = providerOfferForJob(job.id)
             let offerId = try await client.submitJobOffer(
                 jobId: job.id,
                 priceRs: priceRs,
                 offerNote: note,
-                proposedAvailability: proposedAvailability
+                proposedAvailability: proposedAvailability,
+                expectedOfferId: existing?.id,
+                expectedVersion: existing?.version
             )
             providerActionNotice = Strings.copy(en: "Offer sent to customer (Rs \(priceRs)).", ur: "پیشکش گاہک کو بھیج دی گئی۔", language)
             await refreshOpenJobs()

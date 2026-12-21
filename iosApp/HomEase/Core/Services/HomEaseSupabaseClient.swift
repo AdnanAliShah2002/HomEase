@@ -1078,19 +1078,106 @@ final class HomEaseSupabaseClient {
         return createdId
     }
 
+    func createJobWithSmartBooking(
+        customerPhone: String,
+        customerName: String,
+        category: String,
+        categoryId: String,
+        serviceTitle: String,
+        description: String,
+        cityArea: String,
+        fullAddress: String,
+        budgetRs: Int,
+        lat: Double?,
+        lng: Double?,
+        bookingType: BookingType,
+        diagnosticFeeRs: Int,
+        urgency: String,
+        preferredSchedule: String?,
+        assetName: String?,
+        dispatchMode: DispatchMode,
+        requestedDateIso: String?,
+        preferredTimeWindow: String?,
+        scheduleFlexibility: String?,
+        isSafetySensitive: Bool,
+        relatedPriorJobId: String?,
+        priorServiceContext: String?,
+        smartPolicy: SmartBookingPolicyConfig? = nil,
+        clientRequestId: String = UUID().uuidString.lowercased()
+    ) async throws -> (jobId: String, policy: SmartBookingPolicySnapshot?, immediateExecution: Bool) {
+        guard getSession()?.userId != nil else {
+            throw HomEaseAPIError.sessionExpired("Please sign in to submit a request.")
+        }
+        let enableSb = smartPolicy?.enabled == true
+        var payload: [String: Any] = [
+            "p_customer_phone": Self.normalizePhone(customerPhone),
+            "p_customer_name": customerName,
+            "p_category": category,
+            "p_category_id": categoryId,
+            "p_service_title": serviceTitle,
+            "p_description": description,
+            "p_city_area": cityArea,
+            "p_full_address": fullAddress,
+            "p_budget_rs": budgetRs,
+            "p_lat": (lat != nil && !(lat!.isNaN)) ? lat! : NSNull(),
+            "p_lng": (lng != nil && !(lng!.isNaN)) ? lng! : NSNull(),
+            "p_booking_type": bookingType.rawValue,
+            "p_diagnostic_fee_rs": max(diagnosticFeeRs, 0),
+            "p_client_request_id": clientRequestId,
+            "p_urgency": urgency.lowercased(),
+            "p_preferred_schedule": (preferredSchedule?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? preferredSchedule!.trimmingCharacters(in: .whitespacesAndNewlines) : NSNull(),
+            "p_asset_name": (assetName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? String(assetName!.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)) : NSNull(),
+            "p_dispatch_mode": dispatchMode.rawValue,
+            "p_requested_date": (requestedDateIso?.isEmpty == false) ? requestedDateIso! : NSNull(),
+            "p_preferred_time_window": (preferredTimeWindow?.isEmpty == false) ? preferredTimeWindow!.lowercased() : NSNull(),
+            "p_schedule_flexibility": (scheduleFlexibility?.isEmpty == false) ? scheduleFlexibility!.lowercased() : "same_day",
+            "p_is_safety_sensitive": isSafetySensitive,
+            "p_related_prior_job_id": (relatedPriorJobId != nil && UUID(uuidString: relatedPriorJobId!) != nil) ? relatedPriorJobId! : NSNull(),
+            "p_prior_service_context": (priorServiceContext?.isEmpty == false) ? String(priorServiceContext!.prefix(240)) : NSNull(),
+            "p_enable_smart_booking": enableSb,
+            "p_sb_max_price_rs": enableSb ? smartPolicy!.maxPriceRs : NSNull(),
+            "p_sb_min_rating": (enableSb && smartPolicy!.minRating != nil) ? smartPolicy!.minRating! : NSNull(),
+            "p_sb_strategy": smartPolicy?.strategy ?? "best_overall",
+            "p_sb_require_same_schedule": true,
+            "p_sb_preferred_prior_provider_id": smartPolicy?.preferredPriorProviderId ?? NSNull(),
+            "p_sb_require_prior_provider": smartPolicy?.requirePriorProvider ?? false,
+            "p_sb_max_wait_minutes": min(max(smartPolicy?.maxWaitMinutes ?? 30, 5), 240),
+            "p_sb_conversation_id": NSNull(),
+            "p_sb_created_by": "manual_ui"
+        ]
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/create_job_with_smart_booking_atomic",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let createdId = Self.cleanString(json["job_id"]) else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to create service request."))
+        }
+        let sbObj = json["smart_booking"] as? [String: Any]
+        let policy = (sbObj?["policy"] as? [String: Any]).flatMap { Self.parseSmartPolicy($0, defaultJobId: createdId) }
+        let executed = (sbObj?["execution"] as? [String: Any])?["executed"] as? Bool ?? false
+        return (createdId, policy, executed)
+    }
+
     // MARK: - Offers (Authoritative RPCs)
 
     func submitJobOffer(
         jobId: String,
         priceRs: Int,
         offerNote: String?,
-        proposedAvailability: String?
+        proposedAvailability: String?,
+        expectedOfferId: String? = nil,
+        expectedVersion: Int? = nil
     ) async throws -> String {
         let payload: [String: Any] = [
             "p_job_id": jobId,
             "p_offer_price_rs": priceRs,
             "p_offer_note": (offerNote?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? offerNote! : NSNull(),
-            "p_proposed_availability": (proposedAvailability?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? proposedAvailability! : NSNull()
+            "p_proposed_availability": (proposedAvailability?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? proposedAvailability! : NSNull(),
+            "p_expected_offer_id": (expectedOfferId != nil && UUID(uuidString: expectedOfferId!) != nil) ? expectedOfferId! : NSNull(),
+            "p_expected_version": (expectedVersion ?? 0) > 0 ? expectedVersion! : NSNull()
         ]
         let (data, http) = try await executeAuthenticated(
             method: "POST",
@@ -1104,11 +1191,15 @@ final class HomEaseSupabaseClient {
         return UUID(uuidString: raw) != nil ? raw : UUID().uuidString.lowercased()
     }
 
-    func withdrawJobOffer(offerId: String) async throws -> Bool {
+    func withdrawJobOffer(offerId: String, expectedVersion: Int? = nil) async throws -> Bool {
+        let payload: [String: Any] = [
+            "p_offer_id": offerId,
+            "p_expected_version": (expectedVersion ?? 0) > 0 ? expectedVersion! : NSNull()
+        ]
         let (data, http) = try await executeAuthenticated(
             method: "POST",
             urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/withdraw_job_offer_atomic",
-            body: ["p_offer_id": offerId]
+            body: payload
         )
         guard (200...299).contains(http.statusCode) else {
             throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to withdraw offer."))
