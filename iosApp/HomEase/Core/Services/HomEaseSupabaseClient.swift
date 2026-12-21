@@ -209,11 +209,13 @@ final class HomEaseSupabaseClient {
     private let refreshCoordinator = RefreshCoordinator()
     private let sessionLock = NSLock()
     private var cachedSession: SupabaseSession?
+    private let urlSession: URLSession
 
     var onSessionExpired: ((String) -> Void)?
 
-    private init() {
-        cachedSession = KeychainSessionStore.shared.load()
+    internal init(urlSession: URLSession = .shared, initialSession: SupabaseSession? = nil) {
+        self.urlSession = urlSession
+        self.cachedSession = initialSession ?? KeychainSessionStore.shared.load()
     }
 
     // MARK: - Phone Normalization
@@ -370,7 +372,7 @@ final class HomEaseSupabaseClient {
                 req.httpBody = try? JSONSerialization.data(withJSONObject: ["refresh_token": refresh])
 
                 do {
-                    let (data, response) = try await URLSession.shared.data(for: req)
+                    let (data, response) = try await self.urlSession.data(for: req)
                     guard let http = response as? HTTPURLResponse else {
                         return .failure(HomEaseAPIError.invalidResponse)
                     }
@@ -457,7 +459,7 @@ final class HomEaseSupabaseClient {
         } else if let body {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await urlSession.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw HomEaseAPIError.invalidResponse
         }
@@ -990,6 +992,17 @@ final class HomEaseSupabaseClient {
         return arr.first.flatMap(Self.parseJob)
     }
 
+    func fetchJobByClientRequestId(_ clientRequestId: String) async throws -> ServiceRequest? {
+        guard UUID(uuidString: clientRequestId) != nil else { return nil }
+        let (data, http) = try await executeAuthenticated(
+            method: "GET",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/jobs?client_request_id=eq.\(clientRequestId)&select=*&limit=1"
+        )
+        guard (200...299).contains(http.statusCode) else { return nil }
+        let arr = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return arr.first.flatMap(Self.parseJob)
+    }
+
     func createJob(
         customerPhone: String,
         customerName: String,
@@ -1283,7 +1296,13 @@ final class HomEaseSupabaseClient {
     }
 
     func dispatchNotificationEvent(jobId: String, event: String, targetUserId: String? = nil) async -> NotificationDispatchResult? {
-        var payload: [String: Any] = ["jobId": jobId, "event": event]
+        var payload: [String: Any] = [
+            "type": "INSERT",
+            "table": "jobs",
+            "record": ["id": jobId],
+            "job_id": jobId,
+            "event": event
+        ]
         if let targetUserId, !targetUserId.isEmpty {
             payload["targetUserId"] = targetUserId
         }
@@ -1296,8 +1315,8 @@ final class HomEaseSupabaseClient {
             return nil
         }
         return NotificationDispatchResult(
-            eligibleProviders: json["eligibleProviders"] as? Int ?? 0,
-            dispatchedCount: json["dispatched"] as? Int ?? 0,
+            eligibleProviders: json["eligible_providers"] as? Int ?? (json["eligibleProviders"] as? Int ?? 0),
+            dispatchedCount: json["dispatched_count"] as? Int ?? (json["dispatched"] as? Int ?? 0),
             deduplicated: json["deduplicated"] as? Bool ?? false
         )
     }

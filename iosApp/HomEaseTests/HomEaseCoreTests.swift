@@ -743,4 +743,202 @@ final class HomEaseCoreTests: XCTestCase {
         XCTAssertEqual(ConciergeActionType.submitServiceRequest.level, .consequential)
         XCTAssertNotEqual(ConciergeActionType.providerGetEligibleJobs.level, .consequential)
     }
+
+    @MainActor
+    func testBookingIdempotencyAcrossLostHttpResponseRetryAndAppRestart() async throws {
+        final class MockBookingURLProtocol: URLProtocol {
+            static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                guard let handler = Self.handler else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+                    return
+                }
+                do {
+                    let (response, data) = try handler(request)
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+
+            override func stopLoading() {}
+        }
+
+        func makeFakeJwt(sub: String) -> String {
+            func b64url(_ obj: [String: Any]) -> String {
+                let d = try! JSONSerialization.data(withJSONObject: obj)
+                return d.base64EncodedString()
+                    .replacingOccurrences(of: "+", with: "-")
+                    .replacingOccurrences(of: "/", with: "_")
+                    .replacingOccurrences(of: "=", with: "")
+            }
+            let h = b64url(["alg": "HS256", "typ": "JWT"])
+            let p = b64url(["sub": sub, "exp": Int(Date().timeIntervalSince1970) + 3600])
+            return "\(h).\(p).sig"
+        }
+
+        func readBodyData(_ req: URLRequest) -> Data {
+            if let body = req.httpBody { return body }
+            guard let stream = req.httpBodyStream else { return Data() }
+            stream.open()
+            defer { stream.close() }
+            var out = Data()
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let read = stream.read(&buf, maxLength: buf.count)
+                if read > 0 { out.append(buf, count: read) } else { break }
+            }
+            return out
+        }
+
+        let suiteName = "test.homease.idemp.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockBookingURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        let userId = "11111111-1111-4111-8111-111111119999"
+        let authSession = SupabaseSession(
+            userId: userId,
+            phone: "+923001112233",
+            accessToken: makeFakeJwt(sub: userId),
+            role: "customer",
+            refreshToken: "ref-token"
+        )
+
+        var serverCommits = 0
+        var jobsByClientKey: [String: String] = [:]
+        var capturedClientKeys: [String] = []
+        var capturedNotifPayloads: [[String: Any]] = []
+
+        MockBookingURLProtocol.handler = { req in
+            let urlStr = req.url?.absoluteString ?? ""
+            let bodyData = readBodyData(req)
+            let json = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+
+            if urlStr.contains("/rest/v1/rpc/create_job_with_smart_booking_atomic") {
+                let key = (json["p_client_request_id"] as? String) ?? ""
+                capturedClientKeys.append(key)
+                let wasCommitted = jobsByClientKey[key] != nil
+                let jobId: String
+                if let existing = jobsByClientKey[key] {
+                    jobId = existing
+                } else {
+                    serverCommits += 1
+                    jobId = "88888888-8888-4888-8888-888888888888"
+                    jobsByClientKey[key] = jobId
+                }
+
+                if !wasCommitted {
+                    // Simulate dropped connection AFTER server committed the booking!
+                    throw URLError(.networkConnectionLost)
+                }
+
+                let respObj: [String: Any] = [
+                    "idempotent_replay": true,
+                    "job_id": jobId
+                ]
+                let data = try! JSONSerialization.data(withJSONObject: respObj)
+                let http = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (http, data)
+            }
+
+            if urlStr.contains("/functions/v1/notify-job-event") {
+                capturedNotifPayloads.append(json)
+                let data = try! JSONSerialization.data(withJSONObject: ["success": true, "eligible_providers": 2])
+                let http = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (http, data)
+            }
+
+            let http = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (http, Data("[]".utf8))
+        }
+
+        let user = UserProfile(
+            id: userId,
+            phone: "+923001112233",
+            role: .customer,
+            name: "Idemp Test User",
+            cityArea: "Banigala"
+        )
+
+        let client1 = HomEaseSupabaseClient(urlSession: session, initialSession: authSession)
+        let store1 = BookingIdempotencyStore(store: defaults)
+        let vm1 = HomEaseViewModel(client: client1, defaults: defaults, bookingIdempotencyStore: store1, skipBootstrap: true)
+        vm1.currentUser = user
+
+        let firstResult = await vm1.submitCustomerRequest(
+            categoryId: "plumbing",
+            serviceTitle: "Sink Leak Fix",
+            description: "Leaking under sink",
+            cityArea: "Banigala",
+            fullAddress: "House 9, Banigala",
+            budgetRs: 1800,
+            lat: 33.7115,
+            lng: 73.1510,
+            bookingType: .customQuote,
+            diagnosticFeeRs: 0,
+            urgency: "standard",
+            preferredSchedule: "Tomorrow Morning",
+            assetName: "Kitchen Sink",
+            dispatchMode: .compareOffers,
+            requestedDateIso: nil,
+            preferredTimeWindow: "morning",
+            scheduleFlexibility: "same_day",
+            isSafetySensitive: false,
+            relatedPriorJobId: nil,
+            priorServiceContext: nil
+        )
+        XCTAssertNil(firstResult)
+        XCTAssertNotNil(vm1.requestSubmissionError)
+        XCTAssertNotNil(store1.peekPendingSubmission(userId: userId), "Idempotency key must survive dropped HTTP response")
+
+        // Simulate app restart with fresh ViewModel & client backed by persisted UserDefaults
+        let client2 = HomEaseSupabaseClient(urlSession: session, initialSession: authSession)
+        let store2 = BookingIdempotencyStore(store: defaults)
+        let vm2 = HomEaseViewModel(client: client2, defaults: defaults, bookingIdempotencyStore: store2, skipBootstrap: true)
+        vm2.currentUser = user
+
+        let secondResult = await vm2.submitCustomerRequest(
+            categoryId: "plumbing",
+            serviceTitle: "Sink Leak Fix",
+            description: "Leaking under sink",
+            cityArea: "Banigala",
+            fullAddress: "House 9, Banigala",
+            budgetRs: 1800,
+            lat: 33.7115,
+            lng: 73.1510,
+            bookingType: .customQuote,
+            diagnosticFeeRs: 0,
+            urgency: "standard",
+            preferredSchedule: "Tomorrow Morning",
+            assetName: "Kitchen Sink",
+            dispatchMode: .compareOffers,
+            requestedDateIso: nil,
+            preferredTimeWindow: "morning",
+            scheduleFlexibility: "same_day",
+            isSafetySensitive: false,
+            relatedPriorJobId: nil,
+            priorServiceContext: nil
+        )
+
+        XCTAssertEqual(secondResult?.id, "88888888-8888-4888-8888-888888888888")
+        XCTAssertEqual(serverCommits, 1, "Lost HTTP response + restart retry must commit strictly once on server")
+        XCTAssertEqual(capturedClientKeys.count, 2)
+        XCTAssertEqual(capturedClientKeys[0], capturedClientKeys[1])
+        XCTAssertNil(store2.peekPendingSubmission(userId: userId), "Idempotency key must clear after confirmed commit")
+
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(capturedNotifPayloads.first?["type"] as? String, "INSERT")
+        XCTAssertEqual(capturedNotifPayloads.first?["table"] as? String, "jobs")
+    }
 }

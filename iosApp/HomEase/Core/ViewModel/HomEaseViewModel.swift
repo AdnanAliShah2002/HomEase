@@ -153,8 +153,9 @@ final class HomEaseViewModel: ObservableObject {
         textHex: "#192A24"
     )
 
-    private let client = HomEaseSupabaseClient.shared
-    private let defaults = UserDefaults.standard
+    private let client: HomEaseSupabaseClient
+    private let defaults: UserDefaults
+    private let bookingIdempotencyStore: BookingIdempotencyStore
     private var pendingAuthCompletion: (() -> Void)?
 
     private var bootstrapTask: Task<Void, Never>?
@@ -181,7 +182,16 @@ final class HomEaseViewModel: ObservableObject {
         static let providerCopilotConversationId = "homease_provider_copilot_conv_id"
     }
 
-    init() {
+    init(
+        client: HomEaseSupabaseClient = .shared,
+        defaults: UserDefaults = .standard,
+        bookingIdempotencyStore: BookingIdempotencyStore? = nil,
+        skipBootstrap: Bool = false
+    ) {
+        self.client = client
+        self.defaults = defaults
+        self.bookingIdempotencyStore = bookingIdempotencyStore ?? BookingIdempotencyStore(store: defaults)
+
         if CommandLine.arguments.contains("-UITestResetOnboarding") {
             defaults.removeObject(forKey: PrefKeys.onboardingDone)
             defaults.removeObject(forKey: PrefKeys.language)
@@ -202,9 +212,11 @@ final class HomEaseViewModel: ObservableObject {
             }
         }
 
-        loadCachedOfflineState()
-        configureVoiceController()
-        bootstrap()
+        if !skipBootstrap {
+            loadCachedOfflineState()
+            configureVoiceController()
+            bootstrap()
+        }
     }
 
     private func configureVoiceController() {
@@ -448,6 +460,7 @@ final class HomEaseViewModel: ObservableObject {
                 _ = try? await HomEaseSupabaseClient.shared.updateProviderPresence(isOnline: false)
             }
         }
+        bookingIdempotencyStore.clear(userId: currentUser?.id)
         client.clearSession()
         defaults.removeObject(forKey: PrefKeys.cachedProfile)
         defaults.removeObject(forKey: PrefKeys.cachedCustomerJobs)
@@ -1303,13 +1316,23 @@ final class HomEaseViewModel: ObservableObject {
         priorServiceContext: String?,
         smartPolicy: SmartBookingPolicyConfig? = nil
     ) async -> ServiceRequest? {
-        guard let user = currentUser else { return nil }
+        guard !isSubmittingRequest, let user = currentUser else { return nil }
         isSubmittingRequest = true
         requestSubmissionError = nil
         defer { isSubmittingRequest = false }
 
         let catItem = ServiceCatalog.findCategory(categoryId)
         let categoryTitle = catItem?.localizedName(.english) ?? "Plumbing & Water"
+        let requestSignature = BookingIdempotencyStore.computeSignature(
+            categoryId: categoryId,
+            serviceTitle: serviceTitle,
+            fullAddress: fullAddress,
+            budgetRs: budgetRs,
+            dispatchMode: dispatchMode.rawValue,
+            bookingType: bookingType.rawValue,
+            smartBookingMaxRs: (smartPolicy?.enabled == true) ? smartPolicy?.maxPriceRs : nil
+        )
+        let clientRequestId = bookingIdempotencyStore.resolveOrCreateKey(userId: user.id, signature: requestSignature)
 
         do {
             let result = try await client.createJobWithSmartBooking(
@@ -1336,8 +1359,10 @@ final class HomEaseViewModel: ObservableObject {
                 isSafetySensitive: isSafetySensitive,
                 relatedPriorJobId: relatedPriorJobId,
                 priorServiceContext: priorServiceContext,
-                smartPolicy: smartPolicy
+                smartPolicy: smartPolicy,
+                clientRequestId: clientRequestId
             )
+            bookingIdempotencyStore.clear(userId: user.id)
             let jobId = result.jobId
 
             let created = ServiceRequest(
@@ -1369,7 +1394,9 @@ final class HomEaseViewModel: ObservableObject {
                 relatedPriorJobId: relatedPriorJobId,
                 priorServiceContext: priorServiceContext
             )
-            customerRequests.insert(created, at: 0)
+            if !customerRequests.contains(where: { $0.id == created.id }) {
+                customerRequests.insert(created, at: 0)
+            }
             activeLiveRequest = created
             dispatchedEligibleProviders = nil
             activeSmartBookingPolicy = result.policy
@@ -1387,6 +1414,9 @@ final class HomEaseViewModel: ObservableObject {
             }
             return created
         } catch {
+            if !BookingIdempotencyStore.isRetryableSubmissionError(error) {
+                bookingIdempotencyStore.clear(userId: user.id)
+            }
             requestSubmissionError = error.localizedDescription
             return nil
         }
@@ -2166,6 +2196,14 @@ final class HomEaseViewModel: ObservableObject {
 
             if let liveId = activeLiveRequest?.id, let updatedLive = cJobs.first(where: { $0.id == liveId }) {
                 self.activeLiveRequest = updatedLive
+            }
+
+            if let pending = bookingIdempotencyStore.peekPendingSubmission(userId: userId),
+               let recovered = try? await client.fetchJobByClientRequestId(pending.clientRequestId) {
+                bookingIdempotencyStore.clear(userId: userId)
+                if activeLiveRequest == nil && recovered.status.isActiveForCustomer {
+                    self.activeLiveRequest = recovered
+                }
             }
 
             if activeRole == .provider || currentUser?.status.isApproved == true {
