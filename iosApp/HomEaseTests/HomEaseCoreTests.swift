@@ -940,5 +940,36 @@ final class HomEaseCoreTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertEqual(capturedNotifPayloads.first?["type"] as? String, "INSERT")
         XCTAssertEqual(capturedNotifPayloads.first?["table"] as? String, "jobs")
+
+        // Verify changing scheduling preference produces a distinct idempotency key on retry
+        let schedSigMorning = BookingIdempotencyStore.computeSignature(
+            categoryId: "ac_repair",
+            serviceTitle: "AC Check",
+            fullAddress: "House 9, Banigala",
+            budgetRs: 1800,
+            dispatchMode: "compare_offers",
+            bookingType: "custom_quote",
+            requestedDateIso: "2026-12-22",
+            preferredTimeWindow: "morning",
+            preferredSchedule: "Tomorrow Morning",
+            scheduleFlexibility: "same_day"
+        )
+        let schedSigEvening = BookingIdempotencyStore.computeSignature(
+            categoryId: "ac_repair",
+            serviceTitle: "AC Check",
+            fullAddress: "House 9, Banigala",
+            budgetRs: 1800,
+            dispatchMode: "compare_offers",
+            bookingType: "custom_quote",
+            requestedDateIso: "2026-12-22",
+            preferredTimeWindow: "evening",
+            preferredSchedule: "Tomorrow Evening",
+            scheduleFlexibility: "strict"
+        )
+        let schedKey1 = store2.resolveOrCreateKey(userId: userId, signature: schedSigMorning)
+        let schedKeySame = store2.resolveOrCreateKey(userId: userId, signature: schedSigMorning)
+        let schedKeyChanged = store2.resolveOrCreateKey(userId: userId, signature: schedSigEvening)
+        XCTAssertEqual(schedKey1, schedKeySame)
+        XCTAssertNotEqual(schedKey1, schedKeyChanged)
     }
 }

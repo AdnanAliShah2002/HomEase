@@ -1243,7 +1243,10 @@ serve(async (req) => {
 
       const payload = (conf.payload ?? {}) as Record<string, unknown>
       let execResult: Record<string, unknown> = {}
+      let actionParams: Record<string, unknown> = {}
 
+      // Recoverable crash-convergence checks when reclaiming an expired 'executing' lease:
+      // if an earlier worker committed the side-effect right before crashing, converge safely.
       if (conf.action_name === "submit_service_request") {
         const categoryId = String(payload.category_id ?? "")
         if (!ALLOWED_VERTICALS.has(categoryId)) {
@@ -1265,215 +1268,62 @@ serve(async (req) => {
         const sb = payload.smart_booking_policy && typeof payload.smart_booking_policy === "object"
           ? (payload.smart_booking_policy as Record<string, unknown>)
           : null
-
-        // Single atomic transaction: creates booking AND (if requested) Smart Booking policy together
-        const { data: txOut, error: txErr } = await supabaseUser.rpc("create_job_with_smart_booking_atomic", {
-          p_customer_phone: callerPhone || custUser?.phone || "",
-          p_customer_name: sanitizeUntrustedText(custUser?.full_name ?? "Customer", 80) || "Customer",
-          p_category: ID_TO_VERTICAL[categoryId] ?? "Plumbing & Water",
-          p_category_id: categoryId,
-          p_service_title: sanitizeUntrustedText(payload.service_title ?? "Home Service", 120) || "Home Service",
-          p_description: sanitizeUntrustedText(payload.description ?? payload.service_title ?? "", 500),
-          p_city_area: cityArea,
-          p_full_address: fullAddr,
-          p_budget_rs: budgetRs,
-          p_lat: typeof payload.lat === "number" && Number.isFinite(payload.lat) ? payload.lat : null,
-          p_lng: typeof payload.lng === "number" && Number.isFinite(payload.lng) ? payload.lng : null,
-          p_booking_type: bookingType,
-          p_diagnostic_fee_rs: bookingType === "diagnostic" ? Math.max(Number(payload.diagnostic_fee_rs ?? 400) || 400, 0) : 0,
-          p_client_request_id: conf.id,
-          p_urgency: ALLOWED_URGENCY.has(String(payload.urgency ?? "")) ? String(payload.urgency) : "standard",
-          p_preferred_schedule: sanitizeUntrustedText(payload.preferred_schedule ?? "", 100) || null,
-          p_asset_name: sanitizeUntrustedText(payload.asset_name ?? "", 80) || null,
-          p_dispatch_mode: dispatchMode,
-          p_requested_date: typeof payload.requested_date === "string" ? payload.requested_date : null,
-          p_preferred_time_window: ALLOWED_WINDOWS.has(String(payload.preferred_time_window ?? "")) ? String(payload.preferred_time_window) : null,
-          p_schedule_flexibility: ALLOWED_FLEXIBILITY.has(String(payload.schedule_flexibility ?? "")) ? String(payload.schedule_flexibility) : "same_day",
-          p_is_safety_sensitive: Boolean(payload.is_safety_sensitive),
-          p_related_prior_job_id: typeof payload.related_prior_job_id === "string" ? payload.related_prior_job_id : null,
-          p_prior_service_context: typeof payload.prior_service_context === "string" ? payload.prior_service_context.slice(0, 240) : null,
-          p_enable_smart_booking: Boolean(sb),
-          p_sb_max_price_rs: sb ? Number(sb.max_price_rs ?? budgetRs) : null,
-          p_sb_min_rating: sb && typeof sb.min_rating === "number" ? sb.min_rating : null,
-          p_sb_strategy: sb && typeof sb.strategy === "string" ? sb.strategy : "best_overall",
-          p_sb_require_same_schedule: true,
-          p_sb_preferred_prior_provider_id: sb && typeof sb.preferred_prior_provider_id === "string" ? sb.preferred_prior_provider_id : null,
-          p_sb_require_prior_provider: sb ? Boolean(sb.require_prior_provider) : false,
-          p_sb_max_wait_minutes: sb ? Number(sb.max_wait_minutes ?? 30) : 30,
-          p_sb_conversation_id: conf.conversation_id,
-          p_sb_created_by: "concierge",
-        })
-
-        if (txErr || !txOut || !(txOut as Record<string, unknown>).job) {
-          return await failConfirmation("failed", txErr?.message ?? "Could not create booking.", 409)
+        actionParams = {
+          customer_phone: callerPhone || custUser?.phone || "",
+          customer_name: sanitizeUntrustedText(custUser?.full_name ?? "Customer", 80) || "Customer",
+          category: ID_TO_VERTICAL[categoryId] ?? "Plumbing & Water",
+          category_id: categoryId,
+          service_title: sanitizeUntrustedText(payload.service_title ?? "Home Service", 120) || "Home Service",
+          description: sanitizeUntrustedText(payload.description ?? payload.service_title ?? "", 500),
+          city_area: cityArea,
+          full_address: fullAddr,
+          budget_rs: budgetRs,
+          lat: typeof payload.lat === "number" && Number.isFinite(payload.lat) ? payload.lat : null,
+          lng: typeof payload.lng === "number" && Number.isFinite(payload.lng) ? payload.lng : null,
+          booking_type: bookingType,
+          diagnostic_fee_rs: bookingType === "diagnostic" ? Math.max(Number(payload.diagnostic_fee_rs ?? 400) || 400, 0) : 0,
+          urgency: ALLOWED_URGENCY.has(String(payload.urgency ?? "")) ? String(payload.urgency) : "standard",
+          preferred_schedule: sanitizeUntrustedText(payload.preferred_schedule ?? "", 100) || null,
+          asset_name: sanitizeUntrustedText(payload.asset_name ?? "", 80) || null,
+          dispatch_mode: dispatchMode,
+          requested_date: typeof payload.requested_date === "string" ? payload.requested_date : null,
+          preferred_time_window: ALLOWED_WINDOWS.has(String(payload.preferred_time_window ?? "")) ? String(payload.preferred_time_window) : null,
+          schedule_flexibility: ALLOWED_FLEXIBILITY.has(String(payload.schedule_flexibility ?? "")) ? String(payload.schedule_flexibility) : "same_day",
+          is_safety_sensitive: Boolean(payload.is_safety_sensitive),
+          related_prior_job_id: typeof payload.related_prior_job_id === "string" ? payload.related_prior_job_id : null,
+          prior_service_context: typeof payload.prior_service_context === "string" ? payload.prior_service_context.slice(0, 240) : null,
+          enable_smart_booking: Boolean(sb),
+          sb_max_price_rs: sb ? Number(sb.max_price_rs ?? budgetRs) : null,
+          sb_min_rating: sb && typeof sb.min_rating === "number" ? sb.min_rating : null,
+          sb_strategy: sb && typeof sb.strategy === "string" ? sb.strategy : "best_overall",
+          sb_preferred_prior_provider_id: sb && typeof sb.preferred_prior_provider_id === "string" ? sb.preferred_prior_provider_id : null,
+          sb_require_prior_provider: sb ? Boolean(sb.require_prior_provider) : false,
+          sb_max_wait_minutes: sb ? Number(sb.max_wait_minutes ?? 30) : 30,
         }
-
-        const createdJob = (txOut as Record<string, unknown>).job as Record<string, unknown>
-        const smartPolicyResult = (txOut as Record<string, unknown>).smart_booking ?? null
-
-        // Fire push dispatch best-effort AFTER transaction commits cleanly
-        if (!(txOut as Record<string, unknown>).idempotent_replay) {
-          await fetch(`${supabaseUrl}/functions/v1/notify-job-event`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              apikey: anonKey || serviceRoleKey,
-              Authorization: `Bearer ${jwt}`,
-            },
-            body: JSON.stringify({ type: "INSERT", table: "jobs", record: createdJob, job_id: createdJob.id }),
-          }).catch(() => null)
-        }
-
-        execResult = { action: "submit_service_request", job: createdJob, smart_booking: smartPolicyResult }
       } else if (conf.action_name === "accept_job_offer") {
-        const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
-        const offerId = String(conf.target_offer_id ?? payload.offer_id ?? "")
-        const expectedVersion = Number(conf.expected_version ?? payload.expected_version ?? 1)
-        const expectedPrice = Number(payload.expected_price_rs ?? 0)
-
-        const { data: liveOffer } = await supabaseUser
-          .from("job_offers")
-          .select("*")
-          .eq("id", offerId)
-          .eq("job_id", jobId)
-          .maybeSingle()
-
-        const livePrice = Number(liveOffer?.counter_price_rs ?? liveOffer?.offer_price_rs ?? 0)
-
-        // Crash recovery: if lease recovered and offer was already accepted on this job, converge cleanly
-        if (recoveredFromLease && liveOffer && String(liveOffer.status).toLowerCase() === "accepted") {
-          const { data: curJob } = await supabaseUser.from("jobs").select("accepted_offer_id, status").eq("id", jobId).maybeSingle()
-          if (curJob?.accepted_offer_id === offerId) {
-            execResult = {
-              action: "accept_job_offer",
-              job_id: jobId,
-              offer_id: offerId,
-              provider_name: liveOffer.provider_name,
-              agreed_price_rs: livePrice,
-              recovered: true,
-            }
-          } else {
-            return await failConfirmation("expired", "This offer changed or was superseded before recovery completed.", 409)
-          }
-        } else {
-          if (!liveOffer || String(liveOffer.status).toLowerCase() !== "pending" ||
-              Number(liveOffer.version ?? 1) !== expectedVersion || livePrice !== expectedPrice) {
-            return await failConfirmation("expired", "This offer changed or was updated while you were confirming. Please review the latest offers.", 409)
-          }
-
-          const { data: rpcOk, error: rpcErr } = await supabaseUser.rpc("accept_job_offer_atomic", {
-            p_job_id: jobId,
-            p_offer_id: offerId,
-            p_provider_id: liveOffer.provider_id,
-            p_provider_phone: liveOffer.provider_phone,
-            p_provider_name: liveOffer.provider_name,
-            p_agreed_price_rs: livePrice,
-            p_expected_version: expectedVersion,
-          })
-          if (rpcErr || rpcOk !== true) {
-            return await failConfirmation("failed", rpcErr?.message ?? "Offer could not be accepted.", 409)
-          }
-          execResult = {
-            action: "accept_job_offer",
-            job_id: jobId,
-            offer_id: offerId,
-            provider_name: liveOffer.provider_name,
-            agreed_price_rs: livePrice,
-          }
+        actionParams = {
+          job_id: String(conf.target_job_id ?? payload.job_id ?? ""),
+          offer_id: String(conf.target_offer_id ?? payload.offer_id ?? ""),
+          expected_version: Number(conf.expected_version ?? payload.expected_version ?? 1),
+          expected_price_rs: Number(payload.expected_price_rs ?? 0),
         }
       } else if (conf.action_name === "approve_diagnostic_quote") {
-        const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
-        const expectedQuote = Number(payload.quoted_repair_price_rs ?? 0)
-        const { data: rpcOk, error: rpcErr } = await supabaseUser.rpc("approve_job_quote_atomic", {
-          p_job_id: jobId,
-          p_approved_price_rs: expectedQuote,
-        })
-        if (rpcErr || rpcOk !== true) {
-          if (recoveredFromLease) {
-            const { data: chkJob } = await supabaseUser
-              .from("jobs")
-              .select("quote_approved_at, agreed_price_rs")
-              .eq("id", jobId)
-              .maybeSingle()
-            if (chkJob?.quote_approved_at && Number(chkJob.agreed_price_rs ?? 0) === expectedQuote) {
-              execResult = { action: "approve_diagnostic_quote", job_id: jobId, agreed_price_rs: expectedQuote, recovered: true }
-            } else {
-              return await failConfirmation("failed", rpcErr?.message ?? "Repair quote could not be approved.", 409)
-            }
-          } else {
-            return await failConfirmation("failed", rpcErr?.message ?? "Repair quote could not be approved.", 409)
-          }
-        } else {
-          execResult = { action: "approve_diagnostic_quote", job_id: jobId, agreed_price_rs: expectedQuote }
+        actionParams = {
+          job_id: String(conf.target_job_id ?? payload.job_id ?? ""),
+          quoted_repair_price_rs: Number(payload.quoted_repair_price_rs ?? 0),
         }
       } else if (conf.action_name === "cancel_booking") {
-        const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
-        const reason = sanitizeUntrustedText(payload.reason ?? "Cancelled by customer via Concierge", 180) || "Cancelled by customer"
-        if (recoveredFromLease) {
-          const { data: curJob } = await supabaseUser
-            .from("jobs")
-            .select("id, status, service_title, cancelled_by")
-            .eq("id", jobId)
-            .eq("customer_id", callerId)
-            .maybeSingle()
-          if (curJob && String(curJob.status).toLowerCase() === "cancelled") {
-            execResult = { action: "cancel_booking", job: curJob, recovered: true }
-          }
-        }
-        if (!execResult.action) {
-          const nowIso = new Date().toISOString()
-          const { data: cancelledRows, error: cancelErr } = await supabaseUser
-            .from("jobs")
-            .update({
-              status: "cancelled",
-              status_updated_at: nowIso,
-              cancelled_by: "customer",
-              cancellation_reason: reason,
-              cancelled_at: nowIso,
-            })
-            .eq("id", jobId)
-            .eq("customer_id", callerId)
-            .select("id, status, service_title")
-          if (cancelErr || !cancelledRows || cancelledRows.length === 0) {
-            return await failConfirmation("failed", cancelErr?.message ?? "Booking could not be cancelled.", 409)
-          }
-          execResult = { action: "cancel_booking", job: cancelledRows[0] }
+        actionParams = {
+          job_id: String(conf.target_job_id ?? payload.job_id ?? ""),
+          reason: sanitizeUntrustedText(payload.reason ?? "Cancelled by customer via Concierge", 180) || "Cancelled by customer",
         }
       } else if (conf.action_name === "reschedule_booking") {
-        const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
-        if (recoveredFromLease) {
-          const { data: curJob } = await supabaseUser
-            .from("jobs")
-            .select("requested_date, preferred_time_window, preferred_schedule")
-            .eq("id", jobId)
-            .eq("customer_id", callerId)
-            .maybeSingle()
-          if (curJob && curJob.requested_date === (payload.requested_date_iso ?? null) &&
-              curJob.preferred_time_window === (payload.preferred_time_window ?? null)) {
-            execResult = {
-              action: "reschedule_booking",
-              job_id: jobId,
-              preferred_schedule: payload.preferred_schedule ?? payload.requested_date_iso,
-              recovered: true,
-            }
-          }
-        }
-        if (!execResult.action) {
-          const { data: rpcOk, error: rpcErr } = await supabaseUser.rpc("reschedule_customer_booking_atomic", {
-            p_job_id: jobId,
-            p_requested_date: payload.requested_date_iso ?? null,
-            p_preferred_time_window: payload.preferred_time_window ?? null,
-            p_preferred_schedule: payload.preferred_schedule ?? null,
-            p_schedule_flexibility: payload.schedule_flexibility ?? "same_day",
-          })
-          if (rpcErr || rpcOk !== true) {
-            return await failConfirmation("failed", rpcErr?.message ?? "Unable to reschedule booking.", 409)
-          }
-          execResult = {
-            action: "reschedule_booking",
-            job_id: jobId,
-            preferred_schedule: payload.preferred_schedule ?? payload.requested_date_iso,
-          }
+        actionParams = {
+          job_id: String(conf.target_job_id ?? payload.job_id ?? ""),
+          requested_date_iso: payload.requested_date_iso ?? null,
+          preferred_time_window: payload.preferred_time_window ?? null,
+          preferred_schedule: payload.preferred_schedule ?? null,
+          schedule_flexibility: payload.schedule_flexibility ?? "same_day",
         }
       } else if (conf.action_name === "enable_smart_booking") {
         const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
@@ -1493,35 +1343,19 @@ serve(async (req) => {
             execResult = {
               action: "enable_smart_booking",
               job_id: jobId,
-              smart_booking: {
-                policy: existingPol,
-                execution: { executed: existingPol.status === "executed" },
-              },
+              smart_booking: { policy: existingPol, execution: { executed: existingPol.status === "executed" } },
               recovered: true,
             }
           }
         }
-        if (!execResult.action) {
-          const { data: sbOut, error: sbErr } = await supabaseUser.rpc("enable_smart_booking_policy_atomic", {
-            p_job_id: jobId,
-            p_max_price_rs: Number(payload.max_price_rs ?? 1000),
-            p_min_rating: typeof payload.min_rating === "number" ? payload.min_rating : null,
-            p_strategy: typeof payload.strategy === "string" ? payload.strategy : "best_overall",
-            p_require_same_schedule: true,
-            p_preferred_prior_provider_id: typeof payload.preferred_prior_provider_id === "string" ? payload.preferred_prior_provider_id : null,
-            p_require_prior_provider: Boolean(payload.require_prior_provider),
-            p_max_wait_minutes: Number(payload.max_wait_minutes ?? 30),
-            p_conversation_id: conf.conversation_id,
-            p_created_by: "concierge",
-          })
-          if (sbErr) {
-            return await failConfirmation("failed", sbErr.message, 409)
-          }
-          execResult = {
-            action: "enable_smart_booking",
-            job_id: jobId,
-            smart_booking: sbOut,
-          }
+        actionParams = {
+          job_id: jobId,
+          max_price_rs: Number(payload.max_price_rs ?? 1000),
+          min_rating: typeof payload.min_rating === "number" ? payload.min_rating : null,
+          strategy: typeof payload.strategy === "string" ? payload.strategy : "best_overall",
+          preferred_prior_provider_id: typeof payload.preferred_prior_provider_id === "string" ? payload.preferred_prior_provider_id : null,
+          require_prior_provider: Boolean(payload.require_prior_provider),
+          max_wait_minutes: Number(payload.max_wait_minutes ?? 30),
         }
       } else if (conf.action_name === "adjust_booking_budget") {
         const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
@@ -1537,25 +1371,8 @@ serve(async (req) => {
             execResult = { action: "adjust_booking_budget", job: curJob, budget_rs: nextBudget, recovered: true }
           }
         }
-        if (!execResult.action) {
-          const { data: updatedJobRows, error: budErr } = await supabaseUser
-            .from("jobs")
-            .update({ budget_rs: nextBudget, status_updated_at: new Date().toISOString() })
-            .eq("id", jobId)
-            .eq("customer_id", callerId)
-            .eq("status", "searching")
-            .select("id, service_title, budget_rs, status")
-          if (budErr || !updatedJobRows || updatedJobRows.length === 0) {
-            return await failConfirmation("failed", budErr?.message ?? "Only open searching bookings can update budget.", 409)
-          }
-          execResult = {
-            action: "adjust_booking_budget",
-            job: updatedJobRows[0],
-            budget_rs: nextBudget,
-          }
-        }
+        actionParams = { job_id: jobId, new_budget_rs: nextBudget }
       } else if (String(conf.action_name).startsWith("provider_")) {
-        // Provider authorization gate for all consequential provider actions
         const { data: provRow } = await supabaseUser
           .from("service_providers")
           .select("id, status, full_name")
@@ -1580,12 +1397,10 @@ serve(async (req) => {
         if (conf.action_name === "provider_submit_offer") {
           const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
           const priceRs = Math.round(Number(payload.offer_price_rs ?? 0))
-          const offerNote = typeof payload.offer_note === "string" ? payload.offer_note : null
-          const proposedAvail = typeof payload.proposed_availability === "string" ? payload.proposed_availability : null
           if (recoveredFromLease) {
             const { data: curOff } = await supabaseUser
               .from("job_offers")
-              .select("id, offer_price_rs, version, status, updated_at")
+              .select("id, offer_price_rs, version, status")
               .eq("job_id", jobId)
               .eq("provider_id", callerId)
               .eq("status", "pending")
@@ -1595,19 +1410,11 @@ serve(async (req) => {
               execResult = { action: "provider_submit_offer", job_id: jobId, offer_id: curOff.id, offer_price_rs: priceRs, is_revision: Boolean(conf.target_offer_id), recovered: true }
             }
           }
-          if (!execResult.action) {
-            const { data: offerId, error: offErr } = await supabaseUser.rpc("submit_job_offer_atomic", {
-              p_job_id: jobId,
-              p_offer_price_rs: priceRs,
-              p_offer_note: offerNote,
-              p_proposed_availability: proposedAvail,
-              p_expected_offer_id: conf.target_offer_id ?? null,
-              p_expected_version: conf.expected_version ?? null,
-            })
-            if (offErr) {
-              return await failConfirmation("expired", offErr.message, 409)
-            }
-            execResult = { action: "provider_submit_offer", job_id: jobId, offer_id: offerId, offer_price_rs: priceRs, is_revision: Boolean(conf.target_offer_id) }
+          actionParams = {
+            job_id: jobId,
+            offer_price_rs: priceRs,
+            offer_note: typeof payload.offer_note === "string" ? payload.offer_note : null,
+            proposed_availability: typeof payload.proposed_availability === "string" ? payload.proposed_availability : null,
           }
         } else if (conf.action_name === "provider_withdraw_offer") {
           const offerId = String(conf.target_offer_id ?? payload.offer_id ?? "")
@@ -1623,155 +1430,113 @@ serve(async (req) => {
               execResult = { action: "provider_withdraw_offer", offer_id: offerId, job_id: conf.target_job_id ?? payload.job_id ?? null, recovered: true }
             }
           }
-          if (!execResult.action) {
-            const { data: wOk, error: wErr } = await supabaseUser.rpc("withdraw_job_offer_atomic", {
-              p_offer_id: offerId,
-              p_expected_version: conf.expected_version ?? null,
-            })
-            if (wErr || wOk !== true) {
-              return await failConfirmation("expired", wErr?.message ?? "Offer is no longer pending or version changed.", 409)
-            }
-            execResult = { action: "provider_withdraw_offer", offer_id: offerId, job_id: conf.target_job_id ?? payload.job_id ?? null }
-          }
+          actionParams = { offer_id: offerId, job_id: conf.target_job_id ?? payload.job_id ?? null }
         } else if (conf.action_name === "provider_accept_instant_job") {
           const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
           if (recoveredFromLease) {
-            const { data: curJob } = await supabaseUser
-              .from("jobs")
-              .select("id, status, provider_id")
-              .eq("id", jobId)
-              .maybeSingle()
+            const { data: curJob } = await supabaseUser.from("jobs").select("id, status, provider_id").eq("id", jobId).maybeSingle()
             if (curJob && curJob.provider_id === callerId && String(curJob.status).toLowerCase() === "accepted") {
               execResult = { action: "provider_accept_instant_job", job_id: jobId, service_title: payload.service_title, budget_rs: payload.budget_rs, recovered: true }
             }
           }
-          if (!execResult.action) {
-            const { data: ok, error: accErr } = await supabaseUser.rpc("accept_job_direct_atomic", { p_job_id: jobId })
-            if (accErr || ok !== true) {
-              return await failConfirmation("failed", accErr?.message ?? "Job is no longer available to accept.", 409)
-            }
-            execResult = { action: "provider_accept_instant_job", job_id: jobId, service_title: payload.service_title, budget_rs: payload.budget_rs }
-          }
+          actionParams = { job_id: jobId, service_title: payload.service_title ?? null, budget_rs: payload.budget_rs ?? null }
         } else if (conf.action_name === "provider_update_availability") {
           const nextOnline = Boolean(payload.is_online)
           const nextWin = typeof payload.availability_window === "string" && ALLOWED_PROVIDER_WINDOWS.has(payload.availability_window)
             ? payload.availability_window
             : null
-          const { data: ok, error: avErr } = await supabaseUser.rpc("update_provider_presence", {
-            p_is_online: nextOnline,
-            p_availability_window: nextWin,
-          })
-          if (avErr || ok !== true) {
-            return await failConfirmation("failed", avErr?.message ?? "Could not update availability.", 409)
-          }
-          execResult = { action: "provider_update_availability", is_online: nextOnline, availability_window: nextWin }
+          actionParams = { is_online: nextOnline, availability_window: nextWin }
         } else if (conf.action_name === "provider_advance_job_status") {
           const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
           const nextStatus = String(payload.next_status ?? "")
-          const etaNote = typeof payload.eta_note === "string" ? payload.eta_note : null
           if (recoveredFromLease) {
-            const { data: curJob } = await supabaseUser
-              .from("jobs")
-              .select("id, status, provider_id")
-              .eq("id", jobId)
-              .eq("provider_id", callerId)
-              .maybeSingle()
+            const { data: curJob } = await supabaseUser.from("jobs").select("id, status, provider_id").eq("id", jobId).eq("provider_id", callerId).maybeSingle()
             if (curJob && String(curJob.status).toLowerCase() === nextStatus) {
               execResult = { action: "provider_advance_job_status", id: curJob.id, status: curJob.status, recovered: true }
             }
           }
-          if (!execResult.action) {
-            const { data: advOut, error: advErr } = await supabaseUser.rpc("advance_provider_job_status_atomic", {
-              p_job_id: jobId,
-              p_next_status: nextStatus,
-              p_eta_note: etaNote,
-            })
-            if (advErr) {
-              return await failConfirmation("failed", advErr.message, 409)
-            }
-            execResult = { action: "provider_advance_job_status", ...(advOut as Record<string, unknown>) }
-          }
+          actionParams = { job_id: jobId, next_status: nextStatus, eta_note: typeof payload.eta_note === "string" ? payload.eta_note : null }
         } else if (conf.action_name === "provider_submit_diagnostic_quote") {
           const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
           const repairPrice = Math.round(Number(payload.quoted_repair_price_rs ?? 0))
           if (recoveredFromLease) {
-            const { data: curJob } = await supabaseUser
-              .from("jobs")
-              .select("id, quoted_repair_price_rs, provider_id")
-              .eq("id", jobId)
-              .eq("provider_id", callerId)
-              .maybeSingle()
+            const { data: curJob } = await supabaseUser.from("jobs").select("id, quoted_repair_price_rs, provider_id").eq("id", jobId).eq("provider_id", callerId).maybeSingle()
             if (curJob && Number(curJob.quoted_repair_price_rs ?? 0) === repairPrice) {
               execResult = { action: "provider_submit_diagnostic_quote", job_id: jobId, quoted_repair_price_rs: repairPrice, recovered: true }
             }
           }
-          if (!execResult.action) {
-            const { data: qOk, error: qErr } = await supabaseUser.rpc("submit_job_quote_atomic", {
-              p_job_id: jobId,
-              p_quoted_repair_price_rs: repairPrice,
-            })
-            if (qErr || qOk !== true) {
-              return await failConfirmation("failed", qErr?.message ?? "Could not submit diagnostic repair quote.", 409)
-            }
-            execResult = { action: "provider_submit_diagnostic_quote", job_id: jobId, quoted_repair_price_rs: repairPrice }
-          }
+          actionParams = { job_id: jobId, quoted_repair_price_rs: repairPrice }
         } else if (conf.action_name === "provider_cancel_booking") {
           const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
           const reason = sanitizeUntrustedText(payload.reason ?? "Cancelled by provider via Copilot", 180) || "Cancelled by provider"
           if (recoveredFromLease) {
-            const { data: curJob } = await supabaseUser
-              .from("jobs")
-              .select("id, status, service_title, cancelled_by")
-              .eq("id", jobId)
-              .eq("provider_id", callerId)
-              .maybeSingle()
+            const { data: curJob } = await supabaseUser.from("jobs").select("id, status, service_title, cancelled_by").eq("id", jobId).eq("provider_id", callerId).maybeSingle()
             if (curJob && String(curJob.status).toLowerCase() === "cancelled" && curJob.cancelled_by === "provider") {
               execResult = { action: "provider_cancel_booking", job: curJob, recovered: true }
             }
           }
-          if (!execResult.action) {
-            const nowIsoCancel = new Date().toISOString()
-            const { data: cRows, error: cErr } = await supabaseUser
-              .from("jobs")
-              .update({
-                status: "cancelled",
-                status_updated_at: nowIsoCancel,
-                cancelled_by: "provider",
-                cancellation_reason: reason,
-                cancelled_at: nowIsoCancel,
-              })
-              .eq("id", jobId)
-              .eq("provider_id", callerId)
-              .in("status", ["accepted", "on_the_way"])
-              .select("id, status, service_title")
-            if (cErr || !cRows || cRows.length === 0) {
-              return await failConfirmation("failed", cErr?.message ?? "Booking could not be cancelled at its current stage.", 409)
-            }
-            execResult = { action: "provider_cancel_booking", job: cRows[0] }
-          }
+          actionParams = { job_id: jobId, reason }
         }
       }
 
       const nowIso = new Date().toISOString()
-      const { data: finOut, error: finErr } = await supabaseAdmin.rpc("finalize_ai_action_confirmation_atomic", {
-        p_confirmation_id: conf.id,
-        p_status: "executed",
-        p_result_summary: execResult,
-        p_error_message: null,
-        p_expected_lease_token: claimedLeaseToken || null,
-        p_expected_lease_version: claimedLeaseVersion > 0 ? claimedLeaseVersion : null,
-      })
-      const finRec = (finOut && typeof finOut === "object" ? finOut : null) as Record<string, unknown> | null
-      if (finErr || !finRec || finRec.finalized !== true) {
-        if (finRec?.reason === "stale_lease_fenced") {
-          return buildStaleLeaseResponse(finRec)
+      let updatedConf: Record<string, unknown> | null = null
+
+      if (execResult.action) {
+        // Crash recovery already found committed business state; finalize using fenced lease
+        const { data: finOut, error: finErr } = await supabaseAdmin.rpc("finalize_ai_action_confirmation_atomic", {
+          p_confirmation_id: conf.id,
+          p_status: "executed",
+          p_result_summary: execResult,
+          p_error_message: null,
+          p_expected_lease_token: claimedLeaseToken || null,
+          p_expected_lease_version: claimedLeaseVersion > 0 ? claimedLeaseVersion : null,
+        })
+        const finRec = (finOut && typeof finOut === "object" ? finOut : null) as Record<string, unknown> | null
+        if (finErr || !finRec || finRec.finalized !== true) {
+          if (finRec?.reason === "stale_lease_fenced") {
+            return buildStaleLeaseResponse(finRec)
+          }
+          return jsonResp({ success: false, error: finErr?.message ?? "Could not finalize recovered confirmation state." }, 409)
         }
-        return jsonResp(
-          { success: false, error: finErr?.message ?? "Could not finalize action confirmation state." },
-          409,
-        )
+        updatedConf = finRec.confirmation as Record<string, unknown> | null
+      } else {
+        // Execute business mutation AND finalize INSIDE a single lease-fenced PostgreSQL transaction
+        const { data: fencedOut, error: fencedErr } = await supabaseAdmin.rpc("execute_fenced_ai_action_atomic", {
+          p_confirmation_id: conf.id,
+          p_caller_id: callerId,
+          p_expected_lease_token: claimedLeaseToken || null,
+          p_expected_lease_version: claimedLeaseVersion > 0 ? claimedLeaseVersion : null,
+          p_action_name: String(conf.action_name ?? ""),
+          p_params: actionParams,
+        })
+        if (fencedErr) {
+          const isVersionOrOfferErr = ["provider_submit_offer", "provider_withdraw_offer", "accept_job_offer"].includes(String(conf.action_name ?? ""))
+          return await failConfirmation(isVersionOrOfferErr ? "expired" : "failed", fencedErr.message, 409)
+        }
+        const fencedRec = (fencedOut && typeof fencedOut === "object" ? fencedOut : null) as Record<string, unknown> | null
+        if (!fencedRec || fencedRec.fenced === true || fencedRec.ok !== true) {
+          if (fencedRec?.reason === "stale_lease_fenced") {
+            return buildStaleLeaseResponse(fencedRec)
+          }
+          return await failConfirmation("failed", String(fencedRec?.reason ?? "Confirmation execution blocked."), 409)
+        }
+        execResult = (fencedRec.result ?? {}) as Record<string, unknown>
+        updatedConf = (fencedRec.confirmation ?? null) as Record<string, unknown> | null
+
+        if (conf.action_name === "submit_service_request" && !execResult.idempotent_replay && execResult.job) {
+          const createdJob = execResult.job as Record<string, unknown>
+          await fetch(`${supabaseUrl}/functions/v1/notify-job-event`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: anonKey || serviceRoleKey,
+              Authorization: `Bearer ${jwt}`,
+            },
+            body: JSON.stringify({ type: "INSERT", table: "jobs", record: createdJob, job_id: createdJob.id }),
+          }).catch(() => null)
+        }
       }
-      const updatedConf = finRec.confirmation as Record<string, unknown> | null
 
       if (conf.action_name === "submit_service_request") {
         try {

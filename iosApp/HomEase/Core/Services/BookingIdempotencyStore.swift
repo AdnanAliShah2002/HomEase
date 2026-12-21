@@ -43,7 +43,16 @@ final class BookingIdempotencyStore {
         budgetRs: Int,
         dispatchMode: String,
         bookingType: String = "custom_quote",
-        smartBookingMaxRs: Int? = nil
+        smartBookingMaxRs: Int? = nil,
+        requestedDateIso: String? = nil,
+        preferredTimeWindow: String? = nil,
+        preferredSchedule: String? = nil,
+        scheduleFlexibility: String? = nil,
+        urgency: String? = nil,
+        cityArea: String? = nil,
+        assetName: String? = nil,
+        smartBookingStrategy: String? = nil,
+        smartBookingMinRating: Double? = nil
     ) -> String {
         let raw = [
             categoryId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
@@ -52,7 +61,16 @@ final class BookingIdempotencyStore {
             String(budgetRs),
             dispatchMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             bookingType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-            smartBookingMaxRs.map(String.init) ?? ""
+            smartBookingMaxRs.map(String.init) ?? "",
+            requestedDateIso?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            preferredTimeWindow?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            preferredSchedule?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            scheduleFlexibility?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            urgency?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            cityArea?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            assetName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            smartBookingStrategy?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
+            smartBookingMinRating.map { String($0) } ?? ""
         ].joined(separator: "|")
         let digest = SHA256.hash(data: Data(raw.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()

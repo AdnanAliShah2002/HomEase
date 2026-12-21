@@ -1330,7 +1330,16 @@ final class HomEaseViewModel: ObservableObject {
             budgetRs: budgetRs,
             dispatchMode: dispatchMode.rawValue,
             bookingType: bookingType.rawValue,
-            smartBookingMaxRs: (smartPolicy?.enabled == true) ? smartPolicy?.maxPriceRs : nil
+            smartBookingMaxRs: (smartPolicy?.enabled == true) ? smartPolicy?.maxPriceRs : nil,
+            requestedDateIso: requestedDateIso,
+            preferredTimeWindow: preferredTimeWindow,
+            preferredSchedule: preferredSchedule,
+            scheduleFlexibility: scheduleFlexibility,
+            urgency: urgency,
+            cityArea: cityArea,
+            assetName: assetName,
+            smartBookingStrategy: (smartPolicy?.enabled == true) ? smartPolicy?.strategy : nil,
+            smartBookingMinRating: (smartPolicy?.enabled == true) ? smartPolicy?.minRating : nil
         )
         let clientRequestId = bookingIdempotencyStore.resolveOrCreateKey(userId: user.id, signature: requestSignature)
 
