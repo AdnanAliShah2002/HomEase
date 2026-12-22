@@ -403,14 +403,14 @@ final class GeminiLiveClient: ObservableObject {
             if let inT = sc["inputTranscription"] as? [String: Any],
                let chunk = inT["text"] as? String, !chunk.isEmpty {
                 let next = (liveUserTranscript + chunk).trimmingCharacters(in: .whitespacesAndNewlines)
-                liveUserTranscript = Self.stripUnsupportedDevanagari(next)
+                liveUserTranscript = sanitizeLiveText(next)
                 if !isPlayingOutput { state = .listening }
             }
 
             if let outT = sc["outputTranscription"] as? [String: Any],
                let chunk = outT["text"] as? String, !chunk.isEmpty {
                 let next = (liveAssistantTranscript + chunk).trimmingCharacters(in: .whitespacesAndNewlines)
-                liveAssistantTranscript = Self.stripUnsupportedDevanagari(next)
+                liveAssistantTranscript = sanitizeLiveText(next)
             }
 
             if let modelTurn = sc["modelTurn"] as? [String: Any],
@@ -423,14 +423,14 @@ final class GeminiLiveClient: ObservableObject {
                        let pcm = Data(base64Encoded: b64), !pcm.isEmpty {
                         audioEngine.enqueueOutputPcm24k(pcm)
                     } else if let txt = p["text"] as? String, !txt.isEmpty, liveAssistantTranscript.isEmpty {
-                        liveAssistantTranscript = Self.stripUnsupportedDevanagari(txt)
+                        liveAssistantTranscript = sanitizeLiveText(txt)
                     }
                 }
             }
 
             if sc["turnComplete"] as? Bool == true {
-                let u = liveUserTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-                let a = liveAssistantTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                let u = sanitizeLiveText(liveUserTranscript.trimmingCharacters(in: .whitespacesAndNewlines))
+                let a = sanitizeLiveText(liveAssistantTranscript.trimmingCharacters(in: .whitespacesAndNewlines))
                 if !u.isEmpty || !a.isEmpty {
                     liveUserTranscript = ""
                     liveAssistantTranscript = ""
@@ -556,6 +556,8 @@ final class GeminiLiveClient: ObservableObject {
 
     private func persistTurnAsync(userText: String, assistantText: String) {
         guard let convId = activeConversationId, !convId.isEmpty else { return }
+        let safeUser = sanitizeLiveText(userText)
+        let safeAssistant = sanitizeLiveText(assistantText)
         Task { [weak self] in
             guard let self,
                   let jwt = self.activeAuthTokenProvider?()?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -566,8 +568,8 @@ final class GeminiLiveClient: ObservableObject {
                     "mode": "log_turn",
                     "assistant_role": self.activeAssistantRole,
                     "conversation_id": convId,
-                    "user_text": userText,
-                    "assistant_text": assistantText,
+                    "user_text": safeUser,
+                    "assistant_text": safeAssistant,
                     "turn_id": UUID().uuidString
                 ]
             )
@@ -628,7 +630,7 @@ final class GeminiLiveClient: ObservableObject {
     }
 
     func sendLiveTextTurn(_ text: String) {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = sanitizeLiveText(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard let ws = webSocketTask, isSessionConnected, !clean.isEmpty else { return }
         audioEngine.interruptPlayback()
         liveUserTranscript = clean
@@ -720,6 +722,65 @@ final class GeminiLiveClient: ObservableObject {
     private static func jsonString(_ dict: [String: Any]) -> String? {
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    private func sanitizeLiveText(_ text: String) -> String {
+        let normalized = Self.stripUnsupportedDevanagari(text)
+        return activeAssistantRole == "provider_onboarding"
+            ? Self.redactSensitiveOnboardingText(normalized)
+            : normalized
+    }
+
+    nonisolated static func redactSensitiveOnboardingText(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        let patterns: [(String, String)] = [
+            (#"(?i)(?<![A-Za-z0-9])PK\d{2}[A-Z0-9]{10,24}(?![A-Za-z0-9])"#, "[ACCOUNT_REDACTED]"),
+            (#"(?<!\d)(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\d|3[01])(?!\d)"#, "[DOB_REDACTED]"),
+            (#"(?<!\d)(?:0?[1-9]|[12]\d|3[01])[-/](?:0?[1-9]|1[0-2])[-/](?:19|20)\d{2}(?!\d)"#, "[DOB_REDACTED]"),
+            (#"(?i)(?<!\d)(?:0?[1-9]|[12]\d|3[01])\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?:19|20)\d{2}(?!\d)"#, "[DOB_REDACTED]"),
+            (#"(?i)(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?:0?[1-9]|[12]\d|3[01]),?\s+(?:19|20)\d{2}(?!\d)"#, "[DOB_REDACTED]")
+        ]
+        var text = raw
+        for (pattern, replacement) in patterns {
+            text = text.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+
+        func isAsciiDigit(_ c: Character) -> Bool { c >= "0" && c <= "9" }
+        let chars = Array(text)
+        var out = ""
+        out.reserveCapacity(chars.count)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            let isPlusBeforeDigit = ch == "+" && i + 1 < chars.count && isAsciiDigit(chars[i + 1])
+            if !isAsciiDigit(ch) && !isPlusBeforeDigit {
+                out.append(ch)
+                i += 1
+                continue
+            }
+            var j = isPlusBeforeDigit ? i + 1 : i
+            var digitCount = 0
+            while j < chars.count {
+                let c = chars[j]
+                if isAsciiDigit(c) {
+                    digitCount += 1
+                    j += 1
+                } else if (c == "-" || c == " ") && j + 1 < chars.count && isAsciiDigit(chars[j + 1]) {
+                    j += 1
+                } else {
+                    break
+                }
+            }
+            if digitCount == 13 {
+                out += "[CNIC_REDACTED]"
+            } else if digitCount >= 10 {
+                out += "[ACCOUNT_REDACTED]"
+            } else {
+                out += String(chars[i..<j])
+            }
+            i = j
+        }
+        return out
     }
 
     private static func stripUnsupportedDevanagari(_ text: String) -> String {

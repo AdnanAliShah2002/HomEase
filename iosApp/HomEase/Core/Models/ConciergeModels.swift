@@ -242,8 +242,8 @@ struct ProviderScheduleSummary: Equatable {
 
 struct ProviderOnboardingDraft: Equatable {
     var fullName: String?
-    var cnicNumber: String?
-    var dateOfBirth: String?
+    var hasCnicNumber: Bool = false
+    var hasDateOfBirth: Bool = false
     var cityArea: String?
     var homeAddress: String?
     var lat: Double?
@@ -254,9 +254,8 @@ struct ProviderOnboardingDraft: Equatable {
     var businessName: String?
     var bio: String?
     var referenceName: String?
-    var referencePhone: String?
     var payoutMethod: String?
-    var payoutAccountNumber: String?
+    var hasPayoutAccountNumber: Bool = false
     var focusedCard: String = "identity"
     var hasProfilePhoto: Bool = false
     var hasCnicFront: Bool = false
@@ -271,8 +270,8 @@ struct ProviderOnboardingDraft: Equatable {
         }
         return ProviderOnboardingDraft(
             fullName: str("full_name"),
-            cnicNumber: str("cnic_number"),
-            dateOfBirth: str("date_of_birth"),
+            hasCnicNumber: dict["has_cnic_number"] as? Bool ?? false,
+            hasDateOfBirth: dict["has_date_of_birth"] as? Bool ?? false,
             cityArea: str("city_area"),
             homeAddress: str("home_address"),
             lat: dict["lat"] as? Double,
@@ -283,9 +282,8 @@ struct ProviderOnboardingDraft: Equatable {
             businessName: str("business_name"),
             bio: str("bio"),
             referenceName: str("reference_name"),
-            referencePhone: str("reference_phone"),
             payoutMethod: str("payout_method"),
-            payoutAccountNumber: str("payout_account_number"),
+            hasPayoutAccountNumber: dict["has_payout_account_number"] as? Bool ?? false,
             focusedCard: str("focused_card") ?? "identity",
             hasProfilePhoto: dict["has_profile_photo"] as? Bool ?? false,
             hasCnicFront: dict["has_cnic_front"] as? Bool ?? false,

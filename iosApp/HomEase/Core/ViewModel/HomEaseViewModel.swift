@@ -1520,6 +1520,9 @@ final class HomEaseViewModel: ObservableObject {
         geminiLiveClient.onboardingStateProvider = { [weak self] in
             guard let d = self?.providerOnboardingDraft else { return [:] }
             return [
+                "has_cnic_number": d.hasCnicNumber,
+                "has_date_of_birth": d.hasDateOfBirth,
+                "has_payout_account_number": d.hasPayoutAccountNumber,
                 "has_profile_photo": d.hasProfilePhoto,
                 "has_cnic_front": d.hasCnicFront,
                 "has_cnic_back": d.hasCnicBack,

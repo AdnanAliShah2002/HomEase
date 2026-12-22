@@ -310,6 +310,10 @@ struct ProviderRegistrationView: View {
                 viewModel.clearProviderOnboardingRequestedTriggers()
             }
         }
+        .onChange(of: cnicNumber) { _, _ in if live.isSessionConnected { syncVoiceOnboardingSnapshot() } }
+        .onChange(of: dobDate) { _, _ in if live.isSessionConnected { syncVoiceOnboardingSnapshot() } }
+        .onChange(of: payoutMethod) { _, _ in if live.isSessionConnected { syncVoiceOnboardingSnapshot() } }
+        .onChange(of: payoutAccountNumber) { _, _ in if live.isSessionConnected { syncVoiceOnboardingSnapshot() } }
         .sheet(isPresented: $isShowingLocationPicker) {
             LocationPickerSheet(
                 language: viewModel.language,
@@ -860,32 +864,36 @@ struct ProviderRegistrationView: View {
     }
 
     private func buildOnboardingPayload() -> [String: Any] {
+        let hasPayoutAccount = payoutMethod != "Cash" &&
+            ProviderValidationRules.isValidPayoutAccount(method: payoutMethod, account: payoutAccountNumber)
         var payload: [String: Any] = [
             "full_name": fullName.trimmingCharacters(in: .whitespacesAndNewlines),
+            "has_cnic_number": ProviderValidationRules.isValidCNIC(cnicNumber),
+            "has_date_of_birth": ProviderValidationRules.isAdultDOB(dobDate),
             "city_area": cityArea,
             "home_address": homeAddress.trimmingCharacters(in: .whitespacesAndNewlines),
             "service_categories": Array(selectedCategories),
             "service_radius_km": Int(serviceRadiusKm),
             "payout_method": payoutMethod,
-            "payout_account_number": payoutAccountNumber,
+            "has_payout_account_number": hasPayoutAccount,
             "has_profile_photo": hasProfilePhoto,
             "has_cnic_front": hasCnicFront,
             "has_cnic_back": hasCnicBack,
             "has_business_photo": hasBusinessPhoto,
             "focused_card": activeFocusCard
         ]
-        if ProviderValidationRules.isValidCNIC(cnicNumber) { payload["cnic_number"] = cnicNumber }
-        if ProviderValidationRules.isAdultDOB(dobDate) { payload["date_of_birth"] = formattedDobString }
         if let exp = Int(yearsExperience.trimmingCharacters(in: .whitespacesAndNewlines)) { payload["years_of_experience"] = exp }
         if let homeLat, let homeLng { payload["lat"] = homeLat; payload["lng"] = homeLng }
         return payload
     }
 
     private func syncVoiceOnboardingSnapshot() {
+        let hasPayoutAccount = payoutMethod != "Cash" &&
+            ProviderValidationRules.isValidPayoutAccount(method: payoutMethod, account: payoutAccountNumber)
         viewModel.providerOnboardingDraft = ProviderOnboardingDraft(
             fullName: fullName,
-            cnicNumber: cnicNumber,
-            dateOfBirth: formattedDobString,
+            hasCnicNumber: ProviderValidationRules.isValidCNIC(cnicNumber),
+            hasDateOfBirth: ProviderValidationRules.isAdultDOB(dobDate),
             cityArea: cityArea,
             homeAddress: homeAddress,
             lat: homeLat,
@@ -896,9 +904,8 @@ struct ProviderRegistrationView: View {
             businessName: shopName,
             bio: bio,
             referenceName: referenceName,
-            referencePhone: referencePhone,
             payoutMethod: payoutMethod,
-            payoutAccountNumber: payoutAccountNumber,
+            hasPayoutAccountNumber: hasPayoutAccount,
             focusedCard: activeFocusCard,
             hasProfilePhoto: hasProfilePhoto,
             hasCnicFront: hasCnicFront,
@@ -910,13 +917,6 @@ struct ProviderRegistrationView: View {
 
     private func applyOnboardingDraftFromVoice(_ draft: ProviderOnboardingDraft) {
         if let n = draft.fullName, !n.isEmpty { fullName = n }
-        if let c = draft.cnicNumber, !c.isEmpty { cnicNumber = ProviderValidationRules.formatCNIC(c) }
-        if let dobStr = draft.dateOfBirth, !dobStr.isEmpty {
-            let f = DateFormatter()
-            f.calendar = Calendar(identifier: .gregorian)
-            f.dateFormat = "yyyy-MM-dd"
-            if let parsed = f.date(from: dobStr) { dobDate = parsed }
-        }
         if let area = draft.cityArea, !area.isEmpty { cityArea = area }
         if let addr = draft.homeAddress, !addr.isEmpty {
             if addr.caseInsensitiveCompare(homeAddress) != .orderedSame {
@@ -931,9 +931,7 @@ struct ProviderRegistrationView: View {
         if let b = draft.businessName, !b.isEmpty { shopName = b }
         if let bioStr = draft.bio, !bioStr.isEmpty { bio = bioStr }
         if let rn = draft.referenceName, !rn.isEmpty { referenceName = rn }
-        if let rp = draft.referencePhone, !rp.isEmpty { referencePhone = rp }
         if let pm = draft.payoutMethod, !pm.isEmpty { payoutMethod = pm }
-        if let pa = draft.payoutAccountNumber { payoutAccountNumber = pa }
         if cardOrder.contains(draft.focusedCard) {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                 activeFocusCard = draft.focusedCard

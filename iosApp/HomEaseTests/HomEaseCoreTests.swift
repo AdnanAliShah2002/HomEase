@@ -997,23 +997,35 @@ final class HomEaseCoreTests: XCTestCase {
 
         let provDraft = ProviderOnboardingDraft.fromDictionary([
             "full_name": "Bilal Tariq",
-            "cnic_number": "61101-1234567-1",
-            "date_of_birth": "1992-05-14",
+            "has_cnic_number": true,
+            "has_date_of_birth": false,
             "city_area": "Islamabad - G-11",
             "service_categories": ["electrical", "ac_repair"],
             "years_of_experience": 6,
             "service_radius_km": 15,
             "payout_method": "JazzCash",
-            "payout_account_number": "03001234567",
+            "has_payout_account_number": false,
             "focused_card": "documents",
             "has_profile_photo": true,
             "has_cnic_front": true,
             "has_cnic_back": false
         ])
         XCTAssertEqual(provDraft.fullName, "Bilal Tariq")
+        XCTAssertTrue(provDraft.hasCnicNumber)
+        XCTAssertFalse(provDraft.hasDateOfBirth)
+        XCTAssertFalse(provDraft.hasPayoutAccountNumber)
         XCTAssertEqual(provDraft.serviceCategories, ["electrical", "ac_repair"])
         XCTAssertEqual(provDraft.focusedCard, "documents")
         XCTAssertTrue(provDraft.hasProfilePhoto)
         XCTAssertFalse(provDraft.hasCnicBack)
+
+        let redacted = GeminiLiveClient.redactSensitiveOnboardingText(
+            "CNIC 35202-1234567-1 DOB 1994-05-12 wallet 03001234567 IBAN PK36SCBL0000001123456702 experience 6 years"
+        )
+        XCTAssertFalse(redacted.contains("35202"))
+        XCTAssertFalse(redacted.contains("1994-05-12"))
+        XCTAssertFalse(redacted.contains("03001234567"))
+        XCTAssertFalse(redacted.contains("PK36SCBL"))
+        XCTAssertTrue(redacted.contains("6 years"))
     }
 }
