@@ -867,10 +867,21 @@ fun ProviderBookingsView(
     val activeJobs = allJobs.filter {
         it.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS", "AWAITING_CUSTOMER_CONFIRMATION")
     }
+    val todayIso = remember {
+        java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+    val todayShort = remember {
+        java.text.SimpleDateFormat("d MMM", Locale.US).format(Date()).lowercase()
+    }
+    val todayShortRev = remember {
+        java.text.SimpleDateFormat("MMM d", Locale.US).format(Date()).lowercase()
+    }
     val todayJobs = activeJobs.filter { job ->
         val sched = job.preferredSchedule.lowercase()
-        sched.isBlank() || sched.contains("today") || sched.contains("asap") ||
-            sched.contains("now") || job.urgencyLevel.equals("URGENT", true)
+        sched.isBlank() || sched.contains("today") ||
+            sched.contains("asap") || sched.contains("now") ||
+            sched.contains(todayIso) || sched.contains(todayShort) ||
+            sched.contains(todayShortRev) || job.urgencyLevel.equals("URGENT", true)
     }
     val upcomingJobs = activeJobs.filter { job ->
         job !in todayJobs
