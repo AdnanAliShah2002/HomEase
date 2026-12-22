@@ -425,6 +425,25 @@ final class GeminiLiveClient: ObservableObject {
         ws.send(.string(frame)) { _ in }
     }
 
+    func sendLiveTextTurn(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let ws = webSocketTask, isSessionConnected, !clean.isEmpty else { return }
+        audioEngine.interruptPlayback()
+        liveUserTranscript = clean
+        let turn: [String: Any] = [
+            "role": "user",
+            "parts": [["text": clean]]
+        ]
+        guard let frame = Self.jsonString([
+            "clientContent": [
+                "turns": [turn],
+                "turnComplete": true
+            ]
+        ]) else { return }
+        state = .understanding
+        ws.send(.string(frame)) { _ in }
+    }
+
     @discardableResult
     func toggleMute() -> Bool {
         isMuted.toggle()

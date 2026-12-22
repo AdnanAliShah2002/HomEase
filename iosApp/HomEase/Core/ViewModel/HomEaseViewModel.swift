@@ -872,6 +872,10 @@ final class HomEaseViewModel: ObservableObject {
     func sendConciergeMessage(_ text: String, fromVoice: Bool = false) {
         let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(700))
         guard clean.count >= 2, !isConciergeBusy else { return }
+        if geminiLiveClient.isSessionConnected && !fromVoice {
+            geminiLiveClient.sendLiveTextTurn(clean)
+            return
+        }
         lastConciergeTurnWasVoice = fromVoice
 
         conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: clean))

@@ -47,7 +47,9 @@ struct CustomerConciergeView: View {
 
                         if let draft = viewModel.conciergeDraft,
                            draft.categoryId != nil || draft.specificProblem != nil || draft.explicitBudgetRs != nil || draft.preferredScheduleLabel != nil {
-                            evolvingServiceCaseCard(draft)
+                            let activeBk = viewModel.conciergeLiveBookings.first(where: { $0.status.lowercased() != "cancelled" })
+                            let hasConf = viewModel.conciergePendingConfirmation?.status == "pending"
+                            evolvingServiceCaseCard(draft, hasPendingConfirmation: hasConf, activeBooking: activeBk)
                         }
 
                         if !viewModel.conciergeLiveOffers.isEmpty {
@@ -389,8 +391,21 @@ struct CustomerConciergeView: View {
 
     // MARK: - Dynamic Service Case, Live Offers & Bookings
 
-    private func evolvingServiceCaseCard(_ draft: ConciergeDraftPlan) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func evolvingServiceCaseCard(
+        _ draft: ConciergeDraftPlan,
+        hasPendingConfirmation: Bool = false,
+        activeBooking: ConciergeBookingSnapshot? = nil
+    ) -> some View {
+        let stageIdx: Int = {
+            switch activeBooking?.status.lowercased() {
+            case "completed": return 4
+            case "accepted", "on_the_way", "arrived", "in_progress", "awaiting_confirmation": return 3
+            case "searching": return 2
+            default: return hasPendingConfirmation ? 1 : 0
+            }
+        }()
+        let stageLabels = ur ? ["کیس", "تصدیق", "تلاش", "منظور"] : ["Plan", "Confirm", "Matching", "Active"]
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 HStack(spacing: 5) {
                     Image(systemName: "wrench.and.screwdriver.fill")
@@ -463,6 +478,22 @@ struct CustomerConciergeView: View {
                     .background(HomEaseColors.cedarAmberContainer)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
+
+            HStack(spacing: 6) {
+                ForEach(Array(stageLabels.enumerated()), id: \.offset) { idx, label in
+                    let reached = idx <= stageIdx
+                    VStack(alignment: .leading, spacing: 4) {
+                        Capsule()
+                            .fill(reached ? HomEaseColors.conciergeEmerald : HomEaseColors.hairline)
+                            .frame(height: 3)
+                        Text(label)
+                            .font(HomEaseFont.ui(10, weight: idx == stageIdx ? .bold : .medium, language: viewModel.language))
+                            .foregroundStyle(reached ? HomEaseColors.conciergeEmeraldDeep : HomEaseColors.quiet)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.top, 2)
         }
         .padding(16)
         .background(HomEaseColors.card)
