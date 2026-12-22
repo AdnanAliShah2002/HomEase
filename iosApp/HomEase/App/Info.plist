@@ -30,6 +30,8 @@
 	<string>HomEase uses Apple Speech Recognition to transcribe your spoken repair requests, schedule changes, and booking questions.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>HomEase accesses your photo library so providers can upload CNIC verification and profile photos.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>HomEase uses your camera only when you tap Take Photo to capture your profile selfie or CNIC verification documents.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

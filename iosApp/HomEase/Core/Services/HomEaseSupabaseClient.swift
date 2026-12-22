@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 enum AuthFailureCategory: Equatable {
     case verificationTemporarilyUnavailable
@@ -128,13 +129,75 @@ enum HomEaseAuthErrorMapper {
         )
     }
 
-    private static func isConnectivityError(_ err: URLError) -> Bool {
+    static func isConnectivityError(_ err: URLError) -> Bool {
         switch err.code {
         case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff:
             return true
         default:
             return false
         }
+    }
+
+    static func isGenuineConnectivityError(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        if error is HomEaseAPIError || error is AuthUserError {
+            return false
+        }
+        if let urlError = error as? URLError {
+            return isConnectivityError(urlError)
+        }
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain {
+            let codes: Set<Int> = [
+                NSURLErrorNotConnectedToInternet,
+                NSURLErrorNetworkConnectionLost,
+                NSURLErrorTimedOut,
+                NSURLErrorCannotFindHost,
+                NSURLErrorCannotConnectToHost,
+                NSURLErrorDNSLookupFailed,
+                NSURLErrorDataNotAllowed,
+                NSURLErrorInternationalRoamingOff
+            ]
+            if codes.contains(nsErr.code) { return true }
+        }
+        if let underlying = nsErr.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isGenuineConnectivityError(underlying)
+        }
+        return false
+    }
+}
+
+final class ConnectivityMonitor {
+    static let shared = ConnectivityMonitor()
+
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "com.fyntryx.homease.network")
+    private let lock = NSLock()
+    private var _isConnected: Bool = true
+
+    var onStatusChange: ((Bool) -> Void)?
+
+    var isConnected: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isConnected
+    }
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let satisfied = (path.status == .satisfied)
+            self.lock.lock()
+            let changed = (self._isConnected != satisfied)
+            self._isConnected = satisfied
+            self.lock.unlock()
+            if changed {
+                DispatchQueue.main.async {
+                    self.onStatusChange?(satisfied)
+                }
+            }
+        }
+        monitor.start(queue: queue)
     }
 }
 

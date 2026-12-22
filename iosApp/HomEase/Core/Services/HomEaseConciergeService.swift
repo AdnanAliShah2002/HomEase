@@ -512,6 +512,7 @@ final class HomEaseConciergeService: ConciergeGateway {
             fullAddress: cleanString(obj["full_address"]),
             lat: obj["lat"] as? Double,
             lng: obj["lng"] as? Double,
+            addressConfirmed: obj["address_confirmed"] as? Bool ?? false,
             hazardCategory: cleanString(obj["hazard_category"]),
             safetyNotice: cleanString(obj["safety_notice"]),
             isSafetySensitive: obj["is_safety_sensitive"] as? Bool ?? false,

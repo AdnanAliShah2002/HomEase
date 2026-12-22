@@ -13,6 +13,14 @@ struct CustomerConciergeView: View {
     @State private var confirmMinimized: Bool = false
     @State private var modalArea: String = ""
     @State private var modalAddress: String = ""
+    @State private var modalLat: Double? = nil
+    @State private var modalLng: Double? = nil
+    @State private var modalIsEditingLocation: Bool = false
+    @State private var modalSaveAsDefault: Bool = false
+    @State private var modalSearchQuery: String = ""
+    @State private var modalPlaceSuggestions: [GeoapifyPlace] = []
+    @State private var modalIsLocatingGps: Bool = false
+    @State private var showModalMapPicker: Bool = false
 
     init(viewModel: HomEaseViewModel) {
         self.viewModel = viewModel
@@ -162,12 +170,29 @@ struct CustomerConciergeView: View {
             }
         }
         .onChange(of: viewModel.conciergeRequiresAddressModal) { _, open in
-            if open {
-                syncAddressModalDefaults()
-                HomEaseHaptics.impact(.light)
+                if open {
+                    syncAddressModalDefaults()
+                    HomEaseHaptics.impact(.light)
+                }
+            }
+            .sheet(isPresented: $showModalMapPicker) {
+                LocationPickerSheet(
+                    language: viewModel.language,
+                    initialAddress: modalAddress,
+                    initialArea: modalArea,
+                    initialLat: modalLat,
+                    initialLng: modalLng
+                ) { area, addr, lat, lng in
+                    modalArea = area
+                    modalAddress = addr
+                    modalLat = lat
+                    modalLng = lng
+                    modalPlaceSuggestions = []
+                    modalSearchQuery = ""
+                    modalIsEditingLocation = true
+                }
             }
         }
-    }
 
     private func syncAddressModalDefaults() {
         let draftArea = viewModel.conciergeDraft?.cityArea?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -178,6 +203,12 @@ struct CustomerConciergeView: View {
         let userAddr = viewModel.currentUser?.homeAddress.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let firstSaved = viewModel.currentUser?.savedAddresses.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         modalAddress = !draftAddr.isEmpty ? draftAddr : (!userAddr.isEmpty ? userAddr : firstSaved)
+        modalLat = viewModel.conciergeDraft?.lat ?? viewModel.currentUser?.lat
+        modalLng = viewModel.conciergeDraft?.lng ?? viewModel.currentUser?.lng
+        modalSaveAsDefault = false
+        modalSearchQuery = ""
+        modalPlaceSuggestions = []
+        modalIsEditingLocation = modalAddress.isEmpty || viewModel.conciergeAddressModalMode == "missing"
     }
 
     private var addressPopupModalOverlay: some View {
@@ -197,10 +228,14 @@ struct CustomerConciergeView: View {
                             .foregroundStyle(HomEaseColors.conciergeEmeraldDeep)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Strings.copy(en: "Confirm Service Address", ur: "سروس کا پتہ درج کریں", viewModel.language))
+                        Text(modalIsEditingLocation
+                             ? Strings.copy(en: "Update Service Location", ur: "سروس کا نیا پتہ منتخب کریں", viewModel.language)
+                             : Strings.copy(en: "Use Your Saved Location?", ur: "کیا یہی محفوظ پتہ استعمال کریں؟", viewModel.language))
                             .font(HomEaseFont.ui(16, weight: .bold, language: viewModel.language))
                             .foregroundStyle(HomEaseColors.ink)
-                        Text(Strings.copy(en: "Needed so nearby specialists can quote & arrive accurately", ur: "تاکہ قریبی ماہر درست مقام پر پہنچ سکیں", viewModel.language))
+                        Text(modalIsEditingLocation
+                             ? Strings.copy(en: "Pin GPS or choose an area for this booking only", ur: "اس درخواست کے لیے درست مقام اور جی پی ایس منتخب کریں", viewModel.language)
+                             : Strings.copy(en: "Confirm this location for your current service request", ur: "اپنی موجودہ درخواست کے لیے اس پتے کی تصدیق کریں", viewModel.language))
                             .font(HomEaseFont.ui(12, weight: .medium, language: viewModel.language))
                             .foregroundStyle(HomEaseColors.quiet)
                     }
@@ -215,53 +250,224 @@ struct CustomerConciergeView: View {
                     }
                 }
 
-                let saved = viewModel.currentUser?.savedAddresses ?? []
-                if !saved.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(saved.prefix(3), id: \.self) { addr in
+                if !modalIsEditingLocation && !modalAddress.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: (modalLat != nil && modalLng != nil) ? "mappin.and.ellipse" : "house.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(HomEaseColors.conciergeEmeraldDeep)
+                            Text((modalLat != nil && modalLng != nil)
+                                 ? Strings.copy(en: "Pinned Location Ready", ur: "پن شدہ مقام تیار ہے", viewModel.language)
+                                 : Strings.copy(en: "Saved Address", ur: "محفوظ پتہ", viewModel.language))
+                                .font(HomEaseFont.ui(11.5, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.conciergeEmeraldDeep)
+                        }
+                        Text(modalAddress)
+                            .font(HomEaseFont.ui(14.5, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.ink)
+                        if !modalArea.isEmpty {
+                            Text(modalArea)
+                                .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
+                                .foregroundStyle(HomEaseColors.quiet)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(HomEaseColors.tint)
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(HomEaseColors.conciergeEmerald.opacity(0.3), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+
+                    PrimaryCTAButton(
+                        title: Strings.copy(en: "Use This Location", ur: "یہی مقام استعمال کریں", viewModel.language),
+                        language: viewModel.language
+                    ) {
+                        viewModel.confirmCurrentConciergeLocation()
+                    }
+                    .accessibilityIdentifier("concierge_use_saved_address_btn")
+
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            modalIsEditingLocation = true
+                        }
+                    } label: {
+                        Text(Strings.copy(en: "Change Location", ur: "مقام تبدیل کریں", viewModel.language))
+                            .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.pine)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(HomEaseColors.tint)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .accessibilityIdentifier("concierge_change_address_btn")
+                } else {
+                    HStack(spacing: 8) {
+                        Button {
+                            Task {
+                                modalIsLocatingGps = true
+                                defer { modalIsLocatingGps = false }
+                                if let loc = await LocationManager.shared.requestCurrentLocation() {
+                                    modalLat = loc.coordinate.latitude
+                                    modalLng = loc.coordinate.longitude
+                                    if let rev = await GeoapifyService.reverseGeocode(lat: loc.coordinate.latitude, lng: loc.coordinate.longitude) {
+                                        modalArea = rev.suburb.isEmpty ? (rev.city.isEmpty ? modalArea : rev.city) : "\(rev.city) - \(rev.suburb)"
+                                        modalAddress = rev.formatted
+                                    }
+                                    HomEaseHaptics.notify(.success)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if modalIsLocatingGps {
+                                    ProgressView().scaleEffect(0.8)
+                                } else {
+                                    Image(systemName: "location.circle.fill")
+                                }
+                                Text(Strings.copy(en: "Use GPS", ur: "موجودہ جی پی ایس", viewModel.language))
+                            }
+                            .font(HomEaseFont.ui(12.5, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.conciergeEmeraldDeep)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(HomEaseColors.conciergeEmeraldSoft)
+                            .clipShape(Capsule())
+                        }
+                        .disabled(modalIsLocatingGps)
+
+                        Button {
+                            showModalMapPicker = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "map.fill")
+                                Text(Strings.copy(en: "Pin on Map", ur: "نقشے پر پن", viewModel.language))
+                            }
+                            .font(HomEaseFont.ui(12.5, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.pine)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(HomEaseColors.tint)
+                            .clipShape(Capsule())
+                        }
+                        Spacer()
+                    }
+
+                    TextField(Strings.copy(en: "Search sector, street or landmark...", ur: "سیکٹر یا سڑک تلاش کریں...", viewModel.language), text: $modalSearchQuery)
+                        .font(HomEaseFont.ui(13.5, weight: .medium, language: viewModel.language))
+                        .padding(11)
+                        .background(HomEaseColors.paper)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .onChange(of: modalSearchQuery) { _, q in
+                            Task {
+                                modalPlaceSuggestions = await GeoapifyService.searchAutocomplete(
+                                    query: q,
+                                    proximityLat: modalLat ?? 33.6844,
+                                    proximityLng: modalLng ?? 73.0479,
+                                    limit: 4
+                                )
+                            }
+                        }
+
+                    if !modalPlaceSuggestions.isEmpty {
+                        VStack(spacing: 6) {
+                            ForEach(modalPlaceSuggestions) { place in
                                 Button {
-                                    modalAddress = addr
+                                    modalAddress = place.formatted
+                                    modalArea = place.suburb.isEmpty ? (place.city.isEmpty ? modalArea : place.city) : "\(place.city.isEmpty ? "Islamabad" : place.city) - \(place.suburb)"
+                                    modalLat = place.lat
+                                    modalLng = place.lng
+                                    modalPlaceSuggestions = []
+                                    modalSearchQuery = ""
                                 } label: {
-                                    Text(addr)
-                                        .font(HomEaseFont.ui(12, weight: .semibold))
-                                        .lineLimit(1)
-                                        .foregroundStyle(modalAddress == addr ? HomEaseColors.conciergeEmeraldDeep : HomEaseColors.ink)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(modalAddress == addr ? HomEaseColors.conciergeEmeraldSoft : HomEaseColors.tint)
-                                        .clipShape(Capsule())
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "mappin").foregroundStyle(HomEaseColors.conciergeEmeraldDeep)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(place.displayTitle).font(HomEaseFont.ui(12.5, weight: .bold)).foregroundStyle(HomEaseColors.ink).lineLimit(1)
+                                            Text(place.displaySubtitle).font(HomEaseFont.ui(11, weight: .medium)).foregroundStyle(HomEaseColors.quiet).lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(9)
+                                    .background(HomEaseColors.tint)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
                             }
                         }
                     }
+
+                    let saved = viewModel.currentUser?.savedAddresses ?? []
+                    if !saved.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(saved.prefix(3), id: \.self) { addr in
+                                    Button {
+                                        modalAddress = addr
+                                        modalLat = nil
+                                        modalLng = nil
+                                    } label: {
+                                        Text(addr)
+                                            .font(HomEaseFont.ui(12, weight: .semibold))
+                                            .lineLimit(1)
+                                            .foregroundStyle(modalAddress == addr ? HomEaseColors.conciergeEmeraldDeep : HomEaseColors.ink)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(modalAddress == addr ? HomEaseColors.conciergeEmeraldSoft : HomEaseColors.tint)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    TextField(Strings.copy(en: "City / Area / Sector", ur: "علاقہ / سیکٹر", viewModel.language), text: $modalArea)
+                        .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
+                        .padding(12)
+                        .background(HomEaseColors.paper)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    TextField(Strings.copy(en: "House, Street & Landmark", ur: "مکان نمبر، گلی اور قریبی نشان", viewModel.language), text: $modalAddress, axis: .vertical)
+                        .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
+                        .lineLimit(1...3)
+                        .padding(12)
+                        .background(HomEaseColors.paper)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .accessibilityIdentifier("concierge_modal_address_input")
+                        .onChange(of: modalAddress) { _, newVal in
+                            let clean = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if let dAddr = viewModel.conciergeDraft?.fullAddress, clean.caseInsensitiveCompare(dAddr) != .orderedSame {
+                                modalLat = nil
+                                modalLng = nil
+                            }
+                        }
+
+                    Toggle(isOn: $modalSaveAsDefault) {
+                        Text(Strings.copy(
+                            en: "Also save as my default home address",
+                            ur: "اسے میرا مستقل گھریلو پتہ بھی بنائیں",
+                            viewModel.language
+                        ))
+                        .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.ink)
+                    }
+                    .tint(HomEaseColors.pine)
+
+                    PrimaryCTAButton(
+                        title: Strings.copy(en: "Confirm Location for Request", ur: "اس درخواست کے لیے مقام کی تصدیق کریں", viewModel.language),
+                        language: viewModel.language,
+                        isLoading: viewModel.isGeocodingPopupAddress,
+                        isDisabled: modalAddress.trimmingCharacters(in: .whitespacesAndNewlines).count < 4
+                    ) {
+                        viewModel.saveConciergePopupAddress(
+                            cityArea: modalArea,
+                            fullAddress: modalAddress,
+                            lat: modalLat,
+                            lng: modalLng,
+                            saveAsDefault: modalSaveAsDefault
+                        )
+                    }
+                    .accessibilityIdentifier("concierge_save_address_btn")
                 }
-
-                TextField(Strings.copy(en: "City / Area / Sector", ur: "علاقہ / سیکٹر", viewModel.language), text: $modalArea)
-                    .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
-                    .padding(12)
-                    .background(HomEaseColors.paper)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                TextField(Strings.copy(en: "House, Street & Landmark", ur: "مکان نمبر، گلی اور قریبی نشان", viewModel.language), text: $modalAddress, axis: .vertical)
-                    .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
-                    .lineLimit(1...3)
-                    .padding(12)
-                    .background(HomEaseColors.paper)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .accessibilityIdentifier("concierge_modal_address_input")
-
-                PrimaryCTAButton(
-                    title: Strings.copy(en: "Save Address & Continue", ur: "پتہ محفوظ کریں اور آگے بڑھیں", viewModel.language),
-                    language: viewModel.language,
-                    isLoading: false,
-                    isDisabled: modalAddress.trimmingCharacters(in: .whitespacesAndNewlines).count < 4
-                ) {
-                    viewModel.saveConciergePopupAddress(cityArea: modalArea, fullAddress: modalAddress)
-                }
-                .accessibilityIdentifier("concierge_save_address_btn")
             }
             .padding(20)
             .background(HomEaseColors.card)

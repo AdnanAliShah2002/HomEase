@@ -137,6 +137,7 @@ struct ConciergeDraftPlan: Codable, Equatable {
     var fullAddress: String?
     var lat: Double?
     var lng: Double?
+    var addressConfirmed: Bool = false
     var hazardCategory: String?
     var safetyNotice: String?
     var isSafetySensitive: Bool = false
@@ -237,6 +238,61 @@ struct ProviderScheduleSummary: Equatable {
     var awaitingConfirmationCount: Int = 0
     var completedCount: Int = 0
     var eligibleOpportunitiesCount: Int = 0
+}
+
+struct ProviderOnboardingDraft: Equatable {
+    var fullName: String?
+    var cnicNumber: String?
+    var dateOfBirth: String?
+    var cityArea: String?
+    var homeAddress: String?
+    var lat: Double?
+    var lng: Double?
+    var serviceCategories: [String] = []
+    var yearsOfExperience: Int?
+    var serviceRadiusKm: Int?
+    var businessName: String?
+    var bio: String?
+    var referenceName: String?
+    var referencePhone: String?
+    var payoutMethod: String?
+    var payoutAccountNumber: String?
+    var focusedCard: String = "identity"
+    var hasProfilePhoto: Bool = false
+    var hasCnicFront: Bool = false
+    var hasCnicBack: Bool = false
+    var hasBusinessPhoto: Bool = false
+
+    static func fromDictionary(_ dict: [String: Any]) -> ProviderOnboardingDraft {
+        func str(_ k: String) -> String? {
+            guard let v = dict[k] as? String else { return nil }
+            let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty || t.caseInsensitiveCompare("null") == .orderedSame ? nil : t
+        }
+        return ProviderOnboardingDraft(
+            fullName: str("full_name"),
+            cnicNumber: str("cnic_number"),
+            dateOfBirth: str("date_of_birth"),
+            cityArea: str("city_area"),
+            homeAddress: str("home_address"),
+            lat: dict["lat"] as? Double,
+            lng: dict["lng"] as? Double,
+            serviceCategories: dict["service_categories"] as? [String] ?? [],
+            yearsOfExperience: dict["years_of_experience"] as? Int,
+            serviceRadiusKm: dict["service_radius_km"] as? Int,
+            businessName: str("business_name"),
+            bio: str("bio"),
+            referenceName: str("reference_name"),
+            referencePhone: str("reference_phone"),
+            payoutMethod: str("payout_method"),
+            payoutAccountNumber: str("payout_account_number"),
+            focusedCard: str("focused_card") ?? "identity",
+            hasProfilePhoto: dict["has_profile_photo"] as? Bool ?? false,
+            hasCnicFront: dict["has_cnic_front"] as? Bool ?? false,
+            hasCnicBack: dict["has_cnic_back"] as? Bool ?? false,
+            hasBusinessPhoto: dict["has_business_photo"] as? Bool ?? false
+        )
+    }
 }
 
 struct ProviderEarningsSummary: Equatable {

@@ -972,4 +972,48 @@ final class HomEaseCoreTests: XCTestCase {
         XCTAssertEqual(schedKey1, schedKeySame)
         XCTAssertNotEqual(schedKey1, schedKeyChanged)
     }
+
+    func testPhase9ConnectivityErrorDistinguishesHttpErrorsFromTrueOffline() {
+        XCTAssertFalse(HomEaseAuthErrorMapper.isGenuineConnectivityError(HomEaseAPIError.httpError(500, "Database error")))
+        XCTAssertFalse(HomEaseAuthErrorMapper.isGenuineConnectivityError(HomEaseAPIError.httpError(404, "Not found")))
+        XCTAssertFalse(HomEaseAuthErrorMapper.isGenuineConnectivityError(HomEaseAPIError.validation("Invalid field")))
+        XCTAssertFalse(HomEaseAuthErrorMapper.isGenuineConnectivityError(HomEaseAPIError.invalidResponse))
+        XCTAssertTrue(HomEaseAuthErrorMapper.isGenuineConnectivityError(URLError(.notConnectedToInternet)))
+        XCTAssertTrue(HomEaseAuthErrorMapper.isGenuineConnectivityError(URLError(.timedOut)))
+        XCTAssertTrue(HomEaseAuthErrorMapper.isGenuineConnectivityError(URLError(.cannotFindHost)))
+    }
+
+    func testPhase9DraftAddressConfirmedAndProviderOnboardingParsing() {
+        let parsed = HomEaseConciergeService.shared.parseDraft([
+            "category_id": "ac_repair",
+            "full_address": "House 9, Banigala Road",
+            "city_area": "Islamabad - Banigala",
+            "lat": 33.7115,
+            "lng": 73.1510,
+            "address_confirmed": true
+        ])
+        XCTAssertEqual(parsed?.addressConfirmed, true)
+        XCTAssertEqual(parsed?.lat ?? 0, 33.7115, accuracy: 0.0001)
+
+        let provDraft = ProviderOnboardingDraft.fromDictionary([
+            "full_name": "Bilal Tariq",
+            "cnic_number": "61101-1234567-1",
+            "date_of_birth": "1992-05-14",
+            "city_area": "Islamabad - G-11",
+            "service_categories": ["electrical", "ac_repair"],
+            "years_of_experience": 6,
+            "service_radius_km": 15,
+            "payout_method": "JazzCash",
+            "payout_account_number": "03001234567",
+            "focused_card": "documents",
+            "has_profile_photo": true,
+            "has_cnic_front": true,
+            "has_cnic_back": false
+        ])
+        XCTAssertEqual(provDraft.fullName, "Bilal Tariq")
+        XCTAssertEqual(provDraft.serviceCategories, ["electrical", "ac_repair"])
+        XCTAssertEqual(provDraft.focusedCard, "documents")
+        XCTAssertTrue(provDraft.hasProfilePhoto)
+        XCTAssertFalse(provDraft.hasCnicBack)
+    }
 }

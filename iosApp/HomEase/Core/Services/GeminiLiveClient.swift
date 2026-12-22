@@ -5,11 +5,22 @@ struct GeminiLiveMarketplaceUpdate {
     let draft: ConciergeDraftPlan?
     let pendingConfirmation: ConciergeConfirmationCard?
     let requiresAddressModal: Bool
+    let addressModalMode: String?
+    let staleConfirmationsInvalidated: Bool
     let offers: [ConciergeOfferSnapshot]?
     let bookings: [ConciergeBookingSnapshot]?
     let aiEnabled: Bool?
     let actionsEnabled: Bool?
     let smartBookingEnabled: Bool?
+}
+
+struct GeminiLiveProviderOnboardingUpdate {
+    let conversationId: String?
+    let draft: ProviderOnboardingDraft?
+    let missingFields: [String]
+    let requestedDocumentTarget: String?
+    let requestedDocumentSourceHint: String?
+    let requestLocationPin: Bool
 }
 
 /// Bidirectional streaming Gemini Live (`gemini-live-1`) WebSocket client for iOS.
@@ -29,7 +40,9 @@ final class GeminiLiveClient: ObservableObject {
 
     var isAgoraCallActive: () -> Bool = { false }
     var isAppForeground: () -> Bool = { true }
+    var onboardingStateProvider: (() -> [String: Any])?
     var onMarketplaceUpdated: ((GeminiLiveMarketplaceUpdate) -> Void)?
+    var onProviderOnboardingUpdated: ((GeminiLiveProviderOnboardingUpdate) -> Void)?
     var onTurnCommitted: ((String, String) -> Void)?
     var onFallbackRequested: ((String) -> Void)?
 
@@ -51,6 +64,7 @@ final class GeminiLiveClient: ObservableObject {
     private var latestLat: Double?
     private var latestLng: Double?
     private var latestLanguage: String = "en"
+    private var activeAssistantRole: String = "customer"
     private var setupRequired = false
     private var liveSetupJSON: [String: Any]?
     private var hasPendingConfirmation = false
@@ -109,6 +123,7 @@ final class GeminiLiveClient: ObservableObject {
         }
 
         stopSession(keepError: false)
+        activeAssistantRole = "customer"
         activeAuthTokenProvider = authTokenProvider
         activeConversationId = conversationId
         latestCityArea = cityArea
@@ -173,6 +188,8 @@ final class GeminiLiveClient: ObservableObject {
                     draft: initialDraft,
                     pendingConfirmation: initialConfirm,
                     requiresAddressModal: false,
+                    addressModalMode: nil,
+                    staleConfirmationsInvalidated: false,
                     offers: nil,
                     bookings: initialBookings,
                     aiEnabled: json["ai_enabled"] as? Bool,
@@ -182,6 +199,107 @@ final class GeminiLiveClient: ObservableObject {
             )
 
             self.openWebSocket(url: wsUrl)
+        }
+    }
+
+    func startProviderOnboardingSession(
+        conversationId: String?,
+        seedDraft: [String: Any],
+        isResubmission: Bool,
+        rejectionReason: String?,
+        language: String,
+        authTokenProvider: @escaping () -> String?
+    ) {
+        if isAgoraCallActive() || !isAppForeground() {
+            state = .interrupted
+            liveError = "Finish your active call before starting voice onboarding."
+            return
+        }
+
+        stopSession(keepError: false)
+        activeAssistantRole = "provider_onboarding"
+        activeAuthTokenProvider = authTokenProvider
+        activeConversationId = conversationId
+        latestLanguage = language
+        fallbackModeActive = false
+        liveError = nil
+        liveUserTranscript = ""
+        liveAssistantTranscript = ""
+        state = .understanding
+
+        connectTask = Task { [weak self] in
+            guard let self else { return }
+            let granted = await self.audioEngine.requestMicrophonePermission()
+            guard granted else {
+                self.triggerFallback("Microphone permission is needed for voice onboarding. You can continue filling the cards below.")
+                return
+            }
+
+            guard let jwt = self.activeAuthTokenProvider?()?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !jwt.isEmpty, jwt != self.anonKey else {
+                self.triggerFallback("Please sign in with WhatsApp to start voice onboarding.")
+                return
+            }
+
+            var reqBody: [String: Any] = [
+                "mode": "create_session",
+                "assistant_role": "provider_onboarding",
+                "language": language,
+                "onboarding_draft": seedDraft,
+                "is_resubmission": isResubmission
+            ]
+            if let conversationId, !conversationId.isEmpty { reqBody["conversation_id"] = conversationId }
+            if let rejectionReason, !rejectionReason.isEmpty { reqBody["rejection_reason"] = rejectionReason }
+
+            guard let (code, json) = await self.postEdgeJSON(jwt: jwt, body: reqBody),
+                  (200...299).contains(code),
+                  json["success"] as? Bool == true,
+                  let wsUrlStr = json["ws_url"] as? String,
+                  let wsUrl = URL(string: wsUrlStr) else {
+                self.triggerFallback("Voice onboarding unavailable right now. Continue using the step-by-step form below.")
+                return
+            }
+
+            let convObj = json["conversation"] as? [String: Any]
+            let resolvedConvId = (convObj?["id"] as? String)?.isEmpty == false ? convObj?["id"] as? String : self.activeConversationId
+            self.activeConversationId = resolvedConvId
+            self.setupRequired = json["setup_required"] as? Bool ?? false
+            self.liveSetupJSON = json["live_setup"] as? [String: Any]
+
+            let parsedDraft = (json["onboarding_draft"] as? [String: Any]).map { ProviderOnboardingDraft.fromDictionary($0) }
+            let missing = json["missing_fields"] as? [String] ?? []
+            self.onProviderOnboardingUpdated?(
+                GeminiLiveProviderOnboardingUpdate(
+                    conversationId: resolvedConvId,
+                    draft: parsedDraft,
+                    missingFields: missing,
+                    requestedDocumentTarget: nil,
+                    requestedDocumentSourceHint: nil,
+                    requestLocationPin: false
+                )
+            )
+            self.openWebSocket(url: wsUrl)
+        }
+    }
+
+    func syncOnboardingState(
+        draft: [String: Any],
+        archive: Bool = false,
+        authToken: String?
+    ) async {
+        guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !jwt.isEmpty, jwt != anonKey else { return }
+        var body: [String: Any] = [
+            "mode": "sync_onboarding_state",
+            "assistant_role": "provider_onboarding",
+            "onboarding_draft": draft,
+            "archive": archive
+        ]
+        if let cid = activeConversationId, !cid.isEmpty { body["conversation_id"] = cid }
+        if let (code, json) = await postEdgeJSON(jwt: jwt, body: body),
+           (200...299).contains(code),
+           let cid = json["conversation_id"] as? String, !cid.isEmpty {
+            activeConversationId = cid
         }
     }
 
@@ -345,15 +463,22 @@ final class GeminiLiveClient: ObservableObject {
                 if let jwt, !jwt.isEmpty, jwt != self.anonKey, !toolName.isEmpty {
                     var body: [String: Any] = [
                         "mode": "execute_tool",
+                        "assistant_role": self.activeAssistantRole,
                         "tool_name": toolName,
                         "arguments": args,
                         "language": self.latestLanguage
                     ]
                     if let cid = self.activeConversationId, !cid.isEmpty { body["conversation_id"] = cid }
-                    if let c = self.latestCityArea, !c.isEmpty { body["city_area"] = c }
-                    if let f = self.latestFullAddress, !f.isEmpty { body["full_address"] = f }
-                    if let lat = self.latestLat, !lat.isNaN { body["lat"] = lat }
-                    if let lng = self.latestLng, !lng.isNaN { body["lng"] = lng }
+                    if self.activeAssistantRole == "provider_onboarding" {
+                        if let st = self.onboardingStateProvider?() {
+                            body["onboarding_state"] = st
+                        }
+                    } else {
+                        if let c = self.latestCityArea, !c.isEmpty { body["city_area"] = c }
+                        if let f = self.latestFullAddress, !f.isEmpty { body["full_address"] = f }
+                        if let lat = self.latestLat, !lat.isNaN { body["lat"] = lat }
+                        if let lng = self.latestLng, !lng.isNaN { body["lng"] = lng }
+                    }
 
                     if let (code, json) = await self.postEdgeJSON(jwt: jwt, body: body),
                        (200...299).contains(code),
@@ -361,27 +486,55 @@ final class GeminiLiveClient: ObservableObject {
                         responsePayload = (json["tool_response"] as? [String: Any]) ?? ["ok": true]
                         let cid = (json["conversation_id"] as? String)?.isEmpty == false ? json["conversation_id"] as? String : self.activeConversationId
                         self.activeConversationId = cid
-                        let draft = (json["draft"] as? [String: Any]).flatMap { self.conciergeService.parseDraft($0) }
-                        let confirm = (json["pending_confirmation"] as? [String: Any]).map { self.conciergeService.parseConfirmation($0) }
-                        self.hasPendingConfirmation = confirm != nil
-                        let needsAddr = (json["requires_address_modal"] as? Bool == true) ||
-                            ((responsePayload["missing"] as? String) == "full_address")
-                        let offers = (json["offers"] as? [[String: Any]]).map { self.conciergeService.parseLiveOffers($0) }
-                        let bookings = (json["bookings"] as? [[String: Any]]).map { self.conciergeService.parseLiveBookings($0) }
 
-                        self.onMarketplaceUpdated?(
-                            GeminiLiveMarketplaceUpdate(
-                                conversationId: cid,
-                                draft: draft,
-                                pendingConfirmation: confirm,
-                                requiresAddressModal: needsAddr,
-                                offers: offers,
-                                bookings: bookings,
-                                aiEnabled: nil,
-                                actionsEnabled: nil,
-                                smartBookingEnabled: nil
+                        if self.activeAssistantRole == "provider_onboarding" {
+                            let onboardingDraft = (json["onboarding_draft"] as? [String: Any]).map { ProviderOnboardingDraft.fromDictionary($0) }
+                            let missing = json["missing_fields"] as? [String] ?? []
+                            let docTarget = json["requested_document_target"] as? String
+                            let docHint = json["requested_document_source_hint"] as? String
+                            let pinReq = json["request_location_pin"] as? Bool ?? false
+                            self.onProviderOnboardingUpdated?(
+                                GeminiLiveProviderOnboardingUpdate(
+                                    conversationId: cid,
+                                    draft: onboardingDraft,
+                                    missingFields: missing,
+                                    requestedDocumentTarget: docTarget,
+                                    requestedDocumentSourceHint: docHint,
+                                    requestLocationPin: pinReq
+                                )
                             )
-                        )
+                        } else {
+                            let draft = (json["draft"] as? [String: Any]).flatMap { self.conciergeService.parseDraft($0) }
+                            if let draft {
+                                self.syncActiveLocationFromDraft(draft)
+                            }
+                            let confirm = (json["pending_confirmation"] as? [String: Any]).map { self.conciergeService.parseConfirmation($0) }
+                            self.hasPendingConfirmation = confirm != nil
+                            let modalMode = (json["address_modal_mode"] as? String) ?? (responsePayload["address_modal_mode"] as? String)
+                            let needsAddr = (json["requires_address_modal"] as? Bool == true) ||
+                                ((responsePayload["missing"] as? String) == "full_address") ||
+                                ((responsePayload["missing"] as? String) == "address_confirmation")
+                            let staleInvalidated = (json["stale_confirmations_invalidated"] as? Bool == true) ||
+                                (responsePayload["stale_confirmations_invalidated"] as? Bool == true)
+                            let offers = (json["offers"] as? [[String: Any]]).map { self.conciergeService.parseLiveOffers($0) }
+                            let bookings = (json["bookings"] as? [[String: Any]]).map { self.conciergeService.parseLiveBookings($0) }
+
+                            self.onMarketplaceUpdated?(
+                                GeminiLiveMarketplaceUpdate(
+                                    conversationId: cid,
+                                    draft: draft,
+                                    pendingConfirmation: confirm,
+                                    requiresAddressModal: needsAddr,
+                                    addressModalMode: modalMode,
+                                    staleConfirmationsInvalidated: staleInvalidated,
+                                    offers: offers,
+                                    bookings: bookings,
+                                    aiEnabled: nil,
+                                    actionsEnabled: nil,
+                                    smartBookingEnabled: nil
+                                )
+                            )
+                        }
                     } else {
                         responsePayload = ["error": "Unable to complete service lookup."]
                     }
@@ -411,6 +564,7 @@ final class GeminiLiveClient: ObservableObject {
                 jwt: jwt,
                 body: [
                     "mode": "log_turn",
+                    "assistant_role": self.activeAssistantRole,
                     "conversation_id": convId,
                     "user_text": userText,
                     "assistant_text": assistantText,
@@ -420,20 +574,29 @@ final class GeminiLiveClient: ObservableObject {
         }
     }
 
+    private func syncActiveLocationFromDraft(_ draft: ConciergeDraftPlan) {
+        if let f = draft.fullAddress, !f.isEmpty { latestFullAddress = f }
+        if let c = draft.cityArea, !c.isEmpty { latestCityArea = c }
+        latestLat = draft.lat
+        latestLng = draft.lng
+    }
+
     func saveDraftAddress(
         conversationId: String?,
         cityArea: String,
         fullAddress: String,
         lat: Double?,
         lng: Double?,
+        confirmExisting: Bool = false,
         authToken: String?
-    ) async -> ConciergeDraftPlan? {
+    ) async -> (draft: ConciergeDraftPlan?, pendingConfirmation: ConciergeConfirmationCard?, staleInvalidated: Bool)? {
         guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
               !jwt.isEmpty, jwt != anonKey else { return nil }
         var body: [String: Any] = [
             "mode": "set_draft_address",
-            "full_address": fullAddress
+            "confirm_existing": confirmExisting
         ]
+        if !fullAddress.isEmpty { body["full_address"] = fullAddress }
         if let conversationId, !conversationId.isEmpty { body["conversation_id"] = conversationId }
         if !cityArea.isEmpty { body["city_area"] = cityArea }
         if let lat, !lat.isNaN { body["lat"] = lat }
@@ -444,7 +607,14 @@ final class GeminiLiveClient: ObservableObject {
         if let cid = json["conversation_id"] as? String, !cid.isEmpty {
             activeConversationId = cid
         }
-        return (json["draft"] as? [String: Any]).flatMap { conciergeService.parseDraft($0) }
+        let parsedDraft = (json["draft"] as? [String: Any]).flatMap { conciergeService.parseDraft($0) }
+        if let parsedDraft {
+            syncActiveLocationFromDraft(parsedDraft)
+        }
+        let pendingConf = (json["pending_confirmation"] as? [String: Any]).map { conciergeService.parseConfirmation($0) }
+        self.hasPendingConfirmation = pendingConf != nil
+        let invalidated = json["stale_confirmations_invalidated"] as? Bool ?? false
+        return (parsedDraft, pendingConf, invalidated)
     }
 
     private func sendAudioChunk(_ pcmData: Data) {

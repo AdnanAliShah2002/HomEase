@@ -110,6 +110,14 @@ final class HomEaseViewModel: ObservableObject {
     @Published var conciergeLiveOffers: [ConciergeOfferSnapshot] = []
     @Published var conciergeLiveBookings: [ConciergeBookingSnapshot] = []
     @Published var conciergeRequiresAddressModal: Bool = false
+    @Published var conciergeAddressModalMode: String = "missing"
+    @Published var isGeocodingPopupAddress: Bool = false
+    @Published var providerOnboardingConversationId: String? = nil
+    @Published var providerOnboardingDraft: ProviderOnboardingDraft? = nil
+    @Published var providerOnboardingMissingFields: [String] = []
+    @Published var providerOnboardingRequestedDocTarget: String? = nil
+    @Published var providerOnboardingRequestedLocationPin: Bool = false
+    @Published var providerOnboardingTurns: [ConciergeMessage] = []
     let voiceController = HomEaseVoiceController()
     let geminiLiveClient = GeminiLiveClient()
     private var appIsForeground: Bool = true
@@ -262,11 +270,20 @@ final class HomEaseViewModel: ObservableObject {
                 self.defaults.set(cid, forKey: PrefKeys.conciergeConversationId)
             }
             if let draft = update.draft { self.conciergeDraft = draft }
-            self.conciergePendingConfirmation = update.pendingConfirmation
+            if update.staleConfirmationsInvalidated || update.pendingConfirmation == nil {
+                if update.staleConfirmationsInvalidated {
+                    self.conciergePendingConfirmation = nil
+                } else {
+                    self.conciergePendingConfirmation = update.pendingConfirmation
+                }
+            } else {
+                self.conciergePendingConfirmation = update.pendingConfirmation
+            }
             if update.requiresAddressModal {
+                self.conciergeAddressModalMode = update.addressModalMode ?? (self.hasSavedOrDraftAddress ? "confirm_saved" : "missing")
                 self.conciergeRequiresAddressModal = true
             }
-            if update.pendingConfirmation != nil {
+            if update.pendingConfirmation != nil && !update.staleConfirmationsInvalidated {
                 self.conciergeRequiresAddressModal = false
             }
             if let offers = update.offers { self.conciergeLiveOffers = offers }
@@ -276,11 +293,36 @@ final class HomEaseViewModel: ObservableObject {
         }
         geminiLiveClient.onTurnCommitted = { [weak self] userTxt, assistantTxt in
             guard let self else { return }
-            if !userTxt.isEmpty {
-                self.conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: userTxt))
+            if self.destination == .providerRegistration {
+                if !userTxt.isEmpty {
+                    self.providerOnboardingTurns.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: userTxt))
+                }
+                if !assistantTxt.isEmpty {
+                    self.providerOnboardingTurns.append(ConciergeMessage(id: UUID().uuidString, role: "assistant", content: assistantTxt))
+                }
+            } else {
+                if !userTxt.isEmpty {
+                    self.conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: userTxt))
+                }
+                if !assistantTxt.isEmpty {
+                    self.conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "assistant", content: assistantTxt))
+                }
             }
-            if !assistantTxt.isEmpty {
-                self.conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "assistant", content: assistantTxt))
+        }
+        geminiLiveClient.onProviderOnboardingUpdated = { [weak self] update in
+            guard let self else { return }
+            if let cid = update.conversationId, !cid.isEmpty {
+                self.providerOnboardingConversationId = cid
+            }
+            if let draft = update.draft {
+                self.providerOnboardingDraft = draft
+            }
+            self.providerOnboardingMissingFields = update.missingFields
+            if let doc = update.requestedDocumentTarget, !doc.isEmpty {
+                self.providerOnboardingRequestedDocTarget = doc
+            }
+            if update.requestLocationPin {
+                self.providerOnboardingRequestedLocationPin = true
             }
         }
         geminiLiveClient.onFallbackRequested = { [weak self] reason in
@@ -291,6 +333,18 @@ final class HomEaseViewModel: ObservableObject {
         geminiLiveClient.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &voiceCancellables)
+
+        ConnectivityMonitor.shared.onStatusChange = { [weak self] connected in
+            guard let self else { return }
+            Task { @MainActor in
+                if !connected {
+                    self.isOfflineBannerVisible = true
+                } else {
+                    self.isOfflineBannerVisible = false
+                    await self.retryConnection()
+                }
+            }
+        }
     }
 
     // MARK: - Bootstrap & Persistence
@@ -329,21 +383,30 @@ final class HomEaseViewModel: ObservableObject {
                 if let remoteTheme {
                     self.activeTheme = remoteTheme
                 }
-                self.isOfflineBannerVisible = false
+                self.isOfflineBannerVisible = !ConnectivityMonitor.shared.isConnected
                 self.startupState = .ready
                 await self.routeAfterStartup(allowRemoteHydration: true)
 
-            case .failure:
-                self.isOfflineBannerVisible = true
-                if (client.getSession() != nil && currentUser != nil) || defaults.bool(forKey: PrefKeys.onboardingDone) {
+            case .failure(let err):
+                let genuineOffline = HomEaseAuthErrorMapper.isGenuineConnectivityError(err) || !ConnectivityMonitor.shared.isConnected
+                if !genuineOffline {
+                    // Individual backend endpoint error (HTTP 4xx/5xx/decode) while network is online:
+                    // never show a false "Offline or unreachable" banner or block startup.
+                    self.isOfflineBannerVisible = false
                     self.startupState = .ready
-                    await self.routeAfterStartup(allowRemoteHydration: false)
+                    await self.routeAfterStartup(allowRemoteHydration: true)
                 } else {
-                    self.startupState = .offline(Strings.copy(
-                        en: "Unable to connect to HomEase. Check your internet connection and tap Retry.",
-                        ur: "ہوم ایز سے رابطہ نہیں ہو سکا۔ انٹرنیٹ چیک کریں اور دوبارہ کوشش کریں۔",
-                        self.language
-                    ))
+                    self.isOfflineBannerVisible = true
+                    if (client.getSession() != nil && currentUser != nil) || defaults.bool(forKey: PrefKeys.onboardingDone) {
+                        self.startupState = .ready
+                        await self.routeAfterStartup(allowRemoteHydration: false)
+                    } else {
+                        self.startupState = .offline(Strings.copy(
+                            en: "Unable to connect to HomEase. Check your internet connection and tap Retry.",
+                            ur: "ہوم ایز سے رابطہ نہیں ہو سکا۔ انٹرنیٹ چیک کریں اور دوبارہ کوشش کریں۔",
+                            self.language
+                        ))
+                    }
                 }
             }
         }
@@ -394,11 +457,12 @@ final class HomEaseViewModel: ObservableObject {
             await refreshAllData()
         } else {
             let res = await client.fetchActiveThemeStatus()
-            if case .success(let remoteTheme) = res {
+            switch res {
+            case .success(let remoteTheme):
                 if let remoteTheme { self.activeTheme = remoteTheme }
-                self.isOfflineBannerVisible = false
-            } else {
-                self.isOfflineBannerVisible = true
+                self.isOfflineBannerVisible = !ConnectivityMonitor.shared.isConnected
+            case .failure(let err):
+                self.isOfflineBannerVisible = HomEaseAuthErrorMapper.isGenuineConnectivityError(err) || !ConnectivityMonitor.shared.isConnected
             }
         }
     }
@@ -820,7 +884,13 @@ final class HomEaseViewModel: ObservableObject {
         )
     }
 
+    private var hasSavedOrDraftAddress: Bool {
+        let draftAddr = conciergeDraft?.fullAddress?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !draftAddr.isEmpty || !(bestCustomerAddress() ?? "").isEmpty
+    }
+
     func openConciergeAddressModal() {
+        conciergeAddressModalMode = hasSavedOrDraftAddress ? "confirm_saved" : "missing"
         conciergeRequiresAddressModal = true
     }
 
@@ -828,41 +898,139 @@ final class HomEaseViewModel: ObservableObject {
         conciergeRequiresAddressModal = false
     }
 
-    func saveConciergePopupAddress(cityArea: String, fullAddress: String) {
-        let cleanAddr = String(fullAddress.trimmingCharacters(in: .whitespacesAndNewlines).prefix(220))
-        let cleanArea = String(cityArea.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-        guard cleanAddr.count >= 4 else { return }
+    func confirmCurrentConciergeLocation() {
+        let draftArea = conciergeDraft?.cityArea?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let area = !draftArea.isEmpty ? draftArea : (currentUser?.cityArea.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        let draftAddr = conciergeDraft?.fullAddress?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let addr = !draftAddr.isEmpty ? draftAddr : (bestCustomerAddress() ?? "")
+        guard addr.count >= 4 else {
+            conciergeAddressModalMode = "missing"
+            return
+        }
+        let lat = conciergeDraft?.lat ?? currentUser?.lat
+        let lng = conciergeDraft?.lng ?? currentUser?.lng
         conciergeRequiresAddressModal = false
 
-        addSavedAddress(cleanAddr)
-        if var profile = currentUser {
-            profile.homeAddress = cleanAddr
-            if !cleanArea.isEmpty { profile.cityArea = cleanArea }
-            currentUser = profile
-            cacheProfile(profile)
-            Task { try? await client.upsertUser(profile) }
-        }
-
         Task {
-            if let updated = await geminiLiveClient.saveDraftAddress(
+            if let res = await geminiLiveClient.saveDraftAddress(
                 conversationId: conciergeConversationId,
-                cityArea: cleanArea,
-                fullAddress: cleanAddr,
-                lat: currentUser?.lat,
-                lng: currentUser?.lng,
+                cityArea: area,
+                fullAddress: addr,
+                lat: lat,
+                lng: lng,
+                confirmExisting: true,
                 authToken: client.getSession()?.accessToken
             ) {
-                conciergeDraft = updated
+                if let updated = res.draft { conciergeDraft = updated }
+                if res.staleInvalidated { conciergePendingConfirmation = nil }
             } else {
                 var d = conciergeDraft ?? ConciergeDraftPlan()
-                d.fullAddress = cleanAddr
-                if !cleanArea.isEmpty { d.cityArea = cleanArea }
+                d.fullAddress = addr
+                if !area.isEmpty { d.cityArea = area }
+                d.lat = lat
+                d.lng = lng
+                d.addressConfirmed = true
                 conciergeDraft = d
             }
 
-            let prompt = cleanArea.isEmpty
-                ? "My service address is \(cleanAddr). Please prepare my booking confirmation now."
-                : "My service address is \(cleanAddr) in \(cleanArea). Please prepare my booking confirmation now."
+            let prompt = area.isEmpty
+                ? "I confirm using \(addr) for this request. Please prepare my booking confirmation now."
+                : "I confirm using \(addr) in \(area) for this request. Please prepare my booking confirmation now."
+            if geminiLiveClient.isSessionConnected {
+                geminiLiveClient.sendLiveTextTurn(prompt)
+            } else {
+                sendConciergeMessage(prompt, fromVoice: false)
+            }
+        }
+    }
+
+    func saveConciergePopupAddress(
+        cityArea: String,
+        fullAddress: String,
+        lat: Double? = nil,
+        lng: Double? = nil,
+        saveAsDefault: Bool = false
+    ) {
+        let cleanAddr = String(fullAddress.trimmingCharacters(in: .whitespacesAndNewlines).prefix(220))
+        let cleanArea = String(cityArea.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        guard cleanAddr.count >= 4 else { return }
+
+        // Check whether location text actually changed vs old draft; invalidate stale confirmations immediately
+        let prevAddr = conciergeDraft?.fullAddress?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let locationChanged = prevAddr.caseInsensitiveCompare(cleanAddr) != .orderedSame || lat != conciergeDraft?.lat || lng != conciergeDraft?.lng
+        if locationChanged {
+            conciergePendingConfirmation = nil
+        }
+
+        Task {
+            isGeocodingPopupAddress = true
+            var resolvedLat = lat
+            var resolvedLng = lng
+            var finalArea = cleanArea
+
+            if resolvedLat == nil || resolvedLng == nil {
+                let query = finalArea.isEmpty ? cleanAddr : "\(cleanAddr), \(finalArea)"
+                if let match = (await GeoapifyService.searchAutocomplete(
+                    query: query,
+                    proximityLat: currentUser?.lat ?? 33.6844,
+                    proximityLng: currentUser?.lng ?? 73.0479,
+                    limit: 1
+                )).first {
+                    resolvedLat = match.lat
+                    resolvedLng = match.lng
+                    if finalArea.isEmpty, !match.city.isEmpty {
+                        finalArea = match.suburb.isEmpty ? match.city : "\(match.city) - \(match.suburb)"
+                    }
+                } else {
+                    // Never reuse mismatched GPS coords from a prior neighborhood
+                    resolvedLat = nil
+                    resolvedLng = nil
+                }
+            }
+            isGeocodingPopupAddress = false
+            conciergeRequiresAddressModal = false
+
+            // Only update the customer's default profile address if they explicitly granted permission!
+            if saveAsDefault, var profile = currentUser {
+                var saved = profile.savedAddresses.filter { $0.caseInsensitiveCompare(cleanAddr) != .orderedSame }
+                saved.insert(cleanAddr, at: 0)
+                profile.savedAddresses = Array(saved.prefix(6))
+                profile.homeAddress = cleanAddr
+                if !finalArea.isEmpty { profile.cityArea = finalArea }
+                if let resolvedLat, let resolvedLng {
+                    profile.lat = resolvedLat
+                    profile.lng = resolvedLng
+                }
+                currentUser = profile
+                cacheProfile(profile)
+                Task { try? await client.upsertUser(profile) }
+            }
+
+            if let res = await geminiLiveClient.saveDraftAddress(
+                conversationId: conciergeConversationId,
+                cityArea: finalArea,
+                fullAddress: cleanAddr,
+                lat: resolvedLat,
+                lng: resolvedLng,
+                confirmExisting: false,
+                authToken: client.getSession()?.accessToken
+            ) {
+                if let updated = res.draft { conciergeDraft = updated }
+                if res.staleInvalidated { conciergePendingConfirmation = nil }
+            } else {
+                var d = conciergeDraft ?? ConciergeDraftPlan()
+                d.fullAddress = cleanAddr
+                if !finalArea.isEmpty { d.cityArea = finalArea }
+                d.lat = resolvedLat
+                d.lng = resolvedLng
+                d.addressConfirmed = true
+                conciergeDraft = d
+            }
+
+            let coordNote = (resolvedLat != nil && resolvedLng != nil) ? " (with matching GPS coordinates pinned)" : ""
+            let prompt = finalArea.isEmpty
+                ? "My updated service address for this request is \(cleanAddr)\(coordNote). Please prepare a fresh booking confirmation now."
+                : "My updated service address for this request is \(cleanAddr) in \(finalArea)\(coordNote). Please prepare a fresh booking confirmation now."
             if geminiLiveClient.isSessionConnected {
                 geminiLiveClient.sendLiveTextTurn(prompt)
             } else {
@@ -1346,6 +1514,43 @@ final class HomEaseViewModel: ObservableObject {
         }
     }
 
+    func startProviderOnboardingVoiceSession(seedDraft: [String: Any], isResubmission: Bool) {
+        guard client.isAuthenticated else { return }
+        voiceController.stopAll()
+        geminiLiveClient.onboardingStateProvider = { [weak self] in
+            guard let d = self?.providerOnboardingDraft else { return [:] }
+            return [
+                "has_profile_photo": d.hasProfilePhoto,
+                "has_cnic_front": d.hasCnicFront,
+                "has_cnic_back": d.hasCnicBack,
+                "has_business_photo": d.hasBusinessPhoto
+            ]
+        }
+        geminiLiveClient.startProviderOnboardingSession(
+            conversationId: providerOnboardingConversationId,
+            seedDraft: seedDraft,
+            isResubmission: isResubmission,
+            rejectionReason: providerRejectionReason ?? currentUser?.rejectionReason,
+            language: language.rawValue,
+            authTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+        )
+    }
+
+    func syncProviderOnboardingDraftPatch(_ patch: [String: Any], archive: Bool = false) {
+        Task {
+            await geminiLiveClient.syncOnboardingState(
+                draft: patch,
+                archive: archive,
+                authToken: client.getSession()?.accessToken
+            )
+        }
+    }
+
+    func clearProviderOnboardingRequestedTriggers() {
+        providerOnboardingRequestedDocTarget = nil
+        providerOnboardingRequestedLocationPin = false
+    }
+
     func beginProviderResubmission() {
         isProviderResubmission = true
         destination = .providerRegistration
@@ -1376,6 +1581,12 @@ final class HomEaseViewModel: ObservableObject {
                     businessPhotoData: businessPhotoData
                 )
             }
+            geminiLiveClient.stopSession()
+            await geminiLiveClient.syncOnboardingState(
+                draft: ["focused_card": "review"],
+                archive: true,
+                authToken: client.getSession()?.accessToken
+            )
             var updated = profile
             updated.role = .provider
             updated.status = .pending
@@ -1383,6 +1594,9 @@ final class HomEaseViewModel: ObservableObject {
             updated.rejectionReason = nil
             self.isProviderResubmission = false
             self.providerRejectionReason = nil
+            self.providerOnboardingConversationId = nil
+            self.providerOnboardingDraft = nil
+            self.providerOnboardingTurns = []
             self.currentUser = updated
             self.activeRole = .provider
             cacheProfile(updated)
@@ -2393,8 +2607,11 @@ final class HomEaseViewModel: ObservableObject {
         } catch {
             if case HomEaseAPIError.sessionExpired = error {
                 // Handled by refresh coordinator
-            } else {
+            } else if HomEaseAuthErrorMapper.isGenuineConnectivityError(error) || !ConnectivityMonitor.shared.isConnected {
                 self.isOfflineBannerVisible = true
+            } else {
+                // Server/request error while connectivity is healthy: never display misleading offline banner
+                self.isOfflineBannerVisible = false
             }
         }
     }

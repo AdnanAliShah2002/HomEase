@@ -359,7 +359,7 @@ struct OfflineStatusBanner: View {
             Image(systemName: "wifi.slash")
                 .font(.system(size: 13, weight: .semibold))
             Text(Strings.copy(
-                en: "Offline or unreachable — showing your latest saved records.",
+                en: "No internet connection — showing your latest saved records.",
                 ur: "انٹرنیٹ دستیاب نہیں — محفوظ شدہ ریکارڈ دکھایا جا رہا ہے۔",
                 language
             ))
