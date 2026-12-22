@@ -154,6 +154,7 @@ class MainActivity : ComponentActivity() {
             val geminiLiveFallbackActive by viewModel.geminiLiveFallbackActive.collectAsStateWithLifecycle()
             val conciergeLiveOffers by viewModel.conciergeLiveOffers.collectAsStateWithLifecycle()
             val conciergeLiveBookings by viewModel.conciergeLiveBookings.collectAsStateWithLifecycle()
+            val conciergeRequiresAddressModal by viewModel.conciergeRequiresAddressModal.collectAsStateWithLifecycle()
             val isProviderCopilotOpen by viewModel.isProviderCopilotOpen.collectAsStateWithLifecycle()
             val providerCopilotMessages by viewModel.providerCopilotMessages.collectAsStateWithLifecycle()
             val providerCopilotPendingConfirmation by viewModel.providerCopilotPendingConfirmation.collectAsStateWithLifecycle()
@@ -570,6 +571,13 @@ class MainActivity : ComponentActivity() {
                             liveOffers = conciergeLiveOffers,
                             liveBookings = conciergeLiveBookings,
                             liveFallbackActive = geminiLiveFallbackActive,
+                            requiresAddressModal = conciergeRequiresAddressModal,
+                            savedAddresses = currentUser?.savedAddressesCsv?.split("|")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty(),
+                            defaultCityArea = conciergeDraft?.cityArea ?: currentUser?.cityArea.orEmpty(),
+                            defaultFullAddress = conciergeDraft?.fullAddress ?: currentUser?.homeAddress.orEmpty(),
+                            onRequestAddressModal = { viewModel.openConciergeAddressModal() },
+                            onDismissAddressModal = { viewModel.dismissConciergeAddressModal() },
+                            onSavePopupAddress = { area, addr -> viewModel.saveConciergePopupAddress(area, addr) },
                             onStartVoiceListening = { autoSend -> viewModel.onStartVoiceListening(autoSend) },
                             onStopVoiceListening = { viewModel.onStopVoiceListening() },
                             onVoiceLanguageSelected = { mode -> viewModel.onVoiceLanguageSelected(mode) },

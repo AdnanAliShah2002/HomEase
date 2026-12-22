@@ -7,14 +7,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +56,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Refresh
@@ -78,6 +87,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -153,6 +163,13 @@ fun ConciergeSheet(
     liveOffers: List<ConciergeOfferSnapshot> = emptyList(),
     liveBookings: List<ConciergeBookingSnapshot> = emptyList(),
     liveFallbackActive: Boolean = false,
+    requiresAddressModal: Boolean = false,
+    savedAddresses: List<String> = emptyList(),
+    defaultCityArea: String = "",
+    defaultFullAddress: String = "",
+    onRequestAddressModal: () -> Unit = {},
+    onDismissAddressModal: () -> Unit = {},
+    onSavePopupAddress: (area: String, address: String) -> Unit = { _, _ -> },
     onStartVoiceListening: (Boolean) -> Unit = {},
     onStopVoiceListening: () -> Unit = {},
     onVoiceLanguageSelected: (VoiceLanguageMode) -> Unit = {},
@@ -176,6 +193,9 @@ fun ConciergeSheet(
     var input by remember { mutableStateOf("") }
     var reviewBeforeSending by remember { mutableStateOf(false) }
     var keyboardExpanded by remember { mutableStateOf(false) }
+    var confirmMinimized by remember(pendingConfirmation?.id) { mutableStateOf(false) }
+    var modalArea by remember(defaultCityArea, requiresAddressModal) { mutableStateOf(defaultCityArea.ifBlank { "Islamabad" }) }
+    var modalAddress by remember(defaultFullAddress, requiresAddressModal) { mutableStateOf(defaultFullAddress) }
     val listState = rememberLazyListState()
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -215,7 +235,8 @@ fun ConciergeSheet(
             .testTag("concierge_sheet"),
         color = ConciergePaper
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
             // =================================================================
             // IMMERSIVE DEEP FOREST GREEN + EMERALD VOICE HERO STAGE
             // =================================================================
@@ -514,6 +535,7 @@ fun ConciergeSheet(
                             hasPendingConfirmation = pendingConfirmation != null && pendingConfirmation.status == "pending",
                             activeBooking = liveBookings.firstOrNull { !it.status.equals("cancelled", true) },
                             language = language,
+                            onTapAddress = onRequestAddressModal,
                             onEditPlan = { onOpenDraftInVisitPlan(activeDraft) }
                         )
                     }
@@ -571,9 +593,7 @@ fun ConciergeSheet(
                     }
                 }
 
-                if (voiceEditableTranscript.isNotBlank() &&
-                    (voiceState == VoiceInteractionState.TRANSCRIBING || reviewBeforeSending)
-                ) {
+                if (voiceEditableTranscript.isNotBlank()) {
                     item(key = "editable_transcript") {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -641,23 +661,34 @@ fun ConciergeSheet(
             }
 
             // =================================================================
-            // STICKY LEVEL-3 CONFIRMATION CARD (ALWAYS VISIBLE WITHOUT SCROLLING)
+            // MINIMIZED CONFIRMATION RESTORE PILL (WHEN USER MINIMIZED MODAL)
             // =================================================================
-            if (pendingConfirmation != null && pendingConfirmation.status == "pending") {
-                Box(
+            if (pendingConfirmation != null && pendingConfirmation.status == "pending" && confirmMinimized) {
+                Surface(
+                    onClick = { confirmMinimized = false },
+                    color = ConciergePine,
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ConciergePaper)
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    ConciergeConfirmationActionCard(
-                        card = pendingConfirmation,
-                        isConfirming = isConfirming,
-                        actionsEnabled = actionsEnabled,
-                        language = language,
-                        onConfirm = { onConfirmAction(pendingConfirmation) },
-                        onEditDraft = activeDraft?.let { { onOpenDraftInVisitPlan(it) } }
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.VerifiedUser, null, tint = ConciergeEmeraldBright, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = copy("Action Ready · Tap to Confirm", "تصدیق کے لیے یہاں دبائیں"),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        pendingConfirmation.primaryAmountRs?.let { amt ->
+                            Text("Rs $amt", color = ConciergeEmeraldSoft, fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                        }
+                    }
                 }
             }
 
@@ -764,6 +795,179 @@ fun ConciergeSheet(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            } // end inner Column
+
+            // =================================================================
+            // ANIMATED SPRING POP-UP MODAL: ADDRESS ENTRY
+            // =================================================================
+            AnimatedVisibility(
+                visible = requiresAddressModal,
+                modifier = Modifier.fillMaxSize(),
+                enter = fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+                ),
+                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ConciergePineDark.copy(alpha = 0.52f))
+                        .pointerInput(Unit) { detectTapGestures { onDismissAddressModal() } }
+                        .padding(20.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = ConciergeCard,
+                        border = BorderStroke(1.dp, ConciergeEmerald.copy(alpha = 0.45f)),
+                        shadowElevation = 18.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .testTag("concierge_address_modal")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(shape = CircleShape, color = ConciergeEmeraldSoft, modifier = Modifier.size(36.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.LocationOn, null, tint = ConciergeEmeraldDeep, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = copy("Confirm Service Address", "سروس کا پتہ درج کریں"),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = ConciergeInk
+                                    )
+                                    Text(
+                                        text = copy("Needed so nearby specialists can quote & arrive accurately", "تاکہ قریبی ماہر درست مقام پر پہنچ سکیں"),
+                                        fontSize = 12.sp,
+                                        color = ConciergeQuiet
+                                    )
+                                }
+                                IconButton(onClick = onDismissAddressModal) {
+                                    Icon(Icons.Default.Close, copy("Close", "بند"), tint = ConciergeQuiet)
+                                }
+                            }
+
+                            if (savedAddresses.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    savedAddresses.take(2).forEach { addr ->
+                                        FilterChip(
+                                            selected = modalAddress.equals(addr, ignoreCase = true),
+                                            onClick = { modalAddress = addr },
+                                            label = { Text(addr, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.5.sp) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = ConciergeEmeraldSoft,
+                                                selectedLabelColor = ConciergeEmeraldDeep
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = modalArea,
+                                onValueChange = { modalArea = it },
+                                label = { Text(copy("City / Area / Sector", "علاقہ / سیکٹر")) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = modalAddress,
+                                onValueChange = { modalAddress = it },
+                                label = { Text(copy("House, Street & Landmark", "مکان نمبر، گلی اور قریبی نشان")) },
+                                maxLines = 2,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("concierge_modal_address_input")
+                            )
+
+                            Button(
+                                onClick = {
+                                    if (modalAddress.trim().length >= 4) {
+                                        onSavePopupAddress(modalArea.trim(), modalAddress.trim())
+                                    }
+                                },
+                                enabled = modalAddress.trim().length >= 4,
+                                colors = ButtonDefaults.buttonColors(containerColor = ConciergePine),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("concierge_save_address_btn")
+                            ) {
+                                Text(copy("Save Address & Continue", "پتہ محفوظ کریں اور آگے بڑھیں"), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // ANIMATED SPRING POP-UP MODAL: LEVEL-3 ACTION CONFIRMATION
+            // =================================================================
+            AnimatedVisibility(
+                visible = pendingConfirmation != null && pendingConfirmation.status == "pending" && !confirmMinimized,
+                modifier = Modifier.fillMaxSize(),
+                enter = fadeIn(tween(220)) + scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+                ),
+                exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.92f)
+            ) {
+                if (pendingConfirmation != null && pendingConfirmation.status == "pending") {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(ConciergePineDark.copy(alpha = 0.54f))
+                            .pointerInput(Unit) { detectTapGestures { confirmMinimized = true } }
+                            .padding(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(Unit) { detectTapGestures { } },
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Surface(
+                                onClick = { confirmMinimized = true },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.18f)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = copy("Minimize", "چھپائیں"),
+                                    tint = Color.White,
+                                    modifier = Modifier.padding(8.dp).size(18.dp)
+                                )
+                            }
+                            ConciergeConfirmationActionCard(
+                                card = pendingConfirmation,
+                                isConfirming = isConfirming,
+                                actionsEnabled = actionsEnabled,
+                                language = language,
+                                onConfirm = { onConfirmAction(pendingConfirmation) },
+                                onEditDraft = activeDraft?.let { { onOpenDraftInVisitPlan(it) } }
+                            )
                         }
                     }
                 }
@@ -941,6 +1145,7 @@ private fun EvolvingServiceCaseCard(
     hasPendingConfirmation: Boolean = false,
     activeBooking: ConciergeBookingSnapshot? = null,
     language: AppLanguage,
+    onTapAddress: () -> Unit = {},
     onEditPlan: () -> Unit
 ) {
     val ur = language == AppLanguage.URDU
@@ -1031,6 +1236,36 @@ private fun EvolvingServiceCaseCard(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
+                }
+            }
+
+            Surface(
+                onClick = onTapAddress,
+                shape = RoundedCornerShape(10.dp),
+                color = if (draft.fullAddress.isNullOrBlank()) CedarAmberContainer else ConciergeTint,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.LocationOn,
+                        null,
+                        tint = if (draft.fullAddress.isNullOrBlank()) MadderClay else ConciergeEmeraldDeep,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = draft.fullAddress?.takeIf { it.isNotBlank() }
+                            ?: if (ur) "پتہ شامل کرنے کے لیے یہاں دبائیں" else "Tap to add street address",
+                        fontSize = 12.sp,
+                        fontWeight = if (draft.fullAddress.isNullOrBlank()) FontWeight.SemiBold else FontWeight.Medium,
+                        color = ConciergeInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 

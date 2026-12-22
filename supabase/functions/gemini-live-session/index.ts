@@ -388,6 +388,8 @@ const GEMINI_FUNCTION_DECLARATIONS = [
         schedule_flexibility: { type: "STRING", description: "strict, same_day, or flexible" },
         urgency: { type: "STRING", description: "urgent, standard, or flexible" },
         explicit_budget_rs: { type: "INTEGER", description: "Customer budget in PKR (200 to 500000)" },
+        city_area: { type: "STRING", description: "City and neighborhood/sector e.g. Islamabad - Banigala or Lahore - Gulberg" },
+        full_address: { type: "STRING", description: "Street/house service address if stated by customer" },
         hazard_category: { type: "STRING", description: "none, electrical_arcing_or_shock, gas_or_burning_smell, or active_water_flooding" },
         related_prior_job_id: { type: "STRING" },
         use_prior_context: { type: "BOOLEAN" },
@@ -510,10 +512,10 @@ VOICE & LANGUAGE RULES (CRITICAL):
 2. SCRIPT RULE: Whenever writing or transcribing Urdu words, you MUST use Pakistani Urdu Perso-Arabic script (اردو). NEVER output Hindi Devanagari script under any circumstance.
 3. Keep spoken responses concise, warm, and conversational (1-3 short sentences). Never read UUID strings or Markdown formatting aloud.
 4. Distinguish between informational questions and service requests — do not push every greeting into creating a booking.
-5. Call update_service_draft as the customer reveals or edits their issue, vertical, household appliance, schedule, or PKR budget so the live Service Case Card on screen updates immediately. Preserve already captured facts unless switching topics (use reset_draft=true only then).
+5. Call update_service_draft as the customer reveals or edits their issue, vertical, household appliance, schedule, PKR budget, or street address (city_area / full_address) so the live Service Case Card on screen updates immediately. Preserve already captured facts unless switching topics (use reset_draft=true only then).
 6. For Home Memory matches in [HOME_MEMORY], check whether it is that previously serviced appliance before binding related_prior_job_id.
 7. Never invent prices, ratings, technician availability, ETAs, or booking outcomes. Always ground responses in tool results.
-8. When calling any prepare_* tool, clearly read back the exact key details (service, date/time, price/budget, or technician name) and ask the customer to tap the visual Confirm button on screen. Never claim a booking, offer acceptance, quote approval, or cancellation succeeded before they confirm.
+8. When calling prepare_booking_submission or prepare_smart_booking_policy and full_address is missing, an animated address pop-up modal will automatically appear for the customer — briefly ask them to enter or speak their street address so you can save it and prepare their confirmation. Once any prepare_* tool returns confirmation_created=true, an animated confirmation pop-up appears right in front of them; read back the exact key details calmly and ask them to tap Confirm & Proceed on the pop-up.
 9. Safety hazards (sparking, gas smell, active flooding): give calm 1122/safety guidance cleanly and set hazard_category in update_service_draft; HomEase is not an emergency responder.
 
 [ACTIVE_CATALOG]: ${JSON.stringify(params.activeCats)}
@@ -993,6 +995,7 @@ serve(async (req) => {
 
       let resultObj: Record<string, unknown> = {}
       let pendingConfirmation: Record<string, unknown> | null = ctx.pendingConfirmation
+      let requiresAddressModal = false
       const structuredCards: Record<string, unknown> = {}
 
       if (toolName === "get_service_catalog") {
@@ -1208,6 +1211,12 @@ serve(async (req) => {
             toolArgs.explicit_budget_rs >= 200 && toolArgs.explicit_budget_rs <= 500000) {
           draft.explicit_budget_rs = Math.round(toolArgs.explicit_budget_rs)
         }
+        if (typeof toolArgs.city_area === "string" && toolArgs.city_area.trim()) {
+          draft.city_area = sanitizeUntrustedText(toolArgs.city_area, 80)
+        }
+        if (typeof toolArgs.full_address === "string" && toolArgs.full_address.trim()) {
+          draft.full_address = sanitizeUntrustedText(toolArgs.full_address, 220)
+        }
         if (typeof toolArgs.hazard_category === "string" && ALLOWED_HAZARDS.has(toolArgs.hazard_category)) {
           draft.hazard_category = toolArgs.hazard_category
           draft.is_safety_sensitive = toolArgs.hazard_category !== "none"
@@ -1235,10 +1244,12 @@ serve(async (req) => {
         } else if (!draft.specific_problem && !draft.service_note) {
           resultObj = { ready: false, missing: "specific_problem" }
         } else if (!draft.full_address) {
+          requiresAddressModal = true
           resultObj = {
             ready: false,
             missing: "full_address",
-            message: "Ask the customer to tap Edit Address on the live Service Case Card before confirming.",
+            requires_address_modal: true,
+            message: "Address pop-up shown to customer. Ask them to confirm their street address on the pop-up or say it aloud.",
           }
         } else {
           const catRow = ctx.activeCats.find((c) => c.category_id === draft.category_id)
@@ -1446,7 +1457,8 @@ serve(async (req) => {
           } else if (!draft.category_id || !ALLOWED_VERTICALS.has(draft.category_id)) {
             resultObj = { ready: false, missing: "category_id" }
           } else if (!draft.full_address) {
-            resultObj = { ready: false, missing: "full_address" }
+            requiresAddressModal = true
+            resultObj = { ready: false, missing: "full_address", requires_address_modal: true }
           } else {
             const catRow = ctx.activeCats.find((c) => c.category_id === draft.category_id)
             draft.explicit_budget_rs = maxPrice
@@ -1550,11 +1562,44 @@ serve(async (req) => {
         tool_response: resultObj,
         draft,
         pending_confirmation: pendingConfirmation,
+        requires_address_modal: requiresAddressModal,
         offers: (structuredCards.offers as Record<string, unknown> | undefined)?.items ?? null,
         bookings: structuredCards.bookings ?? null,
         home_memory: structuredCards.home_memory ?? null,
         categories: structuredCards.categories ?? null,
         navigation: structuredCards.navigation ?? null,
+      })
+    }
+
+    // =========================================================================
+    // MODE 2.5: set_draft_address -> Persist user-entered address from pop-up modal
+    // =========================================================================
+    if (mode === "set_draft_address") {
+      const convId = typeof body.conversation_id === "string" ? body.conversation_id.trim() : null
+      const fullAddr = sanitizeUntrustedText(body.full_address, 220)
+      const area = sanitizeUntrustedText(body.city_area, 80)
+      if (!fullAddr || fullAddr.length < 4) {
+        return jsonResp({ success: false, error: "Please enter a valid street or house address." }, 400)
+      }
+      const ctx = await loadCustomerContext(convId)
+      const draft: DraftPlan = (ctx.conversation.active_draft && typeof ctx.conversation.active_draft === "object")
+        ? { ...(ctx.conversation.active_draft as Record<string, unknown>) }
+        : {}
+      draft.full_address = fullAddr
+      if (area) draft.city_area = area
+      if (typeof body.lat === "number" && Number.isFinite(body.lat)) draft.lat = body.lat
+      if (typeof body.lng === "number" && Number.isFinite(body.lng)) draft.lng = body.lng
+
+      await supabaseUser
+        .from("ai_conversations")
+        .update({ active_draft: draft, updated_at: new Date().toISOString() })
+        .eq("id", ctx.conversation.id)
+        .eq("customer_id", callerId)
+
+      return jsonResp({
+        success: true,
+        conversation_id: ctx.conversation.id,
+        draft,
       })
     }
 

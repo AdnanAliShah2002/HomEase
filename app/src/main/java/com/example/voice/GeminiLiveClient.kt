@@ -38,6 +38,7 @@ data class GeminiLiveMarketplaceUpdate(
     val conversationId: String? = null,
     val draft: ConciergeDraftPlan? = null,
     val pendingConfirmation: ConciergeConfirmationCard? = null,
+    val requiresAddressModal: Boolean = false,
     val offers: List<ConciergeOfferSnapshot>? = null,
     val bookings: List<ConciergeBookingSnapshot>? = null,
     val aiEnabled: Boolean? = null,
@@ -423,6 +424,8 @@ class GeminiLiveClient(
                         val draft = json.optJSONObject("draft")?.let { conciergeService.parseDraft(it) }
                         val confirm = json.optJSONObject("pending_confirmation")?.let { conciergeService.parseConfirmation(it) }
                         hasPendingConfirmation = confirm != null
+                        val needsAddr = json.optBoolean("requires_address_modal", false) ||
+                            (responsePayload.optString("missing", "") == "full_address")
                         val offers = json.optJSONArray("offers")?.let { conciergeService.parseOfferList(it) }
                         val bookings = json.optJSONArray("bookings")?.let { conciergeService.parseBookingList(it) }
 
@@ -432,6 +435,7 @@ class GeminiLiveClient(
                                     conversationId = convId,
                                     draft = draft,
                                     pendingConfirmation = confirm,
+                                    requiresAddressModal = needsAddr,
                                     offers = offers,
                                     bookings = bookings
                                 )
@@ -474,6 +478,31 @@ class GeminiLiveClient(
             }
             postEdgeJson(jwt, req)
         }
+    }
+
+    suspend fun saveDraftAddress(
+        conversationId: String?,
+        cityArea: String,
+        fullAddress: String,
+        lat: Double?,
+        lng: Double?,
+        accessTokenProvider: suspend () -> String?
+    ): ConciergeDraftPlan? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey } ?: return@withContext null
+        val req = JSONObject().apply {
+            put("mode", "set_draft_address")
+            if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
+            if (cityArea.isNotBlank()) put("city_area", cityArea)
+            put("full_address", fullAddress)
+            if (lat != null && !lat.isNaN()) put("lat", lat)
+            if (lng != null && !lng.isNaN()) put("lng", lng)
+        }
+        val res = postEdgeJson(jwt, req) ?: return@withContext null
+        if (res.first in 200..299 && res.second.optBoolean("success", false)) {
+            res.second.optString("conversation_id").takeIf { it.isNotBlank() }?.let { activeConversationId = it }
+            return@withContext res.second.optJSONObject("draft")?.let { conciergeService.parseDraft(it) }
+        }
+        null
     }
 
     fun sendAudioChunk(pcm16k: ByteArray) {

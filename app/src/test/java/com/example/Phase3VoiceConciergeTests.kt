@@ -248,14 +248,14 @@ class Phase3VoiceConciergeUiTest {
 
         composeRule.onNodeWithTag("voice_orb_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("voice_state_label").assertIsDisplayed()
-        composeRule.onNodeWithText("STT 420ms · AI 950ms · TTS 85ms").assertIsDisplayed()
+        composeRule.onNodeWithText("Your specialist Tariq is on the way.").assertIsDisplayed()
         composeRule.onNodeWithTag("voice_interrupt_btn").performClick()
         assertTrue(interrupted)
 
-        composeRule.onNodeWithTag("voice_send_edited_btn").performClick()
+        composeRule.onNodeWithTag("voice_send_edited_btn").performScrollTo().performClick()
         assertTrue(sentEdited)
 
-        composeRule.onNodeWithTag("concierge_nav_hint_btn").performClick()
+        composeRule.onNodeWithTag("concierge_nav_hint_btn").performScrollTo().performClick()
         assertEquals("tracking", navigatedDest)
     }
 }
