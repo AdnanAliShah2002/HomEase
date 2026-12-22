@@ -18,10 +18,59 @@ struct ProviderWorkView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(Strings.copy(en: "TECHNICIAN · WORK", ur: "ورک ڈسپیچ", viewModel.language))
-                    .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
-                    .foregroundStyle(HomEaseColors.peachText)
-                    .tracking(0.8)
+                HStack {
+                    Text(Strings.copy(en: "TECHNICIAN · WORK", ur: "ورک ڈسپیچ", viewModel.language))
+                        .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
+                        .foregroundStyle(HomEaseColors.peachText)
+                        .tracking(0.8)
+                    Spacer()
+                    Button {
+                        Task { await viewModel.refreshProviderWorkspace() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if viewModel.isRefreshingStatus {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(HomEaseColors.pine)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            Text(viewModel.isRefreshingStatus
+                                 ? Strings.copy(en: "Syncing...", ur: "تازہ ہو رہا ہے", viewModel.language)
+                                 : Strings.copy(en: "Refresh", ur: "تازہ کریں", viewModel.language))
+                                .font(HomEaseFont.ui(11.5, weight: .bold, language: viewModel.language))
+                        }
+                        .foregroundStyle(HomEaseColors.pine)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(HomEaseColors.pineSoft)
+                        .clipShape(Capsule())
+                    }
+                    .disabled(viewModel.isRefreshingStatus)
+                    .accessibilityIdentifier("provider_refresh_ping_btn")
+                }
+
+                if let msg = viewModel.statusCheckMessage, !msg.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(HomEaseColors.mossJade)
+                        Text(msg)
+                            .font(HomEaseFont.ui(12.5, weight: .semibold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.pine)
+                        Spacer()
+                        Button {
+                            viewModel.statusCheckMessage = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(HomEaseColors.quiet)
+                        }
+                    }
+                    .padding(10)
+                    .background(HomEaseColors.mossJadeContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
 
                 if viewModel.isOfflineBannerVisible {
                     OfflineStatusBanner(
@@ -112,6 +161,9 @@ struct ProviderWorkView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
+        .refreshable {
+            await viewModel.refreshProviderWorkspace()
         }
         .scrollDismissesKeyboard(.interactively)
         .background(HomEaseColors.paper.ignoresSafeArea())

@@ -181,6 +181,7 @@ final class HomEaseViewModel: ObservableObject {
     private var trackingSub: SupabaseRealtimeSubscription?
     private var offersSub: SupabaseRealtimeSubscription?
     private var openBroadcastSub: SupabaseRealtimeSubscription?
+    private var providerProfileSub: SupabaseRealtimeSubscription?
     private var activeCallSessionId: String?
 
     private enum PrefKeys {
@@ -1616,11 +1617,12 @@ final class HomEaseViewModel: ObservableObject {
         guard let userId = client.getSession()?.userId else { return }
         isRefreshingStatus = true
         statusCheckMessage = nil
+        providerActionError = nil
         Task {
             await hydrateAuthenticatedSession(phone: currentPhoneNumber, userId: userId)
             self.isRefreshingStatus = false
             if self.currentUser?.status.isApproved == true {
-                self.statusCheckMessage = Strings.copy(en: "Your provider account is verified and approved!", ur: "آپ کا اکاؤنٹ منظور ہو چکا ہے!", self.language)
+                self.statusCheckMessage = Strings.copy(en: "Synced · Your provider account is approved & verified!", ur: "تازہ ہو گیا · آپ کا اکاؤنٹ منظور ہو چکا ہے!", self.language)
             } else if self.currentUser?.status == .suspended {
                 let reason = self.providerRejectionReason ?? self.currentUser?.rejectionReason
                 self.statusCheckMessage = Strings.copy(
@@ -1636,8 +1638,29 @@ final class HomEaseViewModel: ObservableObject {
                     self.language
                 )
             } else {
-                self.statusCheckMessage = Strings.copy(en: "Still under review by operations.", ur: "ابھی جانچ جاری ہے۔", self.language)
+                self.statusCheckMessage = Strings.copy(en: "Synced · Still under review by operations.", ur: "تازہ ہو گیا · ابھی جانچ جاری ہے۔", self.language)
             }
+        }
+    }
+
+    func refreshProviderWorkspace() async {
+        guard let userId = client.getSession()?.userId else { return }
+        isRefreshingStatus = true
+        statusCheckMessage = nil
+        providerActionError = nil
+        defer { isRefreshingStatus = false }
+
+        await hydrateAuthenticatedSession(phone: currentPhoneNumber, userId: userId)
+        await refreshAllData()
+        if currentUser?.status.isApproved == true {
+            await loadProviderDashboardData()
+            statusCheckMessage = Strings.copy(
+                en: currentUser?.isOnline == true ? "Synced just now · Approved & Online" : "Synced just now · Approved & Verified",
+                ur: "تازہ ہو گیا · تصدیق شدہ کاریگر",
+                language
+            )
+        } else {
+            statusCheckMessage = Strings.copy(en: "Synced just now · Still under review.", ur: "تازہ ہو گیا · ابھی جانچ جاری ہے۔", language)
         }
     }
 
@@ -2033,13 +2056,18 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func toggleProviderOnline(_ isOnline: Bool) {
-        guard currentUser?.status.isApproved == true else {
-            providerActionError = Strings.copy(en: "Verification must be approved before going online.", ur: "آن لائن ہونے سے پہلے اکاؤنٹ کی منظوری ضروری ہے۔", language)
-            return
-        }
         providerActionLoading = true
         providerActionError = nil
         Task {
+            if isOnline && currentUser?.status.isApproved != true,
+               let userId = client.getSession()?.userId {
+                await hydrateAuthenticatedSession(phone: currentPhoneNumber, userId: userId)
+            }
+            guard currentUser?.status.isApproved == true || !isOnline else {
+                self.providerActionError = Strings.copy(en: "Verification must be approved before going online.", ur: "آن لائن ہونے سے پہلے اکاؤنٹ کی منظوری ضروری ہے۔", language)
+                self.providerActionLoading = false
+                return
+            }
             let loc = await LocationManager.shared.requestCurrentLocation()
             do {
                 let ok = try await client.updateProviderPresence(
@@ -2515,6 +2543,23 @@ final class HomEaseViewModel: ObservableObject {
         syncLoopTask?.cancel()
         globalChatSub?.disconnect()
         openBroadcastSub?.disconnect()
+        providerProfileSub?.disconnect()
+
+        if let userId = client.getSession()?.userId, !userId.isEmpty {
+            let profileSub = SupabaseRealtimeSubscription(
+                topic: "provider-profile-\(userId)",
+                table: "service_providers",
+                filter: "id=eq.\(userId)",
+                accessTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+            )
+            profileSub.onPostgresChange = { [weak self] _ in
+                Task { @MainActor in
+                    await self?.refreshProviderWorkspace()
+                }
+            }
+            profileSub.connect()
+            providerProfileSub = profileSub
+        }
 
         let global = SupabaseRealtimeSubscription(
             topic: "homease-global-chat",
@@ -2574,6 +2619,7 @@ final class HomEaseViewModel: ObservableObject {
         trackingSub?.disconnect()
         offersSub?.disconnect()
         openBroadcastSub?.disconnect()
+        providerProfileSub?.disconnect()
     }
 
     func refreshAllData() async {
