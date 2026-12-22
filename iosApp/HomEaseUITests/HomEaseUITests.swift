@@ -31,8 +31,9 @@ final class HomEaseUITests: XCTestCase {
         let composer = app.textViews["home_composer_input"].exists
             ? app.textViews["home_composer_input"]
             : app.textFields["home_composer_input"]
-        XCTAssertTrue(app.staticTexts["What needs care at home?"].waitForExistence(timeout: 5))
+        _ = composer.waitForExistence(timeout: 6)
         saveScreenshot(app, name: "ui_04_customer_home")
+        XCTAssertTrue(app.staticTexts["What needs care at home?"].waitForExistence(timeout: 6))
 
         // 5. Enter natural-language Roman Urdu request -> Visit Plan
         if composer.waitForExistence(timeout: 3) {
@@ -107,23 +108,29 @@ final class HomEaseUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Enter your WhatsApp number"].waitForExistence(timeout: 5))
         saveScreenshot(app, name: "ui_10_phone_entry")
 
-        // 9. P2 Auth resilience: live OTP attempt hides infra jargon, preserves phone number, and shows controlled retry
+        // 9. P2 Auth resilience: OTP.com sends code cleanly OR hides infra jargon on failure, preserves number
         let phoneField = app.textFields["auth_phone_input"]
         if phoneField.waitForExistence(timeout: 3) {
             phoneField.tap()
             phoneField.typeText("3325973916")
             app.buttons["auth_send_code_btn"].tap()
 
+            let verifyTitle = app.staticTexts["Verify your number"]
             let unavailableTitle = app.staticTexts["WhatsApp verification unavailable"]
             let offlineTitle = app.staticTexts["No internet connection"]
             let rateLimitTitle = app.staticTexts["Too many code requests"]
-            let gotFriendlyError = unavailableTitle.waitForExistence(timeout: 12)
-                || offlineTitle.exists
-                || rateLimitTitle.exists
-            XCTAssertTrue(gotFriendlyError, "Expected friendly localized OTP failure card")
+
+            let reachedVerify = verifyTitle.waitForExistence(timeout: 12)
+            let gotFriendlyError = unavailableTitle.exists || offlineTitle.exists || rateLimitTitle.exists
+            XCTAssertTrue(reachedVerify || gotFriendlyError, "Expected OTP verification screen or friendly localized error card")
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'hook' OR label CONTAINS[c] 'unexpected_failure'")).firstMatch.exists)
-            XCTAssertTrue((phoneField.value as? String)?.contains("3325973916") == true, "Entered phone number must be preserved")
-            saveScreenshot(app, name: "ui_11_auth_error_preserved")
+            if reachedVerify {
+                XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '+923325973916'")).firstMatch.exists)
+                saveScreenshot(app, name: "ui_11_otp_verification")
+            } else {
+                XCTAssertTrue((phoneField.value as? String)?.contains("3325973916") == true, "Entered phone number must be preserved")
+                saveScreenshot(app, name: "ui_11_auth_error_preserved")
+            }
         }
     }
 

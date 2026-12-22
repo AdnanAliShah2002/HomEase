@@ -196,6 +196,9 @@ final class HomEaseViewModel: ObservableObject {
             defaults.removeObject(forKey: PrefKeys.onboardingDone)
             defaults.removeObject(forKey: PrefKeys.language)
             defaults.removeObject(forKey: PrefKeys.role)
+            defaults.removeObject(forKey: PrefKeys.cachedProfile)
+            defaults.removeObject(forKey: PrefKeys.cachedCustomerJobs)
+            defaults.removeObject(forKey: PrefKeys.cachedProviderJobs)
             client.clearSession()
         }
 
@@ -327,7 +330,7 @@ final class HomEaseViewModel: ObservableObject {
         } else if defaults.bool(forKey: PrefKeys.onboardingDone) {
             self.isGuestMode = true
             self.destination = .customerHome
-        } else {
+        } else if self.destination == .splash {
             self.destination = .languageSelect
         }
     }
