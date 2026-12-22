@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <!-- Static launch screen matches Warm Ivory (#FAF9F5) first frame with dark system bar icons -->
+    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/concierge_paper</item>
+        <item name="android:statusBarColor">@color/concierge_paper</item>
+        <item name="android:navigationBarColor">@color/concierge_paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

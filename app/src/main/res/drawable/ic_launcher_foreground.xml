@@ -1,23 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Simplified house roofline where the peak forms a location pin pointer -->
-    <!-- Base house body & roof silhouette -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,26 C57,26 68,36 78,45.5 L74,50 L71,47.5 L71,76 C71,78.2 69.2,80 67,80 L41,80 C38.8,80 37,78.2 37,76 L37,47.5 L34,50 L30,45.5 C40,36 51,26 54,26 Z" />
-    <!-- Pin heart cutout / door arch in indigo to let background peek through -->
-    <path
-        android:fillColor="#4338CA"
-        android:pathData="M48,64 C48,60.7 50.7,58 54,58 C57.3,58 60,60.7 60,64 L60,80 L48,80 Z" />
-    <!-- Orange accent dot at the pin tip / peak -->
-    <path
-        android:fillColor="#FB923C"
-        android:pathData="M54,20 C57.3,20 60,22.7 60,26 C60,29.3 57.3,32 54,32 C50.7,32 48,29.3 48,26 C48,22.7 50.7,20 54,20 Z" />
-    <!-- Small spark/accent inside the pin dot -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,23.5 C55.4,23.5 56.5,24.6 56.5,26 C56.5,27.4 55.4,28.5 54,28.5 C52.6,28.5 51.5,27.4 51.5,26 C51.5,24.6 52.6,23.5 54,23.5 Z" />
+    <!-- Exact HomEase-Brand-Kit/android-adaptive-foreground.svg mapped 240x240 -> 108x108 (scale 0.45) -->
+    <group
+        android:translateX="16.2"
+        android:translateY="16.2"
+        android:scaleX="0.315"
+        android:scaleY="0.315">
+        <path
+            android:fillColor="#FAF9F5"
+            android:pathData="M24 119 V106 Q24 93 35 83 L105 24 Q120 11 135 24 L178 61 C177 85 156 104 121 105 C84 106 53 97 24 119 Z" />
+        <path
+            android:fillColor="#FAF9F5"
+            android:pathData="M24 128 C52 107 82 114 118 114 C151 114 168 139 168 172 V214 H148 V170 C148 154 135 141 120 141 C105 141 92 154 92 170 V214 H51 Q24 214 24 187 Z" />
+        <path
+            android:fillColor="#FF9368"
+            android:pathData="M185 66 L205 83 Q216 93 216 106 V187 Q216 214 189 214 H175 V172 C175 140 155 118 132 111 C158 104 181 88 185 66 Z" />
+    </group>
 </vector>
