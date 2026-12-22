@@ -320,41 +320,10 @@ final class HomEaseConciergeService: ConciergeGateway {
 
     private func parseCards(_ obj: [String: Any]) -> ConciergeCards {
         let draft = (obj["draft"] as? [String: Any]).flatMap(parseDraft)
-        let rawBookings = obj["bookings"] as? [[String: Any]] ?? []
-        let bookings = rawBookings.map { b in
-            ConciergeBookingSnapshot(
-                id: cleanString(b["id"]) ?? "",
-                serviceTitle: cleanString(b["service_title"]) ?? "Service",
-                categoryId: cleanString(b["category_id"]) ?? "plumbing",
-                status: cleanString(b["status"]) ?? "searching",
-                bookingType: cleanString(b["booking_type"]) ?? "custom_quote",
-                budgetRs: b["budget_rs"] as? Int ?? 0,
-                agreedPriceRs: b["agreed_price_rs"] as? Int ?? 0,
-                quotedRepairPriceRs: b["quoted_repair_price_rs"] as? Int,
-                quoteApproved: b["quote_approved"] as? Bool ?? false,
-                preferredSchedule: cleanString(b["preferred_schedule"]),
-                providerName: cleanString(b["provider_name"])
-            )
-        }
+        let bookings = parseLiveBookings(obj["bookings"] as? [[String: Any]] ?? [])
         let offersObj = obj["offers"] as? [String: Any]
         let rawOffers = offersObj?["items"] as? [[String: Any]] ?? []
-        let offers = rawOffers.map { o in
-            ConciergeOfferSnapshot(
-                id: cleanString(o["id"]) ?? "",
-                jobId: cleanString(o["job_id"]) ?? "",
-                providerName: cleanString(o["provider_name"]) ?? "Technician",
-                effectivePriceRs: o["effective_price_rs"] as? Int ?? 0,
-                providerRating: o["provider_rating"] as? Double ?? 4.8,
-                distanceKm: o["distance_km"] as? Double ?? 0.0,
-                proposedAvailability: cleanString(o["proposed_availability"]),
-                offerNote: cleanString(o["offer_note"]),
-                isRecommended: o["is_recommended"] as? Bool ?? false,
-                version: o["version"] as? Int ?? 1,
-                ratingCount: o["rating_count"] as? Int ?? 0,
-                proximitySource: cleanString(o["proximity_source"]),
-                recommendationReason: cleanString(o["recommendation_reason"])
-            )
-        }
+        let offers = parseLiveOffers(rawOffers)
         let conf = (obj["confirmation"] as? [String: Any]).map(parseConfirmation)
         let navObj = obj["navigation"] as? [String: Any]
         let navHint: ConciergeNavigationHint? = cleanString(navObj?["destination"]).map { dest in
@@ -484,7 +453,45 @@ final class HomEaseConciergeService: ConciergeGateway {
         )
     }
 
-    private func parseDraft(_ obj: [String: Any]) -> ConciergeDraftPlan? {
+    func parseLiveBookings(_ rawBookings: [[String: Any]]) -> [ConciergeBookingSnapshot] {
+        rawBookings.map { b in
+            ConciergeBookingSnapshot(
+                id: cleanString(b["id"]) ?? "",
+                serviceTitle: cleanString(b["service_title"]) ?? "Service",
+                categoryId: cleanString(b["category_id"]) ?? "plumbing",
+                status: cleanString(b["status"]) ?? "searching",
+                bookingType: cleanString(b["booking_type"]) ?? "custom_quote",
+                budgetRs: b["budget_rs"] as? Int ?? 0,
+                agreedPriceRs: b["agreed_price_rs"] as? Int ?? 0,
+                quotedRepairPriceRs: b["quoted_repair_price_rs"] as? Int,
+                quoteApproved: b["quote_approved"] as? Bool ?? false,
+                preferredSchedule: cleanString(b["preferred_schedule"]),
+                providerName: cleanString(b["provider_name"])
+            )
+        }
+    }
+
+    func parseLiveOffers(_ rawOffers: [[String: Any]]) -> [ConciergeOfferSnapshot] {
+        rawOffers.map { o in
+            ConciergeOfferSnapshot(
+                id: cleanString(o["id"]) ?? "",
+                jobId: cleanString(o["job_id"]) ?? "",
+                providerName: cleanString(o["provider_name"]) ?? "Technician",
+                effectivePriceRs: o["effective_price_rs"] as? Int ?? 0,
+                providerRating: o["provider_rating"] as? Double ?? 4.8,
+                distanceKm: o["distance_km"] as? Double ?? 0.0,
+                proposedAvailability: cleanString(o["proposed_availability"]),
+                offerNote: cleanString(o["offer_note"]),
+                isRecommended: o["is_recommended"] as? Bool ?? false,
+                version: o["version"] as? Int ?? 1,
+                ratingCount: o["rating_count"] as? Int ?? 0,
+                proximitySource: cleanString(o["proximity_source"]),
+                recommendationReason: cleanString(o["recommendation_reason"])
+            )
+        }
+    }
+
+    func parseDraft(_ obj: [String: Any]) -> ConciergeDraftPlan? {
         guard !obj.isEmpty else { return nil }
         return ConciergeDraftPlan(
             categoryId: cleanString(obj["category_id"]),
@@ -514,7 +521,7 @@ final class HomEaseConciergeService: ConciergeGateway {
         )
     }
 
-    private func parseConfirmation(_ obj: [String: Any]) -> ConciergeConfirmationCard {
+    func parseConfirmation(_ obj: [String: Any]) -> ConciergeConfirmationCard {
         let actionName = cleanString(obj["action_name"]) ?? ""
         let payload = obj["payload"] as? [String: Any] ?? [:]
         var lines: [String] = []

@@ -25,6 +25,10 @@ enum HomEaseColors {
     // Semantic Status Accents
     static let mossJade = Color(hex: 0x1B664E)
     static let mossJadeContainer = Color(hex: 0xE5F0EB)
+    static let conciergeEmerald = Color(hex: 0x10B981)
+    static let conciergeEmeraldBright = Color(hex: 0x34D399)
+    static let conciergeEmeraldDeep = Color(hex: 0x047857)
+    static let conciergeEmeraldSoft = Color(hex: 0xD1FAE5)
     static let cedarAmber = Color(hex: 0xA34421)
     static let cedarAmberContainer = Color(hex: 0xFFF1EA)
     static let madderClay = Color(hex: 0x9E3628)

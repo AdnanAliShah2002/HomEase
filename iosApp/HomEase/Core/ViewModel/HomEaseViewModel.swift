@@ -107,7 +107,10 @@ final class HomEaseViewModel: ObservableObject {
     @Published var dispatchProgress: DispatchProgressSnapshot? = nil
     @Published var offerSortStrategy: OfferSortStrategy = .bestOverall
     @Published var serverRankedOffers: [String: ServerRankedOfferOverride] = [:]
+    @Published var conciergeLiveOffers: [ConciergeOfferSnapshot] = []
+    @Published var conciergeLiveBookings: [ConciergeBookingSnapshot] = []
     let voiceController = HomEaseVoiceController()
+    let geminiLiveClient = GeminiLiveClient()
     private var appIsForeground: Bool = true
     private var lastConciergeTurnWasVoice: Bool = false
     private var voiceCancellables: Set<AnyCancellable> = []
@@ -239,6 +242,46 @@ final class HomEaseViewModel: ObservableObject {
             self?.confirmConciergeAction(card)
         }
         voiceController.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &voiceCancellables)
+
+        geminiLiveClient.isAgoraCallActive = {
+            switch AgoraVoiceManager.shared.callState {
+            case .idle, .ended: return false
+            case .connecting, .connected: return true
+            }
+        }
+        geminiLiveClient.isAppForeground = { [weak self] in
+            self?.appIsForeground ?? true
+        }
+        geminiLiveClient.onMarketplaceUpdated = { [weak self] update in
+            guard let self else { return }
+            if let cid = update.conversationId, !cid.isEmpty {
+                self.conciergeConversationId = cid
+                self.defaults.set(cid, forKey: PrefKeys.conciergeConversationId)
+            }
+            if let draft = update.draft { self.conciergeDraft = draft }
+            self.conciergePendingConfirmation = update.pendingConfirmation
+            if let offers = update.offers { self.conciergeLiveOffers = offers }
+            if let bookings = update.bookings { self.conciergeLiveBookings = bookings }
+            if let actions = update.actionsEnabled { self.conciergeActionsEnabled = actions }
+            if let smart = update.smartBookingEnabled { self.smartBookingEnabled = smart }
+        }
+        geminiLiveClient.onTurnCommitted = { [weak self] userTxt, assistantTxt in
+            guard let self else { return }
+            if !userTxt.isEmpty {
+                self.conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "user", content: userTxt))
+            }
+            if !assistantTxt.isEmpty {
+                self.conciergeMessages.append(ConciergeMessage(id: UUID().uuidString, role: "assistant", content: assistantTxt))
+            }
+        }
+        geminiLiveClient.onFallbackRequested = { [weak self] reason in
+            guard let self else { return }
+            self.conciergeError = reason
+            self.voiceController.setSessionActive(self.isShowingConcierge, appLanguage: self.language)
+        }
+        geminiLiveClient.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &voiceCancellables)
     }
@@ -743,12 +786,31 @@ final class HomEaseViewModel: ObservableObject {
             if let prompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
                 sendConciergeMessage(prompt, fromVoice: false)
             } else if startListeningImmediately {
-                voiceController.startListening(autoSendFinal: true)
+                startGeminiLiveSession()
             }
         }
     }
 
+    func startGeminiLiveSession() {
+        guard !isGuestMode, client.isAuthenticated else { return }
+        voiceController.stopAll()
+        geminiLiveClient.startSession(
+            conversationId: conciergeConversationId,
+            cityArea: currentUser?.cityArea.isEmpty == false ? currentUser?.cityArea : nil,
+            fullAddress: currentUser?.homeAddress.isEmpty == false ? currentUser?.homeAddress : nil,
+            lat: currentUser?.lat,
+            lng: currentUser?.lng,
+            language: language.rawValue,
+            authTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
+        )
+    }
+
+    func stopGeminiLiveSession() {
+        geminiLiveClient.stopSession()
+    }
+
     func closeConcierge() {
+        geminiLiveClient.stopSession()
         voiceController.stopAll()
         voiceController.setSessionActive(false, appLanguage: language)
         isShowingConcierge = false
@@ -757,6 +819,7 @@ final class HomEaseViewModel: ObservableObject {
     func handleScenePhaseChange(isForeground: Bool) {
         appIsForeground = isForeground
         if !isForeground {
+            geminiLiveClient.interruptOrPause("Live voice paused while app moved to background.")
             voiceController.onAppBackgrounded()
         } else if isShowingConcierge {
             voiceController.setSessionActive(true, appLanguage: language)
@@ -918,6 +981,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func resetConciergeConversation() {
+        geminiLiveClient.stopSession()
         voiceController.stopAll()
         Task {
             _ = await HomEaseConciergeService.shared.resetConversation(authToken: client.getSession()?.accessToken)
@@ -925,12 +989,15 @@ final class HomEaseViewModel: ObservableObject {
             conciergeConversationId = nil
             conciergeMessages = []
             conciergeDraft = nil
+            conciergeLiveOffers = []
+            conciergeLiveBookings = []
             conciergePendingConfirmation = nil
             conciergeError = nil
         }
     }
 
     func openConciergeDraftInVisitPlan(_ draft: ConciergeDraftPlan) {
+        geminiLiveClient.stopSession()
         voiceController.stopAll()
         isShowingConcierge = false
         Task { @MainActor in
@@ -2016,6 +2083,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func initiateVoiceCall(for job: ServiceRequest) {
+        geminiLiveClient.interruptOrPause("Voice assistant paused while Agora call starts.")
         voiceController.abortInteractionToInterrupted("Voice assistant paused while Agora call starts.")
         let callerId = client.getSession()?.userId ?? ""
         let callerName = currentUser?.name ?? (activeRole == .provider ? "Technician" : "Customer")
@@ -2043,6 +2111,7 @@ final class HomEaseViewModel: ObservableObject {
     }
 
     func acceptIncomingCall(_ info: IncomingCallInfo) {
+        geminiLiveClient.interruptOrPause("Voice assistant paused for incoming Agora call.")
         voiceController.abortInteractionToInterrupted("Voice assistant paused for incoming Agora call.")
         incomingCall = nil
         activeCallSessionId = info.callSessionId
