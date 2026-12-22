@@ -85,7 +85,9 @@ HomEase transforms home maintenance into an intelligent, transparent marketplace
      ```bash
      adb install -r app/build/outputs/apk/release/app-release.apk
      ```
-3. Or open `https://homease-admin-phi.vercel.app/download` directly on the Android device to download the CI APK artifact.
+3. Or open `https://homease-admin-phi.vercel.app/download` directly on the Android device to download the signed APK over public HTTPS (no GitHub login required):
+   - Direct Release APK (151 MB): `https://e236oigzmi0sc16b.public.blob.vercel-storage.com/releases/HomEase-v1.0-release.apk`
+   - Direct Exhibition Debug Upgrade APK (160 MB): `https://e236oigzmi0sc16b.public.blob.vercel-storage.com/releases/HomEase-v1.0-debug-exhibition.apk`
 
 ### iOS (Physical iPhone via Xcode / `devicectl`)
 1. Connect the physical iPhone (e.g., `iPhone SE`, UDID `00008030-000E2C582E6B402E`) to the Mac via USB and tap **Trust This Computer**.
