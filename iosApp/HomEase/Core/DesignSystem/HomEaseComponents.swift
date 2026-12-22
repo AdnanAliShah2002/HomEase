@@ -425,3 +425,109 @@ struct GuestNoticeBanner: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
+
+/// Unified customer/provider communication bar combining Agora Voice Call, Job Chat,
+/// WhatsApp, and Cellular Dial into one consistent component.
+struct HomEaseCommunicationStrip: View {
+    let phoneNumber: String
+    let language: AppLanguage
+    let onVoiceCall: () -> Void
+    let onChat: () -> Void
+
+    private var cleanDigits: String {
+        phoneNumber.replacingOccurrences(of: "+", with: "").replacingOccurrences(of: " ", with: "")
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    HomEaseHaptics.selection()
+                    onVoiceCall()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "phone.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(HomEaseColors.mossJade)
+                        Text(Strings.copy(en: "Voice Call", ur: "صوتی کال", language))
+                            .font(HomEaseFont.ui(13, weight: .bold, language: language))
+                            .foregroundStyle(HomEaseColors.ink)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(HomEaseColors.card)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(HomEaseColors.hairline, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                Button {
+                    HomEaseHaptics.selection()
+                    onChat()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bubble.left.and.bubble.right.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(HomEaseColors.pine)
+                        Text(Strings.copy(en: "Job Chat", ur: "جاب چیٹ", language))
+                            .font(HomEaseFont.ui(13, weight: .bold, language: language))
+                            .foregroundStyle(HomEaseColors.ink)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(HomEaseColors.card)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(HomEaseColors.hairline, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+
+            if !cleanDigits.isEmpty {
+                HStack(spacing: 0) {
+                    if let waUrl = URL(string: "https://api.whatsapp.com/send?phone=\(cleanDigits)") {
+                        Link(destination: waUrl) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "message.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("WhatsApp")
+                                    .font(HomEaseFont.ui(12, weight: .semibold))
+                            }
+                            .foregroundStyle(HomEaseColors.mossJade)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                        }
+                    }
+
+                    Rectangle()
+                        .fill(HomEaseColors.hairline)
+                        .frame(width: 1, height: 14)
+
+                    if let telUrl = URL(string: "tel:\(phoneNumber)") {
+                        Link(destination: telUrl) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "phone.arrow.up.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(Strings.copy(en: "Cellular Dial", ur: "سیلولر کال", language))
+                                    .font(HomEaseFont.ui(12, weight: .semibold, language: language))
+                            }
+                            .foregroundStyle(HomEaseColors.quiet)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(HomEaseColors.tint)
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(HomEaseColors.hairline, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}

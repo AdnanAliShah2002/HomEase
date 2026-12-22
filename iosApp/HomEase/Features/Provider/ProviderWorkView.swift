@@ -16,6 +16,7 @@ struct ProviderWorkView: View {
     }
 
     var body: some View {
+        ScrollViewReader { scrollProxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
@@ -162,12 +163,16 @@ struct ProviderWorkView: View {
 
                     if viewModel.availableJobs.isEmpty || viewModel.providerActiveJob != nil {
                         openRequestsSection
+                            .id("open_requests_anchor")
+                    } else {
+                        EmptyView().id("open_requests_anchor")
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
         }
         .refreshable {
             await viewModel.refreshProviderWorkspace()
@@ -217,53 +222,53 @@ struct ProviderWorkView: View {
             ProviderJobRespondSheet(viewModel: viewModel, job: job)
                 .environment(\.layoutDirection, viewModel.language.layoutDirection)
         }
-        .alert(Strings.copy(en: "Submit Diagnostic Repair Quote", ur: "مرمت کی قیمت بھیجیں", viewModel.language), isPresented: Binding(
-            get: { quoteTargetJob != nil },
-            set: { if !$0 { quoteTargetJob = nil } }
-        )) {
-            TextField("Amount in PKR (e.g. 2400)", text: $quoteAmountText)
-                .keyboardType(.numberPad)
-            Button(Strings.get("confirm", viewModel.language)) {
-                if let job = quoteTargetJob, let amount = Int(quoteAmountText.filter(\.isNumber)), amount > 0 {
+        .sheet(item: $quoteTargetJob) { job in
+            ProviderDiagnosticQuoteSheet(
+                language: viewModel.language,
+                job: job,
+                initialAmount: quoteAmountText,
+                onDismiss: { quoteTargetJob = nil },
+                onSubmit: { amount in
                     Task { _ = await viewModel.providerSubmitDiagnosticQuote(job: job, repairPriceRs: amount) }
+                    quoteTargetJob = nil
                 }
-                quoteTargetJob = nil
-            }
-            Button(Strings.get("cancel", viewModel.language), role: .cancel) { quoteTargetJob = nil }
+            )
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+            .environment(\.layoutDirection, viewModel.language.layoutDirection)
         }
-        .alert(Strings.copy(en: "Cancel active job?", ur: "جاری کام منسوخ کریں؟", viewModel.language), isPresented: Binding(
-            get: { cancelTargetJob != nil },
-            set: { if !$0 { cancelTargetJob = nil } }
-        )) {
-            TextField("Reason", text: $cancelReason)
-            Button(Strings.get("confirm", viewModel.language), role: .destructive) {
-                if let job = cancelTargetJob {
-                    Task { _ = await viewModel.cancelJob(job, by: .provider, reason: cancelReason) }
+        .sheet(item: $cancelTargetJob) { job in
+            ProviderCancellationSheet(
+                language: viewModel.language,
+                job: job,
+                onDismiss: { cancelTargetJob = nil },
+                onConfirm: { reason in
+                    Task { _ = await viewModel.cancelJob(job, by: .provider, reason: reason) }
+                    cancelTargetJob = nil
                 }
-                cancelTargetJob = nil
-            }
-            Button(Strings.get("back", viewModel.language), role: .cancel) { cancelTargetJob = nil }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .environment(\.layoutDirection, viewModel.language.layoutDirection)
         }
-        .alert(Strings.get("report_an_issue", viewModel.language), isPresented: Binding(
-            get: { viewModel.providerDisputeTarget != nil },
-            set: { if !$0 { viewModel.providerDisputeTarget = nil } }
-        )) {
-            TextField("Issue category", text: $disputeCategory)
-            TextField("Describe the issue", text: $disputeDetails)
-            Button(Strings.get("confirm", viewModel.language)) {
-                if let job = viewModel.providerDisputeTarget,
-                   !disputeDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        .sheet(item: $viewModel.providerDisputeTarget) { job in
+            ProviderDisputeSheet(
+                language: viewModel.language,
+                job: job,
+                onDismiss: { viewModel.providerDisputeTarget = nil },
+                onSubmit: { cat, details in
                     Task {
-                        let res = await viewModel.reportDispute(jobId: job.id, role: .provider, category: disputeCategory, description: disputeDetails)
+                        let res = await viewModel.reportDispute(jobId: job.id, role: .provider, category: cat, description: details)
                         if case .success = res {
                             viewModel.providerActionNotice = Strings.copy(en: "Issue report submitted to operations.", ur: "شکایت انتظامیہ کو بھیج دی گئی۔", viewModel.language)
                         }
-                        disputeDetails = ""
                     }
+                    viewModel.providerDisputeTarget = nil
                 }
-                viewModel.providerDisputeTarget = nil
-            }
-            Button(Strings.get("cancel", viewModel.language), role: .cancel) { viewModel.providerDisputeTarget = nil }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .environment(\.layoutDirection, viewModel.language.layoutDirection)
         }
     }
 
@@ -360,92 +365,156 @@ struct ProviderWorkView: View {
 
     private var operationsSummaryCard: some View {
         let s = viewModel.providerDashboardSummary
-        let todayCount = s?.schedule.todayAssignedCount ?? 0
+        let todayCount = s?.schedule.todayAssignedCount ?? (viewModel.providerActiveJob != nil ? 1 : 0)
         let upcomingCount = s?.schedule.upcomingScheduledCount ?? 0
-        let pendingOffers = s?.pendingOffersCount ?? viewModel.providerSubmittedOffers.filter { ($0.status ?? "pending") == "pending" }.count
+        let pendingOffers = s?.pendingOffersCount ?? viewModel.providerSubmittedOffers.filter { $0.status.lowercased() == "pending" }.count
         let completedCount = s?.schedule.completedCount ?? viewModel.providerAssignedJobs.filter { $0.status == .completed }.count
         let agreedRs = s?.earnings.completedAgreedValueRs ?? viewModel.providerTotalEarnedRs
-        let pipelineRs = s?.earnings.activePipelineValueRs ?? 0
+        let awaitingRs = s?.earnings.awaitingConfirmationValueRs ?? 0
         let avgRating = s?.avgRating ?? (viewModel.currentUser?.avgRating ?? 0.0)
         let ratingCount = s?.ratingCount ?? 0
         let hasGps = s?.hasGpsFix ?? false
 
-        return ConciergeCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(Strings.copy(en: "Operations & Agreed Value", ur: "کام اور طے شدہ رقم", viewModel.language))
-                        .font(HomEaseFont.ui(13.5, weight: .bold, language: viewModel.language))
-                        .foregroundStyle(HomEaseColors.pine)
-                    Spacer()
-                    Text(hasGps
-                         ? Strings.copy(en: "GPS Fresh", ur: "لوکیشن فعال", viewModel.language)
-                         : Strings.copy(en: "GPS Idle", ur: "لوکیشن معطل", viewModel.language))
-                        .font(HomEaseFont.ui(11, weight: .bold, language: viewModel.language))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(hasGps ? HomEaseColors.pineSoft : HomEaseColors.paper)
-                        .foregroundStyle(hasGps ? HomEaseColors.pine : HomEaseColors.quiet)
-                        .clipShape(Capsule())
-                }
+        return VStack(spacing: 10) {
+            ConciergeCard(background: HomEaseColors.pine) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(Strings.copy(en: "OPERATIONS & AGREED VALUE", ur: "کام اور طے شدہ رقم", viewModel.language))
+                            .font(HomEaseFont.ui(10.5, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .tracking(0.6)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Text(hasGps
+                                 ? Strings.copy(en: "GPS Live", ur: "GPS فعال", viewModel.language)
+                                 : Strings.copy(en: "GPS Idle", ur: "GPS سست", viewModel.language))
+                                .font(HomEaseFont.ui(10.5, weight: .bold, language: viewModel.language))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.white.opacity(0.14))
+                                .foregroundStyle(hasGps ? HomEaseColors.peach : .white.opacity(0.75))
+                                .clipShape(Capsule())
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
-                    metricPill(label: Strings.copy(en: "New", ur: "نئی", viewModel.language), value: "\(viewModel.availableJobs.count)")
-                    metricPill(label: Strings.copy(en: "Today", ur: "آج", viewModel.language), value: "\(todayCount)")
-                    metricPill(label: Strings.copy(en: "Upcoming", ur: "آئندہ", viewModel.language), value: "\(upcomingCount)")
-                    metricPill(label: Strings.copy(en: "Offers", ur: "بولی", viewModel.language), value: "\(pendingOffers)")
-                    metricPill(label: Strings.copy(en: "Done", ur: "مکمل", viewModel.language), value: "\(completedCount)")
-                }
+                            Text(ratingCount > 0
+                                 ? String(format: "★ %.1f (%d)", avgRating, ratingCount)
+                                 : Strings.copy(en: "New pro", ur: "نیا کاریگر", viewModel.language))
+                                .font(HomEaseFont.ui(10.5, weight: .bold, language: viewModel.language))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.white.opacity(0.14))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                        }
+                    }
 
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Strings.copy(en: "Agreed Completed", ur: "طے شدہ مکمل", viewModel.language))
-                            .font(HomEaseFont.ui(11.5, weight: .medium, language: viewModel.language))
-                            .foregroundStyle(HomEaseColors.quiet)
-                        Text("Rs \(agreedRs)")
-                            .font(HomEaseFont.ui(15, weight: .extrabold))
-                            .foregroundStyle(HomEaseColors.pine)
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Strings.copy(en: "Completed Agreed Value", ur: "مکمل شدہ طے رقم", viewModel.language))
+                                .font(HomEaseFont.ui(12, weight: .medium, language: viewModel.language))
+                                .foregroundStyle(.white.opacity(0.76))
+                            Text("Rs \(agreedRs)")
+                                .font(HomEaseFont.display(27, weight: .medium))
+                                .foregroundStyle(.white)
+                        }
+                        Spacer()
+                        Button {
+                            HomEaseHaptics.selection()
+                            viewModel.providerJobsFilter = .active
+                            viewModel.providerTab = .jobs
+                        } label: {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(Strings.copy(en: "Awaiting Confirm", ur: "تصدیق کا انتظار", viewModel.language))
+                                    .font(HomEaseFont.ui(10.5, weight: .medium, language: viewModel.language))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                Text("Rs \(awaitingRs)")
+                                    .font(HomEaseFont.display(16, weight: .medium))
+                                    .foregroundStyle(HomEaseColors.peach)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(.white.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
                     }
-                    Spacer()
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Strings.copy(en: "Active Pipeline", ur: "جاری رقم", viewModel.language))
-                            .font(HomEaseFont.ui(11.5, weight: .medium, language: viewModel.language))
-                            .foregroundStyle(HomEaseColors.quiet)
-                        Text("Rs \(pipelineRs)")
-                            .font(HomEaseFont.ui(15, weight: .bold))
-                            .foregroundStyle(HomEaseColors.ink)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(Strings.copy(en: "Rating", ur: "درجہ بندی", viewModel.language))
-                            .font(HomEaseFont.ui(11.5, weight: .medium, language: viewModel.language))
-                            .foregroundStyle(HomEaseColors.quiet)
-                        Text(ratingCount > 0 ? String(format: "%.1f (%d)", avgRating, ratingCount) : "—")
-                            .font(HomEaseFont.ui(13.5, weight: .bold))
-                            .foregroundStyle(HomEaseColors.ink)
-                    }
-                }
 
-                Text(Strings.copy(en: "Agreed booking values only; cash settlement outside app is not tracked.", ur: "صرف طے شدہ رقم؛ ایپ سے باہر نقد ادائیگی کی تصدیق شامل نہیں۔", viewModel.language))
-                    .font(HomEaseFont.ui(11, weight: .medium, language: viewModel.language))
-                    .foregroundStyle(HomEaseColors.quiet)
+                    Text(Strings.copy(en: "Agreed booking values only; cash settlement outside app is not tracked.", ur: "صرف طے شدہ رقم؛ ایپ سے باہر نقد ادائیگی کی تصدیق شامل نہیں۔", viewModel.language))
+                        .font(HomEaseFont.ui(11, weight: .medium, language: viewModel.language))
+                        .foregroundStyle(.white.opacity(0.68))
+                }
+            }
+
+            HStack(spacing: 8) {
+                tappableMetricTile(
+                    label: Strings.copy(en: "New", ur: "نئی", viewModel.language),
+                    value: "\(viewModel.availableJobs.count)",
+                    highlighted: !viewModel.availableJobs.isEmpty
+                ) {
+                    viewModel.setProviderOpportunityFilter("all")
+                }
+                tappableMetricTile(
+                    label: Strings.copy(en: "Today", ur: "آج", viewModel.language),
+                    value: "\(todayCount)",
+                    highlighted: todayCount > 0
+                ) {
+                    viewModel.providerJobsFilter = .today
+                    viewModel.providerTab = .jobs
+                }
+                tappableMetricTile(
+                    label: Strings.copy(en: "Upcoming", ur: "آئندہ", viewModel.language),
+                    value: "\(upcomingCount)",
+                    highlighted: false
+                ) {
+                    viewModel.providerJobsFilter = .upcoming
+                    viewModel.providerTab = .jobs
+                }
+                tappableMetricTile(
+                    label: Strings.copy(en: "Offers", ur: "بولی", viewModel.language),
+                    value: "\(pendingOffers)",
+                    highlighted: pendingOffers > 0
+                ) {
+                    viewModel.providerJobsFilter = .offers
+                    viewModel.providerTab = .jobs
+                }
+                tappableMetricTile(
+                    label: Strings.copy(en: "Done", ur: "مکمل", viewModel.language),
+                    value: "\(completedCount)",
+                    highlighted: false
+                ) {
+                    viewModel.providerJobsFilter = .completed
+                    viewModel.providerTab = .jobs
+                }
             }
         }
     }
 
-    private func metricPill(label: String, value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(HomEaseFont.ui(15, weight: .extrabold))
-                .foregroundStyle(HomEaseColors.pine)
-            Text(label)
-                .font(HomEaseFont.ui(11, weight: .semibold, language: viewModel.language))
-                .foregroundStyle(HomEaseColors.quiet)
-                .lineLimit(1)
+    private func tappableMetricTile(
+        label: String,
+        value: String,
+        highlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            HomEaseHaptics.selection()
+            action()
+        } label: {
+            VStack(spacing: 2) {
+                Text(value)
+                    .font(HomEaseFont.display(18, weight: .medium))
+                    .foregroundStyle(highlighted ? HomEaseColors.pine : HomEaseColors.ink)
+                Text(label)
+                    .font(HomEaseFont.ui(10.5, weight: .semibold, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.quiet)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(HomEaseColors.card)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(highlighted ? HomEaseColors.pine.opacity(0.28) : HomEaseColors.hairline, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(HomEaseColors.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private func activeJobWorkspace(_ job: ServiceRequest) -> some View {
@@ -457,6 +526,25 @@ struct ProviderWorkView: View {
                         .foregroundStyle(HomEaseColors.pine)
                     Spacer()
                     BookingModelBadge(bookingType: job.bookingType, language: viewModel.language)
+                    Menu {
+                        if job.status == .accepted || job.status == .onTheWay || job.status == .arrived {
+                            Button(role: .destructive) {
+                                cancelTargetJob = job
+                            } label: {
+                                Label(Strings.copy(en: "Cancel Job", ur: "کام منسوخ کریں", viewModel.language), systemImage: "xmark.circle")
+                            }
+                        }
+                        Button {
+                            viewModel.providerDisputeTarget = job
+                        } label: {
+                            Label(Strings.get("report_an_issue", viewModel.language), systemImage: "exclamationmark.triangle")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(HomEaseColors.quiet)
+                            .padding(.leading, 4)
+                    }
                 }
 
                 Text(job.serviceTitle)
@@ -525,30 +613,12 @@ struct ProviderWorkView: View {
                     }
                 }
 
-                HStack(spacing: 10) {
-                    SecondaryPillButton(title: Strings.copy(en: "Chat", ur: "چیٹ", viewModel.language), language: viewModel.language) {
-                        viewModel.openChat(for: job)
-                    }
-                    SecondaryPillButton(title: Strings.copy(en: "Voice Call", ur: "وائس کال", viewModel.language), language: viewModel.language) {
-                        viewModel.initiateVoiceCall(for: job)
-                    }
-                }
-
-                HStack {
-                    if job.status == .accepted || job.status == .onTheWay {
-                        Button(Strings.get("cancel", viewModel.language)) {
-                            cancelTargetJob = job
-                        }
-                        .font(HomEaseFont.ui(12.5, weight: .semibold))
-                        .foregroundStyle(HomEaseColors.madderClay)
-                    }
-                    Spacer()
-                    Button(Strings.get("report_an_issue", viewModel.language)) {
-                        viewModel.providerDisputeTarget = job
-                    }
-                    .font(HomEaseFont.ui(12.5, weight: .semibold))
-                    .foregroundStyle(HomEaseColors.madderClay)
-                }
+                HomEaseCommunicationStrip(
+                    phoneNumber: job.customerPhone,
+                    language: viewModel.language,
+                    onVoiceCall: { viewModel.initiateVoiceCall(for: job) },
+                    onChat: { viewModel.openChat(for: job) }
+                )
             }
         }
     }
@@ -844,6 +914,241 @@ struct ProviderJobRespondSheet: View {
                     counterPriceText = "\(job.budgetRs)"
                 }
             }
+        }
+    }
+}
+
+private struct ProviderDiagnosticQuoteSheet: View {
+    let language: AppLanguage
+    let job: ServiceRequest
+    let initialAmount: String
+    let onDismiss: () -> Void
+    let onSubmit: (Int) -> Void
+
+    @State private var amountText: String = ""
+
+    private var parsedAmount: Int? {
+        Int(amountText.filter(\.isNumber))
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(job.serviceTitle)
+                    .font(HomEaseFont.display(20, weight: .bold, language: language))
+                    .foregroundStyle(HomEaseColors.ink)
+
+                Text(Strings.copy(en: "Enter the estimated repair quote for customer approval before starting repair work.", ur: "مرمت شروع کرنے سے پہلے کسٹمر کی منظوری کے لیے تخمینہ رقم درج کریں۔", language))
+                    .font(HomEaseFont.ui(13.5, weight: .medium, language: language))
+                    .foregroundStyle(HomEaseColors.quiet)
+
+                HStack(spacing: 8) {
+                    Text("Rs")
+                        .font(HomEaseFont.display(20, weight: .bold))
+                        .foregroundStyle(HomEaseColors.pine)
+                    TextField("Amount in PKR (e.g. 2400)", text: $amountText)
+                        .keyboardType(.numberPad)
+                        .font(HomEaseFont.display(22, weight: .medium))
+                }
+                .padding(14)
+                .background(HomEaseColors.card)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(HomEaseColors.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+
+                PrimaryCTAButton(
+                    title: Strings.copy(en: "Submit Repair Quote", ur: "مرمت کی قیمت بھیجیں", language),
+                    language: language
+                ) {
+                    if let amt = parsedAmount, amt > 0 {
+                        HomEaseHaptics.notify(.success)
+                        onSubmit(amt)
+                    }
+                }
+                .disabled((parsedAmount ?? 0) <= 0)
+                .opacity((parsedAmount ?? 0) > 0 ? 1 : 0.5)
+
+                Spacer()
+            }
+            .padding(20)
+            .background(HomEaseColors.paper.ignoresSafeArea())
+            .navigationTitle(Strings.copy(en: "Diagnostic Quote", ur: "معائنہ کوٹیشن", language))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(Strings.get("cancel", language), action: onDismiss)
+                }
+            }
+            .onAppear { amountText = initialAmount }
+        }
+    }
+}
+
+private struct ProviderCancellationSheet: View {
+    let language: AppLanguage
+    let job: ServiceRequest
+    let onDismiss: () -> Void
+    let onConfirm: (String) -> Void
+
+    @State private var selectedReason: String = "Customer unreachable / phone off"
+    @State private var customNote: String = ""
+
+    private var reasons: [String] {
+        [
+            Strings.copy(en: "Customer unreachable / phone off", ur: "کسٹمر سے رابطہ نہیں ہو رہا", language),
+            Strings.copy(en: "Customer requested cancellation", ur: "کسٹمر نے منسوخ کرنے کو کہا", language),
+            Strings.copy(en: "Location too far or unreachable", ur: "پتہ بہت دور یا غیر واضح ہے", language),
+            Strings.copy(en: "Job scope changed", ur: "کام کی نوعیت مختلف ہے", language),
+            Strings.copy(en: "Vehicle or equipment problem", ur: "گاڑی یا سامان میں خرابی", language),
+            Strings.copy(en: "Personal emergency", ur: "ذاتی مجبوری", language)
+        ]
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(Strings.copy(en: "Select a reason before cancelling this active assignment.", ur: "اس فعال کام کو منسوخ کرنے کی وجہ منتخب کریں۔", language))
+                        .font(HomEaseFont.ui(13.5, weight: .medium, language: language))
+                        .foregroundStyle(HomEaseColors.quiet)
+
+                    ForEach(reasons, id: \.self) { reason in
+                        let isSelected = selectedReason == reason
+                        Button {
+                            HomEaseHaptics.selection()
+                            selectedReason = reason
+                        } label: {
+                            HStack {
+                                Text(reason)
+                                    .font(HomEaseFont.ui(13.5, weight: isSelected ? .bold : .medium, language: language))
+                                    .foregroundStyle(isSelected ? HomEaseColors.madderClay : HomEaseColors.ink)
+                                Spacer()
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isSelected ? HomEaseColors.madderClay : HomEaseColors.stone)
+                            }
+                            .padding(13)
+                            .background(isSelected ? HomEaseColors.madderClayContainer : HomEaseColors.card)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(isSelected ? HomEaseColors.madderClay : HomEaseColors.hairline, lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+
+                    TextField(Strings.copy(en: "Additional details (optional)", ur: "اضافی تفصیل (اختیاری)", language), text: $customNote)
+                        .font(HomEaseFont.ui(13.5, weight: .medium))
+                        .padding(12)
+                        .background(HomEaseColors.card)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    Button {
+                        HomEaseHaptics.notify(.error)
+                        let combined = customNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? selectedReason
+                            : "\(selectedReason) - \(customNote.trimmingCharacters(in: .whitespacesAndNewlines))"
+                        onConfirm(combined)
+                    } label: {
+                        Text(Strings.copy(en: "Confirm Cancel", ur: "منسوخ کریں", language))
+                            .font(HomEaseFont.ui(15, weight: .bold, language: language))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(HomEaseColors.madderClay)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .padding(.top, 6)
+                }
+                .padding(20)
+            }
+            .background(HomEaseColors.paper.ignoresSafeArea())
+            .navigationTitle(Strings.copy(en: "Cancel Active Job", ur: "کام منسوخ کریں", language))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(Strings.copy(en: "Keep Job", ur: "واپس", language), action: onDismiss)
+                }
+            }
+            .onAppear { selectedReason = reasons.first ?? "" }
+        }
+    }
+}
+
+private struct ProviderDisputeSheet: View {
+    let language: AppLanguage
+    let job: ServiceRequest
+    let onDismiss: () -> Void
+    let onSubmit: (String, String) -> Void
+
+    @State private var category: String = "Scope mismatch"
+    @State private var details: String = ""
+
+    private var categories: [String] {
+        [
+            Strings.copy(en: "Scope mismatch", ur: "کام کی نوعیت مختلف", language),
+            Strings.copy(en: "Customer unavailable", ur: "کسٹمر دستیاب نہیں", language),
+            Strings.copy(en: "Price disagreement", ur: "قیمت پر تنازع", language),
+            Strings.copy(en: "Safety concern", ur: "حفاظتی مسئلہ", language)
+        ]
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(job.serviceTitle)
+                        .font(HomEaseFont.display(19, weight: .bold, language: language))
+                        .foregroundStyle(HomEaseColors.ink)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(categories, id: \.self) { item in
+                                let sel = category == item
+                                Button {
+                                    category = item
+                                } label: {
+                                    Text(item)
+                                        .font(HomEaseFont.ui(12, weight: .bold, language: language))
+                                        .foregroundStyle(sel ? .white : HomEaseColors.ink)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(sel ? HomEaseColors.pine : HomEaseColors.card)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+
+                    TextField(Strings.copy(en: "Describe the issue for Operations HQ...", ur: "انتظامیہ کے لیے مسئلہ بیان کریں...", language), text: $details, axis: .vertical)
+                        .lineLimit(3...6)
+                        .padding(12)
+                        .background(HomEaseColors.card)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    PrimaryCTAButton(
+                        title: Strings.get("submit_report", language),
+                        language: language
+                    ) {
+                        let clean = details.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !clean.isEmpty {
+                            onSubmit(category, clean)
+                        }
+                    }
+                    .disabled(details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .opacity(details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+                }
+                .padding(20)
+            }
+            .background(HomEaseColors.paper.ignoresSafeArea())
+            .navigationTitle(Strings.get("report_an_issue", language))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(Strings.get("cancel", language), action: onDismiss)
+                }
+            }
+            .onAppear { category = categories.first ?? "Other" }
         }
     }
 }

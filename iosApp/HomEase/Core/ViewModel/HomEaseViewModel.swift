@@ -31,6 +31,14 @@ enum ProviderTab: Int, CaseIterable {
     case account = 2
 }
 
+enum ProviderJobsFilter: String, CaseIterable {
+    case active
+    case today
+    case upcoming
+    case offers
+    case completed
+}
+
 enum StartupLoadState: Equatable {
     case loading
     case slowLoading
@@ -47,6 +55,7 @@ final class HomEaseViewModel: ObservableObject {
     @Published var isRetryingConnection: Bool = false
     @Published var customerTab: CustomerTab = .home
     @Published var providerTab: ProviderTab = .work
+    @Published var providerJobsFilter: ProviderJobsFilter = .active
     @Published var language: AppLanguage = .english
     @Published var activeRole: UserRole = .customer
     @Published var isGuestMode: Bool = false
