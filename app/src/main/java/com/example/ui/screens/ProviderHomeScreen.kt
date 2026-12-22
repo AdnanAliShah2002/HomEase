@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.foundation.lazy.LazyRow
@@ -68,6 +69,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -211,7 +213,7 @@ fun ProviderHomeScreen(
     onOpenProviderCopilot: (String?, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
-    var isOnline by remember(provider.isOnline) { mutableStateOf(provider.isOnline) }
+    val isOnline = provider.isOnline
     var counterTargetJob by remember { mutableStateOf<ServiceRequestEntity?>(null) }
     var counterPriceInput by remember { mutableStateOf("") }
     var counterNoteInput by remember { mutableStateOf("") }
@@ -661,14 +663,59 @@ fun ProviderHomeScreen(
                         .padding(horizontal = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = if (language == AppLanguage.URDU) "ٹیکنیشن · کام" else "TECHNICIAN · WORK",
-                        fontFamily = HomEaseUiFont,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ConciergeQuiet,
-                        letterSpacing = 0.8.sp
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (language == AppLanguage.URDU) "ٹیکنیشن · کام" else "TECHNICIAN · WORK",
+                            fontFamily = HomEaseUiFont,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeQuiet,
+                            letterSpacing = 0.8.sp
+                        )
+                        Surface(
+                            onClick = { if (!isRefreshingStatus) onCheckVerificationStatus() },
+                            shape = RoundedCornerShape(999.dp),
+                            color = ConciergePine.copy(alpha = 0.1f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, ConciergePine.copy(alpha = 0.22f)),
+                            modifier = Modifier.testTag("provider_refresh_ping_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isRefreshingStatus) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ConciergePine
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Refresh status and jobs",
+                                        tint = ConciergePine,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isRefreshingStatus) {
+                                        if (language == AppLanguage.URDU) "تازہ ہو رہا ہے" else "Syncing..."
+                                    } else {
+                                        if (language == AppLanguage.URDU) "تازہ کریں" else "Refresh"
+                                    },
+                                    fontFamily = HomEaseUiFont,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ConciergePine
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = workHeadline,
                         fontFamily = homEaseFontFor(language, display = true),
@@ -715,9 +762,8 @@ fun ProviderHomeScreen(
 
                             GlassSwitch(
                                 checked = isOnline,
-                                onCheckedChange = {
-                                    isOnline = it
-                                    onToggleOnline(it)
+                                onCheckedChange = { next ->
+                                    onToggleOnline(next)
                                 },
                                 modifier = Modifier.testTag("provider_online_switch")
                             )
@@ -754,8 +800,52 @@ fun ProviderHomeScreen(
                                 isApproved -> Color(0xFF065F46)
                                 providerStatusUpper in setOf("REJECTED", "SUSPENDED") -> Color(0xFF991B1B)
                                 else -> Color(0xFF92400E)
-                            }
+                            },
+                            modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            onClick = { if (!isRefreshingStatus) onCheckVerificationStatus() },
+                            modifier = Modifier.size(28.dp).testTag("provider_status_refresh_btn")
+                        ) {
+                            if (isRefreshingStatus) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = if (isApproved) AppleSystemGreen else AppleSystemOrangeDark
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh verification status",
+                                    tint = if (isApproved) AppleSystemGreen else AppleSystemOrangeDark,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (isApproved && !statusCheckMessage.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ForestContainer)
+                                .border(0.5.dp, ConciergePine.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = statusCheckMessage,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PineInk,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onClearStatusMessage, modifier = Modifier.size(22.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = ConciergePine, modifier = Modifier.size(14.dp))
+                            }
+                        }
                     }
                 }
             }

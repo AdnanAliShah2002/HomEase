@@ -1033,8 +1033,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             if (newRole == UserRole.PROVIDER) {
+                watchProviderProfileRealtime()
                 watchProviderJobsAndOffers(phone)
                 loadProviderDashboardData()
+                refreshProviderStatus(userInitiated = false)
             }
         }
         _currentDestination.value = if (newRole == UserRole.PROVIDER) {
@@ -1155,7 +1157,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
                 if (_currentDestination.value == AppNavDestination.SPLASH) {
                     _currentDestination.value = if (savedRole == UserRole.PROVIDER) {
+                        watchProviderProfileRealtime()
                         watchProviderJobsAndOffers(savedPhone)
+                        refreshProviderStatus(userInitiated = false)
                         val latestUser = _currentUser.value ?: user
                         val isApproved = latestUser?.status?.uppercase() in setOf("APPROVED", "ACTIVE")
                         val wasOnline = (latestUser?.isOnline ?: false) && isApproved
@@ -1419,6 +1423,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                         sessionManager.saveSession(user.phone, "PROVIDER")
                         _activeRole.value = UserRole.PROVIDER
                         fetchFcmTokenAndRegister()
+                        watchProviderProfileRealtime()
                         watchProviderJobsAndOffers(user.phone)
                         if (isApproved && remoteOnline) {
                             toggleProviderOnline(true)
@@ -1580,6 +1585,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun proceedToProviderDashboard() {
+        watchProviderProfileRealtime()
         val phone = _currentPhoneNumber.value
         if (phone.isNotBlank()) {
             watchProviderJobsAndOffers(phone)
@@ -4440,21 +4446,138 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private var providerJobsRealtimeChannel: com.example.data.remote.RealtimeChannel? = null
     private var providerJobRealtimeJob: kotlinx.coroutines.Job? = null
     private var providerJobPollingJob: kotlinx.coroutines.Job? = null
+    private var providerProfileRealtimeChannel: com.example.data.remote.RealtimeChannel? = null
+    private var providerProfileRealtimeJob: kotlinx.coroutines.Job? = null
+
+    private fun applyRemoteProviderProfile(current: UserEntity, profile: JSONObject): UserEntity {
+        val remoteStatus = profile.optString("status", current.status.ifBlank { "pending" }).uppercase()
+        val isApproved = remoteStatus == "APPROVED" || remoteStatus == "ACTIVE"
+        val remoteRejection = profile.optString("rejection_reason", "")
+            .takeIf { it.isNotBlank() && !it.equals("null", true) }
+        _providerRejectionReason.value = remoteRejection
+
+        val categoriesCsv = profile.optJSONArray("service_categories")?.let { arr ->
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() && !it.equals("null", true) }?.let { add(it) }
+                }
+            }.joinToString(",")
+        }?.takeIf { it.isNotBlank() } ?: current.categoriesCsv
+
+        val remoteName = profile.optString("full_name", "")
+            .takeIf { it.isNotBlank() && !it.equals("null", true) } ?: current.name
+        val remoteCity = profile.optString("city_area", "")
+            .takeIf { it.isNotBlank() && !it.equals("null", true) } ?: current.cityArea
+        val remoteShop = profile.optString("business_name", "")
+            .takeIf { it.isNotBlank() && !it.equals("null", true) } ?: current.shopName
+        val remoteRadius = profile.optInt("service_radius_km", 0)
+            .takeIf { it > 0 } ?: current.serviceRadiusKm
+        val remoteOnline = if (profile.has("is_online") && !profile.isNull("is_online")) {
+            profile.optBoolean("is_online", current.isOnline)
+        } else {
+            current.isOnline
+        }
+
+        val updated = current.copy(
+            status = remoteStatus,
+            isOnline = isApproved && remoteOnline,
+            name = remoteName,
+            cityArea = remoteCity,
+            shopName = remoteShop,
+            categoriesCsv = categoriesCsv,
+            serviceRadiusKm = remoteRadius,
+            avgRating = if (profile.has("avg_rating") && !profile.isNull("avg_rating")) profile.optDouble("avg_rating", current.avgRating) else current.avgRating,
+            totalJobs = if (profile.has("total_jobs") && !profile.isNull("total_jobs")) profile.optInt("total_jobs", current.totalJobs) else current.totalJobs
+        )
+        if (isApproved && _providerActionError.value?.contains("approved providers", ignoreCase = true) == true) {
+            _providerActionError.value = null
+        }
+        return updated
+    }
+
+    fun watchProviderProfileRealtime() {
+        val sessionUserId = supabaseClient.getSession()?.userId ?: return
+        if (!supabaseClient.isAuthenticated()) return
+        providerProfileRealtimeChannel?.unsubscribe()
+        providerProfileRealtimeJob?.cancel()
+
+        val channel = supabaseClient.realtime.channel("provider-profile-$sessionUserId")
+        providerProfileRealtimeChannel = channel
+        val flow = channel.postgresChangeFlow<JSONObject>("public") {
+            table = "service_providers"
+            filter = "id=eq.$sessionUserId"
+        }
+        channel.subscribe()
+
+        providerProfileRealtimeJob = viewModelScope.launch {
+            flow.collect { action ->
+                try {
+                    val record = action.record
+                    val current = _currentUser.value ?: return@collect
+                    if (current.role != "PROVIDER") return@collect
+                    val prevStatus = current.status.uppercase()
+                    val updated = applyRemoteProviderProfile(current, record)
+                    repository.saveUser(updated)
+                    _currentUser.value = updated
+
+                    val nextStatus = updated.status.uppercase()
+                    val nowApproved = nextStatus == "APPROVED" || nextStatus == "ACTIVE"
+                    if (nowApproved && prevStatus != nextStatus) {
+                        _providerActionError.value = null
+                        _statusCheckMessage.value = if (_language.value == AppLanguage.URDU) {
+                            "آپ کا اکاؤنٹ ایڈمن نے منظور کر لیا ہے! اب آپ آن لائن ہو سکتے ہیں۔"
+                        } else {
+                            "Approved by Operations HQ! You can go online now."
+                        }
+                        loadProviderDashboardData()
+                        if (updated.phone.isNotBlank()) {
+                            watchProviderJobsAndOffers(updated.phone)
+                        }
+                    } else if (!nowApproved && prevStatus != nextStatus) {
+                        _statusCheckMessage.value = when (nextStatus) {
+                            "REJECTED" -> _providerRejectionReason.value?.let { "Application rejected: $it" }
+                                ?: "Application was not approved by admin."
+                            "SUSPENDED" -> _providerRejectionReason.value?.let { "Account suspended: $it" }
+                                ?: "Provider account is currently suspended."
+                            else -> "Status: Under review by admin."
+                        }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("HomeaseViewModel", "Error in provider profile realtime flow", e)
+                }
+            }
+        }
+    }
 
     fun toggleProviderOnline(isOnline: Boolean) {
         viewModelScope.launch {
+            _providerActionError.value = null
+            _providerActionNotice.value = null
             val phone = _currentPhoneNumber.value
-            val latestUser = _currentUser.value ?: repository.getUser(phone)
-            val statusUpper = latestUser?.status?.uppercase() ?: "PENDING"
+            var latestUser = _currentUser.value ?: repository.getUser(phone)
+            var statusUpper = latestUser?.status?.uppercase() ?: "PENDING"
+            if (isOnline && statusUpper != "APPROVED" && statusUpper != "ACTIVE") {
+                val sessionUserId = supabaseClient.getSession()?.userId ?: ""
+                if (sessionUserId.isNotBlank()) {
+                    val freshProfile = supabaseClient.getProviderOwnProfile(sessionUserId).getOrNull()
+                    if (freshProfile != null && latestUser != null) {
+                        val synced = applyRemoteProviderProfile(latestUser, freshProfile)
+                        repository.saveUser(synced)
+                        _currentUser.value = synced
+                        latestUser = synced
+                        statusUpper = synced.status.uppercase()
+                    }
+                }
+            }
             if (isOnline && statusUpper != "APPROVED" && statusUpper != "ACTIVE") {
                 _providerActionError.value = "Only approved providers can go online."
                 repository.setProviderOnline(phone, false)
-                _currentUser.value = _currentUser.value?.copy(isOnline = false)
+                _currentUser.value = latestUser?.copy(isOnline = false)
                 return@launch
             }
 
             repository.setProviderOnline(phone, isOnline)
-            _currentUser.value = _currentUser.value?.copy(isOnline = isOnline)
+            _currentUser.value = latestUser?.copy(isOnline = isOnline)
 
             // Update is_online & timestamped GPS presence in Supabase service_providers table
             val presenceRes = supabaseClient.updateProviderPresence(
@@ -4597,18 +4720,23 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun refreshProviderStatus() {
+    fun refreshProviderStatus(userInitiated: Boolean = true) {
         viewModelScope.launch {
             val current = _currentUser.value ?: return@launch
             if (current.role != "PROVIDER") return@launch
 
-            _isRefreshingStatus.value = true
-            _statusCheckMessage.value = null
+            if (userInitiated) {
+                _isRefreshingStatus.value = true
+                _statusCheckMessage.value = null
+            }
+            _providerActionError.value = null
 
             val sessionUserId = supabaseClient.getSession()?.userId ?: ""
             if (sessionUserId.isBlank()) {
-                _statusCheckMessage.value = "Session expired. Please sign in again."
-                _isRefreshingStatus.value = false
+                if (userInitiated) {
+                    _statusCheckMessage.value = "Session expired. Please sign in again."
+                    _isRefreshingStatus.value = false
+                }
                 return@launch
             }
 
@@ -4616,35 +4744,55 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             _isRefreshingStatus.value = false
 
             if (result.isSuccess) {
-                loadProviderDashboardData()
                 val profile = result.getOrNull()
                 if (profile != null) {
-                    val remoteStatus = profile.optString("status", "pending").uppercase()
-                    val remoteRejection = profile.optString("rejection_reason", "")
-                        .takeIf { it.isNotBlank() && !it.equals("null", true) }
-                    _providerRejectionReason.value = remoteRejection
-                    val updated = current.copy(
-                        status = remoteStatus,
-                        isOnline = if (remoteStatus == "APPROVED" || remoteStatus == "ACTIVE") current.isOnline else false
-                    )
+                    val updated = applyRemoteProviderProfile(current, profile)
                     repository.saveUser(updated)
                     _currentUser.value = updated
 
-                    if (remoteStatus == "APPROVED" || remoteStatus == "ACTIVE") {
-                        _statusCheckMessage.value = "Your application has been approved by admin!"
-                    } else if (remoteStatus == "REJECTED") {
-                        _statusCheckMessage.value = remoteRejection?.let { "Application rejected: $it" }
-                            ?: "Application was not approved by admin."
-                    } else if (remoteStatus == "SUSPENDED") {
-                        _statusCheckMessage.value = remoteRejection?.let { "Account suspended: $it" }
-                            ?: "Provider account is currently suspended."
-                    } else {
-                        _statusCheckMessage.value = "Status: Under review by admin."
+                    val remoteStatus = updated.status.uppercase()
+                    val isApproved = remoteStatus == "APPROVED" || remoteStatus == "ACTIVE"
+                    loadProviderDashboardData()
+                    if (isApproved && updated.phone.isNotBlank()) {
+                        watchProviderProfileRealtime()
+                        watchProviderJobsAndOffers(updated.phone)
+                        if (updated.isOnline) {
+                            refreshProviderGpsLocation()
+                            val openRes = supabaseClient.getOpenJobs(null)
+                            if (openRes.isSuccess) {
+                                val jobList = openRes.getOrThrow()
+                                val openRemoteIds = jobList.mapNotNull { it.optString("id").takeIf { id -> id.isNotBlank() } }
+                                repository.reconcileOpenJobs(openRemoteIds)
+                                for (jobObj in jobList) {
+                                    repository.syncRemoteJob(jsonToServiceRequestEntity(jobObj))
+                                }
+                            }
+                        }
                     }
-                } else {
+
+                    if (userInitiated) {
+                        if (isApproved) {
+                            _statusCheckMessage.value = if (_language.value == AppLanguage.URDU) {
+                                "تازہ ہو گیا · آپ کا اکاؤنٹ تصدیق شدہ ہے"
+                            } else if (updated.isOnline) {
+                                "Synced just now · Approved & Online"
+                            } else {
+                                "Synced just now · Approved & Verified"
+                            }
+                        } else if (remoteStatus == "REJECTED") {
+                            _statusCheckMessage.value = _providerRejectionReason.value?.let { "Application rejected: $it" }
+                                ?: "Application was not approved by admin."
+                        } else if (remoteStatus == "SUSPENDED") {
+                            _statusCheckMessage.value = _providerRejectionReason.value?.let { "Account suspended: $it" }
+                                ?: "Provider account is currently suspended."
+                        } else {
+                            _statusCheckMessage.value = "Synced just now · Still under review by admin."
+                        }
+                    }
+                } else if (userInitiated) {
                     _statusCheckMessage.value = "No provider profile found on server."
                 }
-            } else {
+            } else if (userInitiated) {
                 val err = result.exceptionOrNull()?.message ?: "Failed to query server"
                 _statusCheckMessage.value = "Status check error: $err"
             }
