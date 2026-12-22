@@ -256,8 +256,8 @@ fun ProviderRegistrationScreen(
         val catsList = selectedCategories.toList()
         val obj = ProviderOnboardingDraft(
             fullName = fullName.trim().ifBlank { null },
-            cnicNumber = cnicNumber.trim().ifBlank { null },
-            dateOfBirth = dateOfBirth.trim().ifBlank { null },
+            hasCnicNumber = isValidPakistaniCnic(cnicNumber),
+            hasDateOfBirth = isAdultDateOfBirth(dateOfBirth),
             cityArea = cityArea.trim().ifBlank { null },
             homeAddress = homeAddress.trim().ifBlank { null },
             lat = providerLat,
@@ -268,9 +268,8 @@ fun ProviderRegistrationScreen(
             businessName = shopName.trim().ifBlank { null },
             bio = bio.trim().ifBlank { null },
             referenceName = referenceName.trim().ifBlank { null },
-            referencePhone = referencePhone.trim().ifBlank { null },
             payoutMethod = payoutMethod,
-            payoutAccountNumber = if (payoutMethod == "Cash") "" else payoutAccountNumber.trim(),
+            hasPayoutAccountNumber = payoutMethod != "Cash" && isValidMobileWalletNumber(payoutAccountNumber),
             focusedCard = focus,
             hasProfilePhoto = !profilePhotoUri.isNullOrBlank(),
             hasCnicFront = !cnicFrontUri.isNullOrBlank(),
@@ -279,8 +278,8 @@ fun ProviderRegistrationScreen(
         )
         val json = JSONObject().apply {
             obj.fullName?.let { put("full_name", it) }
-            if (isValidPakistaniCnic(cnicNumber)) put("cnic_number", cnicNumber.trim())
-            if (isAdultDateOfBirth(dateOfBirth)) put("date_of_birth", dateOfBirth.trim())
+            put("has_cnic_number", obj.hasCnicNumber)
+            put("has_date_of_birth", obj.hasDateOfBirth)
             obj.cityArea?.let { put("city_area", it) }
             obj.homeAddress?.let { put("home_address", it) }
             if (providerLat != null && providerLng != null) {
@@ -291,7 +290,7 @@ fun ProviderRegistrationScreen(
             if (expNum != null) put("years_of_experience", expNum)
             put("service_radius_km", radiusKm.toInt().coerceIn(2, 40))
             put("payout_method", payoutMethod)
-            put("payout_account_number", obj.payoutAccountNumber.orEmpty())
+            put("has_payout_account_number", obj.hasPayoutAccountNumber)
             put("has_profile_photo", obj.hasProfilePhoto)
             put("has_cnic_front", obj.hasCnicFront)
             put("has_cnic_back", obj.hasCnicBack)
@@ -325,8 +324,6 @@ fun ProviderRegistrationScreen(
     LaunchedEffect(onboardingDraft) {
         val d = onboardingDraft ?: return@LaunchedEffect
         d.fullName?.takeIf { it.isNotBlank() }?.let { fullName = it }
-        d.cnicNumber?.takeIf { it.isNotBlank() }?.let { cnicNumber = formatPakistaniCnic(it) }
-        d.dateOfBirth?.takeIf { it.isNotBlank() }?.let { dateOfBirth = it }
         d.cityArea?.takeIf { it.isNotBlank() }?.let { cityArea = it }
         d.homeAddress?.takeIf { it.isNotBlank() }?.let { nextAddr ->
             if (!nextAddr.equals(homeAddress, ignoreCase = true)) {
@@ -344,9 +341,7 @@ fun ProviderRegistrationScreen(
         d.businessName?.takeIf { it.isNotBlank() }?.let { shopName = it }
         d.bio?.takeIf { it.isNotBlank() }?.let { bio = it }
         d.referenceName?.takeIf { it.isNotBlank() }?.let { referenceName = it }
-        d.referencePhone?.takeIf { it.isNotBlank() }?.let { referencePhone = it }
         d.payoutMethod?.takeIf { it.isNotBlank() }?.let { payoutMethod = it }
-        d.payoutAccountNumber?.let { payoutAccountNumber = it }
 
         when (d.focusedCard) {
             "identity", "location", "documents" -> currentStep = 1
@@ -375,7 +370,16 @@ fun ProviderRegistrationScreen(
         }
     }
 
-    LaunchedEffect(profilePhotoUri, cnicFrontUri, cnicBackUri, businessPhotoUri) {
+    LaunchedEffect(
+        profilePhotoUri,
+        cnicFrontUri,
+        cnicBackUri,
+        businessPhotoUri,
+        cnicNumber,
+        dateOfBirth,
+        payoutMethod,
+        payoutAccountNumber
+    ) {
         val (draftObj, patchJson) = buildSeedAndPatch()
         onSyncOnboardingDraft(draftObj, patchJson)
     }

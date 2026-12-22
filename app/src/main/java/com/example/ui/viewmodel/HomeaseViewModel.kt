@@ -337,6 +337,9 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             onboardingStateProvider = {
                 val d = _providerOnboardingDraft.value
                 JSONObject().apply {
+                    put("has_cnic_number", d?.hasCnicNumber == true)
+                    put("has_date_of_birth", d?.hasDateOfBirth == true)
+                    put("has_payout_account_number", d?.hasPayoutAccountNumber == true)
                     put("has_profile_photo", d?.hasProfilePhoto == true)
                     put("has_cnic_front", d?.hasCnicFront == true)
                     put("has_cnic_back", d?.hasCnicBack == true)

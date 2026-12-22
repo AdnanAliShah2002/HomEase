@@ -93,8 +93,8 @@ interface DraftPlan {
 
 interface ProviderOnboardingDraft {
   full_name?: string | null
-  cnic_number?: string | null
-  date_of_birth?: string | null
+  has_cnic_number?: boolean
+  has_date_of_birth?: boolean
   city_area?: string | null
   home_address?: string | null
   lat?: number | null
@@ -105,9 +105,8 @@ interface ProviderOnboardingDraft {
   business_name?: string | null
   bio?: string | null
   reference_name?: string | null
-  reference_phone?: string | null
   payout_method?: string | null
-  payout_account_number?: string | null
+  has_payout_account_number?: boolean
   focused_card?: string | null
   has_profile_photo?: boolean
   has_cnic_front?: boolean
@@ -341,6 +340,53 @@ async function createConfirmation(
   return data
 }
 
+function normDraftValue(v: unknown): unknown {
+  if (v === undefined || v === "") return null
+  return v
+}
+
+function hasMaterialBookingDraftChange(
+  prevDraft: DraftPlan,
+  nextDraft: DraftPlan,
+  isReset = false,
+): boolean {
+  if (isReset) return true
+  const keys: Array<keyof DraftPlan> = [
+    "category_id",
+    "specific_problem",
+    "service_note",
+    "asset_name",
+    "booking_type",
+    "dispatch_mode",
+    "requested_date_iso",
+    "preferred_time_window",
+    "schedule_flexibility",
+    "urgency",
+    "explicit_budget_rs",
+    "diagnostic_fee_rs",
+    "city_area",
+    "full_address",
+    "lat",
+    "lng",
+    "hazard_category",
+    "is_safety_sensitive",
+    "related_prior_job_id",
+    "use_prior_context",
+  ]
+  for (const key of keys) {
+    if (key === "city_area" || key === "full_address") {
+      const a = String(prevDraft[key] ?? "").trim().toLowerCase()
+      const b = String(nextDraft[key] ?? "").trim().toLowerCase()
+      if (a !== b) return true
+      continue
+    }
+    if (normDraftValue(prevDraft[key]) !== normDraftValue(nextDraft[key])) {
+      return true
+    }
+  }
+  return false
+}
+
 async function invalidatePendingBookingConfirmations(
   supabaseAdmin: SupabaseClient,
   conversationId: string,
@@ -358,34 +404,6 @@ async function invalidatePendingBookingConfirmations(
   return Array.isArray(data) && data.length > 0
 }
 
-function normalizeCnicNumber(raw: unknown): string | null {
-  if (typeof raw !== "string") return null
-  let digits = ""
-  for (const ch of raw) {
-    if (ch >= "0" && ch <= "9") digits += ch
-  }
-  if (digits.length !== 13) return null
-  return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12, 13)}`
-}
-
-function validateAdultDobIso(raw: unknown, todayIso: string): string | null {
-  if (typeof raw !== "string") return null
-  const clean = raw.trim()
-  if (clean.length !== 10 || clean[4] !== "-" || clean[7] !== "-") return null
-  const y = Number(clean.slice(0, 4))
-  const m = Number(clean.slice(5, 7))
-  const d = Number(clean.slice(8, 10))
-  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null
-  if (m < 1 || m > 12 || d < 1 || d > 31) return null
-  const ty = Number(todayIso.slice(0, 4))
-  const tm = Number(todayIso.slice(5, 7))
-  const td = Number(todayIso.slice(8, 10))
-  let age = ty - y
-  if (tm < m || (tm === m && td < d)) age -= 1
-  if (age < 18 || age > 95) return null
-  return clean
-}
-
 function normalizePayoutMethod(raw: unknown): string | null {
   if (typeof raw !== "string") return null
   const low = raw.trim().toLowerCase()
@@ -395,23 +413,94 @@ function normalizePayoutMethod(raw: unknown): string | null {
   return null
 }
 
-function normalizeWalletAccount(raw: unknown): string | null {
-  if (typeof raw !== "string") return null
-  let digits = ""
-  for (const ch of raw) {
-    if (ch >= "0" && ch <= "9") digits += ch
+function sanitizeOnboardingDraft(raw: unknown): ProviderOnboardingDraft {
+  if (!raw || typeof raw !== "object") return {}
+  const src = raw as Record<string, unknown>
+  const out: ProviderOnboardingDraft = {}
+  if (typeof src.full_name === "string" && src.full_name.trim()) out.full_name = sanitizeUntrustedText(src.full_name, 80)
+  if (typeof src.city_area === "string" && src.city_area.trim()) out.city_area = sanitizeUntrustedText(src.city_area, 80)
+  if (typeof src.home_address === "string" && src.home_address.trim()) out.home_address = sanitizeUntrustedText(src.home_address, 220)
+  if (typeof src.lat === "number" && Number.isFinite(src.lat)) out.lat = src.lat
+  if (typeof src.lng === "number" && Number.isFinite(src.lng)) out.lng = src.lng
+  if (Array.isArray(src.service_categories)) {
+    const cats = src.service_categories.filter((c): c is string => typeof c === "string" && ALLOWED_VERTICALS.has(c.trim())).map((c) => c.trim())
+    if (cats.length > 0) out.service_categories = Array.from(new Set(cats))
   }
-  if (digits.startsWith("92") && digits.length === 12) digits = "0" + digits.slice(2)
-  if (digits.length === 10 && digits.startsWith("3")) digits = "0" + digits
-  if (digits.length === 11 && digits.startsWith("03")) return digits
-  return null
+  if (typeof src.years_of_experience === "number" && Number.isFinite(src.years_of_experience)) {
+    out.years_of_experience = Math.max(0, Math.min(70, Math.round(src.years_of_experience)))
+  }
+  if (typeof src.service_radius_km === "number" && Number.isFinite(src.service_radius_km)) {
+    out.service_radius_km = Math.max(2, Math.min(40, Math.round(src.service_radius_km)))
+  }
+  if (typeof src.business_name === "string" && src.business_name.trim()) out.business_name = sanitizeUntrustedText(src.business_name, 80)
+  if (typeof src.bio === "string" && src.bio.trim()) out.bio = sanitizeUntrustedText(src.bio, 260)
+  if (typeof src.reference_name === "string" && src.reference_name.trim()) out.reference_name = sanitizeUntrustedText(src.reference_name, 80)
+  const pm = normalizePayoutMethod(src.payout_method)
+  if (pm) out.payout_method = pm
+  if (typeof src.focused_card === "string" && ONBOARDING_FOCUS_CARDS.has(src.focused_card)) {
+    out.focused_card = src.focused_card
+  }
+  if (typeof src.has_cnic_number === "boolean") out.has_cnic_number = src.has_cnic_number
+  if (typeof src.has_date_of_birth === "boolean") out.has_date_of_birth = src.has_date_of_birth
+  if (typeof src.has_payout_account_number === "boolean") out.has_payout_account_number = src.has_payout_account_number
+  if (typeof src.has_profile_photo === "boolean") out.has_profile_photo = src.has_profile_photo
+  if (typeof src.has_cnic_front === "boolean") out.has_cnic_front = src.has_cnic_front
+  if (typeof src.has_cnic_back === "boolean") out.has_cnic_back = src.has_cnic_back
+  if (typeof src.has_business_photo === "boolean") out.has_business_photo = src.has_business_photo
+  return out
+}
+
+function redactSensitiveOnboardingText(raw: string): string {
+  if (!raw) return ""
+  let text = raw
+    .replace(/(?<![A-Za-z0-9])PK\d{2}[A-Z0-9]{10,24}(?![A-Za-z0-9])/gi, "[ACCOUNT_REDACTED]")
+    .replace(/(?<!\d)(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\d|3[01])(?!\d)/g, "[DOB_REDACTED]")
+    .replace(/(?<!\d)(?:0?[1-9]|[12]\d|3[01])[-/](?:0?[1-9]|1[0-2])[-/](?:19|20)\d{2}(?!\d)/g, "[DOB_REDACTED]")
+    .replace(/(?<!\d)(?:0?[1-9]|[12]\d|3[01])\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?:19|20)\d{2}(?!\d)/gi, "[DOB_REDACTED]")
+    .replace(/(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?:0?[1-9]|[12]\d|3[01]),?\s+(?:19|20)\d{2}(?!\d)/gi, "[DOB_REDACTED]")
+
+  // Linear-time digit span scanner for CNIC (13 digits), phones, and bank/wallet accounts (10+ digits)
+  let out = ""
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    const isPlusBeforeDigit = ch === "+" && i + 1 < text.length && text[i + 1] >= "0" && text[i + 1] <= "9"
+    const isDigit = ch >= "0" && ch <= "9"
+    if (!isDigit && !isPlusBeforeDigit) {
+      out += ch
+      i += 1
+      continue
+    }
+    let j = isPlusBeforeDigit ? i + 1 : i
+    let digitCount = 0
+    while (j < text.length) {
+      const c = text[j]
+      if (c >= "0" && c <= "9") {
+        digitCount += 1
+        j += 1
+      } else if ((c === "-" || c === " ") && j + 1 < text.length && text[j + 1] >= "0" && text[j + 1] <= "9") {
+        j += 1
+      } else {
+        break
+      }
+    }
+    if (digitCount === 13) {
+      out += "[CNIC_REDACTED]"
+    } else if (digitCount >= 10) {
+      out += "[ACCOUNT_REDACTED]"
+    } else {
+      out += text.slice(i, j)
+    }
+    i = j
+  }
+  return out
 }
 
 function computeMissingProviderFields(draft: ProviderOnboardingDraft): string[] {
   const missing: string[] = []
   if (!draft.full_name || String(draft.full_name).trim().length < 2) missing.push("full_name")
-  if (!normalizeCnicNumber(draft.cnic_number)) missing.push("cnic_number")
-  if (!draft.date_of_birth) missing.push("date_of_birth")
+  if (draft.has_cnic_number !== true) missing.push("cnic_number")
+  if (draft.has_date_of_birth !== true) missing.push("date_of_birth")
   if (!draft.city_area || String(draft.city_area).trim().length < 2) missing.push("city_area")
   if (!draft.home_address || String(draft.home_address).trim().length < 4) missing.push("home_address")
   if (!Array.isArray(draft.service_categories) || draft.service_categories.length === 0) missing.push("service_categories")
@@ -423,7 +512,7 @@ function computeMissingProviderFields(draft: ProviderOnboardingDraft): string[] 
   const pm = normalizePayoutMethod(draft.payout_method)
   if (!pm) {
     missing.push("payout_method")
-  } else if (pm !== "Cash" && !normalizeWalletAccount(draft.payout_account_number)) {
+  } else if (pm !== "Cash" && draft.has_payout_account_number !== true) {
     missing.push("payout_account_number")
   }
   return missing
@@ -637,13 +726,11 @@ const PROVIDER_ONBOARDING_DECLARATIONS = [
   },
   {
     name: "update_provider_onboarding_draft",
-    description: "Save validated provider onboarding details progressively as the technician speaks in English, Urdu, or Roman Urdu, and focus the relevant contextual input card on screen.",
+    description: "Save non-sensitive provider onboarding details (name, area/address, skills, experience, coverage radius, payout method choice, card focus) as the technician speaks in English, Urdu, or Roman Urdu. NEVER pass CNIC digits, date of birth, wallet/bank account numbers, or reference phone numbers.",
     parameters: {
       type: "OBJECT",
       properties: {
         full_name: { type: "STRING" },
-        cnic_number: { type: "STRING", description: "13-digit Pakistani CNIC" },
-        date_of_birth: { type: "STRING", description: "YYYY-MM-DD (must be 18+ years old)" },
         city_area: { type: "STRING" },
         home_address: { type: "STRING" },
         service_categories: { type: "ARRAY", items: { type: "STRING" }, description: "From: plumbing, electrical, ac_repair, appliance_repair" },
@@ -652,9 +739,7 @@ const PROVIDER_ONBOARDING_DECLARATIONS = [
         business_name: { type: "STRING" },
         bio: { type: "STRING" },
         reference_name: { type: "STRING" },
-        reference_phone: { type: "STRING" },
         payout_method: { type: "STRING", description: "Cash, JazzCash, or EasyPaisa" },
-        payout_account_number: { type: "STRING", description: "Required 11-digit mobile wallet number for JazzCash or EasyPaisa" },
         focused_card: { type: "STRING", description: "identity, location, skills, documents, payout, or review" },
       },
     },
@@ -700,26 +785,28 @@ function buildProviderOnboardingInstructionText(params: {
   isResubmission: boolean
   rejectionReason: string | null
 }): string {
-  const missing = computeMissingProviderFields(params.draft)
+  const safeDraft = sanitizeOnboardingDraft(params.draft)
+  const missing = computeMissingProviderFields(safeDraft)
   return `You are HomEase Provider Onboarding Assistant — a warm, respectful, practical voice guide helping a technician register on HomEase after WhatsApp verification.
 Current Asia/Karachi date/time: ${params.clock.todayIso} (${params.clock.weekday}), ${params.clock.currentTime} PKT. Preferred UI language: ${params.langPref}.
 
-VOICE & LANGUAGE RULES (CRITICAL):
+VOICE, PRIVACY & LANGUAGE RULES (CRITICAL):
 1. Understand English, Pakistani Urdu, Roman Urdu, and mixed Urdu-English speech. Respond naturally in the same language mix the technician speaks.
 2. SCRIPT RULE: Whenever writing or transcribing Urdu words, you MUST use Pakistani Urdu Perso-Arabic script (اردو). NEVER output Hindi Devanagari script.
-3. Keep replies concise and encouraging (1-3 short sentences). Guide step-by-step without asking for all 12 fields at once:
-   Stage 1 (identity): Full Name, 13-digit CNIC, and Date of Birth (must be 18+).
+3. PRIVACY & SECURE FIELDS RULE (STRICT): NEVER ask the technician to speak, spell out, or read aloud their CNIC number, date of birth, mobile wallet/bank account number, reference phone number, or document contents. When \`cnic_number\` or \`date_of_birth\` is missing, call \`update_provider_onboarding_draft(focused_card: "identity")\` and warmly guide them to type those private details into the secure native fields on the screen. When \`payout_account_number\` is missing (for JazzCash or EasyPaisa), call \`update_provider_onboarding_draft(focused_card: "payout")\` and guide them to enter their wallet/account number in the secure native field on screen.
+4. Keep replies concise and encouraging (1-3 short sentences). Guide step-by-step without asking for everything at once:
+   Stage 1 (identity): Collect Full Name by voice/card, and guide them to type their 13-digit CNIC and Date of Birth (18+) into the secure Identity card on screen.
    Stage 2 (location): City/Area and Street/Home Address — offer the map/GPS pin control via request_location_pin.
    Stage 3 (skills): Trade categories (plumbing, electrical, ac_repair, appliance_repair), years of experience, and coverage radius (2-40 km).
-   Stage 4 (documents): Profile selfie/photo, CNIC front photo, and CNIC back photo — trigger request_document_capture one document at a time when ready so the technician taps Camera or Photo Library. NEVER claim you took or uploaded a photo automatically.
-   Stage 5 (payout): Payout preference (Cash, JazzCash, or EasyPaisa, plus 03XX account number for mobile wallets).
+   Stage 4 (documents): Profile selfie/photo, CNIC front photo, and CNIC back photo — trigger request_document_capture one document at a time when ready so the technician taps Camera or Photo Library. NEVER claim you took or uploaded a photo automatically, and NEVER ask them to read document details aloud.
+   Stage 5 (payout): Discuss Cash vs JazzCash vs EasyPaisa choice by voice; if wallet/account number is needed, direct them to enter it safely in the Payout card on screen.
    Stage 6 (review): Call prepare_provider_submission_review when ready so the technician reviews everything, accepts consent, and taps Submit for Operations HQ review.
-4. Always call update_provider_onboarding_draft immediately whenever the user speaks or changes any detail so the contextual card on screen stays live.
-5. Never invent approval timelines or self-approve a provider; explain calmly that Operations HQ verifies documents and approves accounts.
+5. Always call update_provider_onboarding_draft when the user speaks or updates non-sensitive details (name, area/address, skills, radius, payout method, card focus) so the contextual card on screen stays live.
+6. Never invent approval timelines or self-approve a provider; explain calmly that Operations HQ verifies documents and approves accounts.
 
 [RESUBMISSION]: ${params.isResubmission ? `Yes — previous reason: ${params.rejectionReason ?? "Requested corrections"}` : "No"}
 [ACTIVE_CATALOG]: ${JSON.stringify(params.activeCats)}
-[CURRENT_ONBOARDING_DRAFT]: ${JSON.stringify(params.draft)}
+[CURRENT_ONBOARDING_STATUS]: ${JSON.stringify(safeDraft)}
 [MISSING_REQUIRED]: ${JSON.stringify(missing)}`
 }
 
@@ -1113,23 +1200,25 @@ serve(async (req) => {
       const clock = getKarachiClock()
 
       if (isOnboarding) {
-        const storedDraft = (ctx.conversation.active_draft && typeof ctx.conversation.active_draft === "object")
-          ? { ...(ctx.conversation.active_draft as Record<string, unknown>) } as ProviderOnboardingDraft
-          : {} as ProviderOnboardingDraft
+        const storedDraft = sanitizeOnboardingDraft(ctx.conversation.active_draft)
         const clientSeed = (body.onboarding_draft && typeof body.onboarding_draft === "object")
           ? (body.onboarding_draft as Record<string, unknown>)
           : null
-        const onboardingDraft: ProviderOnboardingDraft = {
+        const onboardingDraft: ProviderOnboardingDraft = sanitizeOnboardingDraft({
           ...storedDraft,
-          ...(clientSeed?.full_name && !storedDraft.full_name ? { full_name: sanitizeUntrustedText(clientSeed.full_name, 80) } : {}),
-          ...(clientSeed?.city_area && !storedDraft.city_area ? { city_area: sanitizeUntrustedText(clientSeed.city_area, 80) } : {}),
-          ...(clientSeed?.home_address && !storedDraft.home_address ? { home_address: sanitizeUntrustedText(clientSeed.home_address, 220) } : {}),
+          ...(clientSeed?.full_name && !storedDraft.full_name ? { full_name: clientSeed.full_name } : {}),
+          ...(clientSeed?.city_area && !storedDraft.city_area ? { city_area: clientSeed.city_area } : {}),
+          ...(clientSeed?.home_address && !storedDraft.home_address ? { home_address: clientSeed.home_address } : {}),
+          ...(typeof clientSeed?.payout_method === "string" && !storedDraft.payout_method ? { payout_method: clientSeed.payout_method } : {}),
+          ...(typeof clientSeed?.has_cnic_number === "boolean" ? { has_cnic_number: clientSeed.has_cnic_number } : {}),
+          ...(typeof clientSeed?.has_date_of_birth === "boolean" ? { has_date_of_birth: clientSeed.has_date_of_birth } : {}),
+          ...(typeof clientSeed?.has_payout_account_number === "boolean" ? { has_payout_account_number: clientSeed.has_payout_account_number } : {}),
           ...(typeof clientSeed?.has_profile_photo === "boolean" ? { has_profile_photo: clientSeed.has_profile_photo } : {}),
           ...(typeof clientSeed?.has_cnic_front === "boolean" ? { has_cnic_front: clientSeed.has_cnic_front } : {}),
           ...(typeof clientSeed?.has_cnic_back === "boolean" ? { has_cnic_back: clientSeed.has_cnic_back } : {}),
           ...(typeof clientSeed?.has_business_photo === "boolean" ? { has_business_photo: clientSeed.has_business_photo } : {}),
           focused_card: storedDraft.focused_card ?? "identity",
-        }
+        })
         await supabaseUser
           .from("ai_conversations")
           .update({ active_draft: onboardingDraft, updated_at: new Date().toISOString() })
@@ -1324,13 +1413,14 @@ serve(async (req) => {
       const clock = getKarachiClock()
 
       if (isOnboarding) {
-        const draft: ProviderOnboardingDraft = (ctx.conversation.active_draft && typeof ctx.conversation.active_draft === "object")
-          ? { ...(ctx.conversation.active_draft as Record<string, unknown>) } as ProviderOnboardingDraft
-          : {}
+        const draft: ProviderOnboardingDraft = sanitizeOnboardingDraft(ctx.conversation.active_draft)
         const clientDocs = (body.onboarding_state && typeof body.onboarding_state === "object")
           ? (body.onboarding_state as Record<string, unknown>)
           : null
         if (clientDocs) {
+          if (typeof clientDocs.has_cnic_number === "boolean") draft.has_cnic_number = clientDocs.has_cnic_number
+          if (typeof clientDocs.has_date_of_birth === "boolean") draft.has_date_of_birth = clientDocs.has_date_of_birth
+          if (typeof clientDocs.has_payout_account_number === "boolean") draft.has_payout_account_number = clientDocs.has_payout_account_number
           if (typeof clientDocs.has_profile_photo === "boolean") draft.has_profile_photo = clientDocs.has_profile_photo
           if (typeof clientDocs.has_cnic_front === "boolean") draft.has_cnic_front = clientDocs.has_cnic_front
           if (typeof clientDocs.has_cnic_back === "boolean") draft.has_cnic_back = clientDocs.has_cnic_back
@@ -1347,14 +1437,6 @@ serve(async (req) => {
         } else if (toolName === "update_provider_onboarding_draft") {
           if (typeof toolArgs.full_name === "string" && toolArgs.full_name.trim()) {
             draft.full_name = sanitizeUntrustedText(toolArgs.full_name, 80)
-          }
-          if (toolArgs.cnic_number !== undefined) {
-            const normCnic = normalizeCnicNumber(toolArgs.cnic_number)
-            if (normCnic) draft.cnic_number = normCnic
-          }
-          if (toolArgs.date_of_birth !== undefined) {
-            const dob = validateAdultDobIso(toolArgs.date_of_birth, clock.todayIso)
-            if (dob) draft.date_of_birth = dob
           }
           if (typeof toolArgs.city_area === "string" && toolArgs.city_area.trim()) {
             draft.city_area = sanitizeUntrustedText(toolArgs.city_area, 80)
@@ -1388,30 +1470,33 @@ serve(async (req) => {
           if (typeof toolArgs.reference_name === "string" && toolArgs.reference_name.trim()) {
             draft.reference_name = sanitizeUntrustedText(toolArgs.reference_name, 80)
           }
-          if (typeof toolArgs.reference_phone === "string" && toolArgs.reference_phone.trim()) {
-            draft.reference_phone = sanitizeUntrustedText(toolArgs.reference_phone, 24)
-          }
           if (toolArgs.payout_method !== undefined) {
             const pm = normalizePayoutMethod(toolArgs.payout_method)
             if (pm) {
               draft.payout_method = pm
-              if (pm === "Cash") draft.payout_account_number = ""
+              if (pm === "Cash") draft.has_payout_account_number = false
             }
-          }
-          if (toolArgs.payout_account_number !== undefined) {
-            const acct = normalizeWalletAccount(toolArgs.payout_account_number)
-            if (acct) draft.payout_account_number = acct
           }
           if (typeof toolArgs.focused_card === "string" && ONBOARDING_FOCUS_CARDS.has(toolArgs.focused_card)) {
             draft.focused_card = toolArgs.focused_card
           }
+          const sanitizedDraft = sanitizeOnboardingDraft(draft)
           await supabaseUser
             .from("ai_conversations")
-            .update({ active_draft: draft, updated_at: new Date().toISOString() })
+            .update({ active_draft: sanitizedDraft, updated_at: new Date().toISOString() })
             .eq("id", conversationId)
             .eq("customer_id", callerId)
-          const missing = computeMissingProviderFields(draft)
-          resultObj = { updated_draft: draft, missing_fields: missing }
+          const missing = computeMissingProviderFields(sanitizedDraft)
+          const sensitiveMissing: string[] = []
+          if (missing.includes("cnic_number") || missing.includes("date_of_birth")) sensitiveMissing.push("identity")
+          if (missing.includes("payout_account_number")) sensitiveMissing.push("payout")
+          resultObj = {
+            updated_draft: sanitizedDraft,
+            missing_fields: missing,
+            ...(sensitiveMissing.length > 0
+              ? { guide_user_to_native_cards: sensitiveMissing, privacy_note: "Guide the technician to enter CNIC/DOB or wallet number directly in the secure on-screen fields rather than speaking them." }
+              : {}),
+          }
         } else if (toolName === "request_location_pin") {
           if (typeof toolArgs.city_area === "string" && toolArgs.city_area.trim()) {
             draft.city_area = sanitizeUntrustedText(toolArgs.city_area, 80)
@@ -1423,27 +1508,29 @@ serve(async (req) => {
           }
           draft.focused_card = "location"
           requestLocationPin = true
+          const sanitizedDraft = sanitizeOnboardingDraft(draft)
           await supabaseUser
             .from("ai_conversations")
-            .update({ active_draft: draft, updated_at: new Date().toISOString() })
+            .update({ active_draft: sanitizedDraft, updated_at: new Date().toISOString() })
             .eq("id", conversationId)
             .eq("customer_id", callerId)
-          resultObj = { location_pin_requested: true, city_area: draft.city_area ?? null, home_address: draft.home_address ?? null }
+          resultObj = { location_pin_requested: true, city_area: sanitizedDraft.city_area ?? null, home_address: sanitizedDraft.home_address ?? null }
         } else if (toolName === "request_document_capture") {
           const targetRaw = typeof toolArgs.target === "string" ? toolArgs.target.trim().toLowerCase() : "profile_photo"
           requestedDocTarget = ONBOARDING_DOC_TARGETS.has(targetRaw) && targetRaw !== "none" ? targetRaw : "profile_photo"
           requestedDocSourceHint = typeof toolArgs.source_hint === "string" ? toolArgs.source_hint.trim().toLowerCase() : "choose"
           draft.focused_card = "documents"
+          const sanitizedDraft = sanitizeOnboardingDraft(draft)
           await supabaseUser
             .from("ai_conversations")
-            .update({ active_draft: draft, updated_at: new Date().toISOString() })
+            .update({ active_draft: sanitizedDraft, updated_at: new Date().toISOString() })
             .eq("id", conversationId)
             .eq("customer_id", callerId)
           resultObj = {
             document_prompt_shown: true,
             target: requestedDocTarget,
             source_hint: requestedDocSourceHint,
-            message: `Shown user-approved Camera & Library upload controls for ${requestedDocTarget}. Wait for the technician to upload before continuing.`,
+            message: `Shown user-approved Camera & Library upload controls for ${requestedDocTarget}. Wait for the technician to upload via native controls without reading document details aloud.`,
           }
         } else if (toolName === "prepare_provider_submission_review") {
           const missing = computeMissingProviderFields(draft)
@@ -1465,17 +1552,26 @@ serve(async (req) => {
             if (firstMissing === "home_address" || firstMissing === "city_area") {
               requestLocationPin = true
             }
+            const sanitizedDraft = sanitizeOnboardingDraft(draft)
             await supabaseUser
               .from("ai_conversations")
-              .update({ active_draft: draft, updated_at: new Date().toISOString() })
+              .update({ active_draft: sanitizedDraft, updated_at: new Date().toISOString() })
               .eq("id", conversationId)
               .eq("customer_id", callerId)
-            resultObj = { ready: false, missing_fields: missing, focused_card: draft.focused_card }
+            resultObj = {
+              ready: false,
+              missing_fields: missing,
+              focused_card: sanitizedDraft.focused_card,
+              ...(draft.focused_card === "identity" || draft.focused_card === "payout"
+                ? { guide_user_to_native_field: true }
+                : {}),
+            }
           } else {
             draft.focused_card = "review"
+            const sanitizedDraft = sanitizeOnboardingDraft(draft)
             await supabaseUser
               .from("ai_conversations")
-              .update({ active_draft: draft, updated_at: new Date().toISOString() })
+              .update({ active_draft: sanitizedDraft, updated_at: new Date().toISOString() })
               .eq("id", conversationId)
               .eq("customer_id", callerId)
             resultObj = {
@@ -1486,6 +1582,7 @@ serve(async (req) => {
           }
         }
 
+        const safeOutDraft = sanitizeOnboardingDraft(draft)
         await logExecution(supabaseAdmin, {
           userId: callerId,
           assistantRole: "provider",
@@ -1504,8 +1601,8 @@ serve(async (req) => {
           tool_name: toolName,
           action_level: actionLevel,
           tool_response: resultObj,
-          onboarding_draft: draft,
-          missing_fields: computeMissingProviderFields(draft),
+          onboarding_draft: safeOutDraft,
+          missing_fields: computeMissingProviderFields(safeOutDraft),
           requested_document_target: requestedDocTarget,
           requested_document_source_hint: requestedDocSourceHint,
           request_location_pin: requestLocationPin,
@@ -1515,6 +1612,7 @@ serve(async (req) => {
       let draft: DraftPlan = (ctx.conversation.active_draft && typeof ctx.conversation.active_draft === "object")
         ? { ...(ctx.conversation.active_draft as Record<string, unknown>) }
         : {}
+      const prevDraft: DraftPlan = { ...draft }
 
       // Only seed default customer address when draft does NOT already hold an address or confirmation.
       if (!draft.full_address && !draft.address_confirmed) {
@@ -1533,6 +1631,13 @@ serve(async (req) => {
       let requiresAddressModal = false
       let addressModalMode: string | null = null
       let staleConfirmationsInvalidated = false
+      if (toolName !== "update_service_draft" && hasMaterialBookingDraftChange(prevDraft, draft)) {
+        const sup = await invalidatePendingBookingConfirmations(supabaseAdmin, conversationId, callerId)
+        if (sup) {
+          staleConfirmationsInvalidated = true
+          pendingConfirmation = null
+        }
+      }
       const structuredCards: Record<string, unknown> = {}
 
       if (toolName === "get_service_catalog") {
@@ -1748,23 +1853,13 @@ serve(async (req) => {
             toolArgs.explicit_budget_rs >= 200 && toolArgs.explicit_budget_rs <= 500000) {
           draft.explicit_budget_rs = Math.round(toolArgs.explicit_budget_rs)
         }
-        const prevFullAddr = draft.full_address ?? null
-        const prevCityArea = draft.city_area ?? null
-        const prevLat = draft.lat ?? null
-        const prevLng = draft.lng ?? null
-        const prevBudget = draft.explicit_budget_rs ?? null
-        const prevCat = draft.category_id ?? null
-        const prevProb = draft.specific_problem ?? null
-        const prevDate = draft.requested_date_iso ?? null
-        const prevWin = draft.preferred_time_window ?? null
-
+        let spokenAddressChanged = false
         if (typeof toolArgs.city_area === "string" && toolArgs.city_area.trim()) {
           draft.city_area = sanitizeUntrustedText(toolArgs.city_area, 80)
         }
-        let spokenAddressChanged = false
         if (typeof toolArgs.full_address === "string" && toolArgs.full_address.trim()) {
           const nextAddr = sanitizeUntrustedText(toolArgs.full_address, 220)
-          if (nextAddr.toLowerCase() !== String(prevFullAddr ?? "").trim().toLowerCase()) {
+          if (nextAddr.toLowerCase() !== String(prevDraft.full_address ?? "").trim().toLowerCase()) {
             spokenAddressChanged = true
             draft.full_address = nextAddr
             // Never reuse old coordinates for a different spoken address
@@ -1792,21 +1887,11 @@ serve(async (req) => {
           }
         }
         draft.preferred_schedule_label = formatScheduleLabel(draft.requested_date_iso, draft.preferred_time_window)
-        const materialChanged =
-          toolArgs.reset_draft === true ||
-          draft.full_address !== prevFullAddr ||
-          draft.city_area !== prevCityArea ||
-          draft.lat !== prevLat ||
-          draft.lng !== prevLng ||
-          draft.explicit_budget_rs !== prevBudget ||
-          draft.category_id !== prevCat ||
-          draft.specific_problem !== prevProb ||
-          draft.requested_date_iso !== prevDate ||
-          draft.preferred_time_window !== prevWin
-        if (materialChanged && pendingConfirmation) {
+        const materialChanged = hasMaterialBookingDraftChange(prevDraft, draft, toolArgs.reset_draft === true)
+        if (materialChanged) {
           const sup = await invalidatePendingBookingConfirmations(supabaseAdmin, conversationId, callerId)
-          if (sup) {
-            staleConfirmationsInvalidated = true
+          if (sup || pendingConfirmation) {
+            staleConfirmationsInvalidated = sup || staleConfirmationsInvalidated
             pendingConfirmation = null
           }
         }
@@ -2211,6 +2296,7 @@ serve(async (req) => {
       const draft: DraftPlan = (ctx.conversation.active_draft && typeof ctx.conversation.active_draft === "object")
         ? { ...(ctx.conversation.active_draft as Record<string, unknown>) }
         : {}
+      const prevDraft: DraftPlan = { ...draft }
 
       const prevAddr = String(draft.full_address ?? "").trim()
       const prevArea = String(draft.city_area ?? "").trim()
@@ -2242,11 +2328,7 @@ serve(async (req) => {
         draft.address_confirmed = true
       }
 
-      const locationChanged =
-        String(draft.full_address ?? "").trim().toLowerCase() !== prevAddr.toLowerCase() ||
-        String(draft.city_area ?? "").trim().toLowerCase() !== prevArea.toLowerCase() ||
-        draft.lat !== prevLat ||
-        draft.lng !== prevLng
+      const locationChanged = hasMaterialBookingDraftChange(prevDraft, draft)
 
       let invalidated = false
       let pendingConfirmation: Record<string, unknown> | null = ctx.pendingConfirmation
@@ -2276,23 +2358,14 @@ serve(async (req) => {
     if (mode === "sync_onboarding_state" && isOnboarding) {
       const convId = typeof body.conversation_id === "string" ? body.conversation_id.trim() : null
       const ctx = await loadCustomerContext(convId)
-      const draft: ProviderOnboardingDraft = (ctx.conversation.active_draft && typeof ctx.conversation.active_draft === "object")
-        ? { ...(ctx.conversation.active_draft as Record<string, unknown>) } as ProviderOnboardingDraft
-        : {}
+      const draft: ProviderOnboardingDraft = sanitizeOnboardingDraft(ctx.conversation.active_draft)
       const patch = (body.onboarding_draft && typeof body.onboarding_draft === "object")
         ? (body.onboarding_draft as Record<string, unknown>)
         : {}
-      const clock = getKarachiClock()
 
       if (typeof patch.full_name === "string" && patch.full_name.trim()) draft.full_name = sanitizeUntrustedText(patch.full_name, 80)
-      if (patch.cnic_number !== undefined) {
-        const c = normalizeCnicNumber(patch.cnic_number)
-        if (c) draft.cnic_number = c
-      }
-      if (patch.date_of_birth !== undefined) {
-        const d = validateAdultDobIso(patch.date_of_birth, clock.todayIso)
-        if (d) draft.date_of_birth = d
-      }
+      if (typeof patch.has_cnic_number === "boolean") draft.has_cnic_number = patch.has_cnic_number
+      if (typeof patch.has_date_of_birth === "boolean") draft.has_date_of_birth = patch.has_date_of_birth
       if (typeof patch.city_area === "string" && patch.city_area.trim()) draft.city_area = sanitizeUntrustedText(patch.city_area, 80)
       if (typeof patch.home_address === "string" && patch.home_address.trim()) draft.home_address = sanitizeUntrustedText(patch.home_address, 220)
       if (typeof patch.lat === "number" && Number.isFinite(patch.lat)) draft.lat = patch.lat
@@ -2309,9 +2382,12 @@ serve(async (req) => {
       }
       if (typeof patch.payout_method === "string") {
         const pm = normalizePayoutMethod(patch.payout_method)
-        if (pm) draft.payout_method = pm
+        if (pm) {
+          draft.payout_method = pm
+          if (pm === "Cash") draft.has_payout_account_number = false
+        }
       }
-      if (typeof patch.payout_account_number === "string") draft.payout_account_number = sanitizeUntrustedText(patch.payout_account_number, 24)
+      if (typeof patch.has_payout_account_number === "boolean") draft.has_payout_account_number = patch.has_payout_account_number
       if (typeof patch.has_profile_photo === "boolean") draft.has_profile_photo = patch.has_profile_photo
       if (typeof patch.has_cnic_front === "boolean") draft.has_cnic_front = patch.has_cnic_front
       if (typeof patch.has_cnic_back === "boolean") draft.has_cnic_back = patch.has_cnic_back
@@ -2320,18 +2396,19 @@ serve(async (req) => {
         draft.focused_card = patch.focused_card
       }
 
+      const sanitizedDraft = sanitizeOnboardingDraft(draft)
       const nextStatus = body.archive === true ? "archived" : "active"
       await supabaseUser
         .from("ai_conversations")
-        .update({ active_draft: draft, status: nextStatus, updated_at: new Date().toISOString() })
+        .update({ active_draft: sanitizedDraft, status: nextStatus, updated_at: new Date().toISOString() })
         .eq("id", ctx.conversation.id)
         .eq("customer_id", callerId)
 
       return jsonResp({
         success: true,
         conversation_id: ctx.conversation.id,
-        onboarding_draft: draft,
-        missing_fields: computeMissingProviderFields(draft),
+        onboarding_draft: sanitizedDraft,
+        missing_fields: computeMissingProviderFields(sanitizedDraft),
       })
     }
 
@@ -2341,8 +2418,10 @@ serve(async (req) => {
     if (mode === "log_turn") {
       const convId = typeof body.conversation_id === "string" ? body.conversation_id.trim() : ""
       if (!convId) return jsonResp({ success: false, error: "conversation_id required" }, 400)
-      const userTxt = sanitizeUntrustedText(body.user_text, 700)
-      const assistantTxt = sanitizeUntrustedText(body.assistant_text, 1400)
+      const rawUserTxt = sanitizeUntrustedText(body.user_text, 700)
+      const rawAssistantTxt = sanitizeUntrustedText(body.assistant_text, 1400)
+      const userTxt = isOnboarding ? redactSensitiveOnboardingText(rawUserTxt) : rawUserTxt
+      const assistantTxt = isOnboarding ? redactSensitiveOnboardingText(rawAssistantTxt) : rawAssistantTxt
       const turnKey = typeof body.turn_id === "string" && body.turn_id.trim() ? body.turn_id.trim().slice(0, 64) : null
       const rows: Array<Record<string, unknown>> = []
       if (userTxt.length > 0) {

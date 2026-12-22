@@ -223,8 +223,8 @@ data class ProviderScheduleSummary(
 
 data class ProviderOnboardingDraft(
     val fullName: String? = null,
-    val cnicNumber: String? = null,
-    val dateOfBirth: String? = null,
+    val hasCnicNumber: Boolean = false,
+    val hasDateOfBirth: Boolean = false,
     val cityArea: String? = null,
     val homeAddress: String? = null,
     val lat: Double? = null,
@@ -235,9 +235,8 @@ data class ProviderOnboardingDraft(
     val businessName: String? = null,
     val bio: String? = null,
     val referenceName: String? = null,
-    val referencePhone: String? = null,
     val payoutMethod: String? = null,
-    val payoutAccountNumber: String? = null,
+    val hasPayoutAccountNumber: Boolean = false,
     val focusedCard: String = "identity",
     val hasProfilePhoto: Boolean = false,
     val hasCnicFront: Boolean = false,

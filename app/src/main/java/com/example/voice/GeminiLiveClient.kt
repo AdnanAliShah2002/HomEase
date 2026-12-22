@@ -360,8 +360,8 @@ class GeminiLiveClient(
         fun clean(k: String): String? = obj.optString(k, "").takeIf { it.isNotBlank() && !it.equals("null", true) }
         return ProviderOnboardingDraft(
             fullName = clean("full_name"),
-            cnicNumber = clean("cnic_number"),
-            dateOfBirth = clean("date_of_birth"),
+            hasCnicNumber = obj.optBoolean("has_cnic_number", false),
+            hasDateOfBirth = obj.optBoolean("has_date_of_birth", false),
             cityArea = clean("city_area"),
             homeAddress = clean("home_address"),
             lat = if (obj.has("lat") && !obj.isNull("lat")) obj.optDouble("lat") else null,
@@ -372,9 +372,8 @@ class GeminiLiveClient(
             businessName = clean("business_name"),
             bio = clean("bio"),
             referenceName = clean("reference_name"),
-            referencePhone = clean("reference_phone"),
             payoutMethod = clean("payout_method"),
-            payoutAccountNumber = clean("payout_account_number"),
+            hasPayoutAccountNumber = obj.optBoolean("has_payout_account_number", false),
             focusedCard = clean("focused_card") ?: "identity",
             hasProfilePhoto = obj.optBoolean("has_profile_photo", false),
             hasCnicFront = obj.optBoolean("has_cnic_front", false),
@@ -485,7 +484,7 @@ class GeminiLiveClient(
 
             sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { chunk ->
                 val combined = (_liveUserTranscript.value + chunk).trimStart()
-                _liveUserTranscript.value = stripUnsupportedDevanagari(combined)
+                _liveUserTranscript.value = sanitizeLiveText(combined)
                 if (!audioEngine.isPlayingOutput.value) {
                     _state.value = VoiceInteractionState.LISTENING
                 }
@@ -493,7 +492,7 @@ class GeminiLiveClient(
 
             sc.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { chunk ->
                 val combined = (_liveAssistantTranscript.value + chunk).trimStart()
-                _liveAssistantTranscript.value = stripUnsupportedDevanagari(combined)
+                _liveAssistantTranscript.value = sanitizeLiveText(combined)
             }
 
             sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
@@ -514,7 +513,7 @@ class GeminiLiveClient(
                     } else if (p.has("text")) {
                         val txt = p.optString("text", "").trim()
                         if (txt.isNotEmpty() && _liveAssistantTranscript.value.isBlank()) {
-                            _liveAssistantTranscript.value = stripUnsupportedDevanagari(txt)
+                            _liveAssistantTranscript.value = sanitizeLiveText(txt)
                         }
                     }
                 }
@@ -524,8 +523,8 @@ class GeminiLiveClient(
             }
 
             if (sc.optBoolean("turnComplete", false)) {
-                val uText = _liveUserTranscript.value.trim()
-                val aText = _liveAssistantTranscript.value.trim()
+                val uText = sanitizeLiveText(_liveUserTranscript.value.trim())
+                val aText = sanitizeLiveText(_liveAssistantTranscript.value.trim())
                 if (uText.isNotEmpty() || aText.isNotEmpty()) {
                     val capturedU = uText
                     val capturedA = aText
@@ -657,14 +656,16 @@ class GeminiLiveClient(
 
     private fun persistVoiceTurnAsync(userText: String, assistantText: String) {
         val convId = activeConversationId ?: return
+        val safeUser = sanitizeLiveText(userText)
+        val safeAssistant = sanitizeLiveText(assistantText)
         scope.launch {
             val jwt = activeJwtProvider?.invoke()?.takeIf { it.isNotBlank() && it != anonKey } ?: return@launch
             val req = JSONObject().apply {
                 put("mode", "log_turn")
                 put("assistant_role", activeAssistantRole)
                 put("conversation_id", convId)
-                put("user_text", userText)
-                put("assistant_text", assistantText)
+                put("user_text", safeUser)
+                put("assistant_text", safeAssistant)
                 put("turn_id", UUID.randomUUID().toString())
             }
             postEdgeJson(jwt, req)
@@ -731,7 +732,7 @@ class GeminiLiveClient(
     }
 
     fun sendLiveTextTurn(text: String) {
-        val clean = text.trim()
+        val clean = sanitizeLiveText(text.trim())
         val ws = webSocket ?: return
         if (!_isSessionConnected.value || clean.isEmpty()) return
         audioEngine.interruptPlayback()
@@ -825,8 +826,73 @@ class GeminiLiveClient(
         }
     }
 
+    private fun sanitizeLiveText(text: String): String {
+        val normalized = stripUnsupportedDevanagari(text)
+        return if (activeAssistantRole == "provider_onboarding") {
+            redactSensitiveOnboardingText(normalized)
+        } else {
+            normalized
+        }
+    }
+
     private fun stripUnsupportedDevanagari(text: String): String {
         // Ensure Devanagari codepoints (U+0900..U+097F) never leak into Urdu UI display
         return text.replace(Regex("[\u0900-\u097F]+"), " ").replace(Regex("\\s{2,}"), " ")
+    }
+
+    companion object {
+        internal fun redactSensitiveOnboardingText(raw: String): String {
+            if (raw.isEmpty()) return ""
+            val text = raw
+                .replace(Regex("(?<![A-Za-z0-9])PK\\d{2}[A-Z0-9]{10,24}(?![A-Za-z0-9])", RegexOption.IGNORE_CASE), "[ACCOUNT_REDACTED]")
+                .replace(Regex("(?<!\\d)(?:19|20)\\d{2}[-/](?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\\d|3[01])(?!\\d)"), "[DOB_REDACTED]")
+                .replace(Regex("(?<!\\d)(?:0?[1-9]|[12]\\d|3[01])[-/](?:0?[1-9]|1[0-2])[-/](?:19|20)\\d{2}(?!\\d)"), "[DOB_REDACTED]")
+                .replace(
+                    Regex(
+                        "(?<!\\d)(?:0?[1-9]|[12]\\d|3[01])\\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+(?:19|20)\\d{2}(?!\\d)",
+                        RegexOption.IGNORE_CASE
+                    ),
+                    "[DOB_REDACTED]"
+                )
+                .replace(
+                    Regex(
+                        "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+(?:0?[1-9]|[12]\\d|3[01]),?\\s+(?:19|20)\\d{2}(?!\\d)",
+                        RegexOption.IGNORE_CASE
+                    ),
+                    "[DOB_REDACTED]"
+                )
+
+            val sb = StringBuilder(text.length)
+            var i = 0
+            while (i < text.length) {
+                val ch = text[i]
+                val isPlusBeforeDigit = ch == '+' && i + 1 < text.length && text[i + 1].isDigit()
+                if (!ch.isDigit() && !isPlusBeforeDigit) {
+                    sb.append(ch)
+                    i += 1
+                    continue
+                }
+                var j = if (isPlusBeforeDigit) i + 1 else i
+                var digitCount = 0
+                while (j < text.length) {
+                    val c = text[j]
+                    if (c.isDigit()) {
+                        digitCount += 1
+                        j += 1
+                    } else if ((c == '-' || c == ' ') && j + 1 < text.length && text[j + 1].isDigit()) {
+                        j += 1
+                    } else {
+                        break
+                    }
+                }
+                when {
+                    digitCount == 13 -> sb.append("[CNIC_REDACTED]")
+                    digitCount >= 10 -> sb.append("[ACCOUNT_REDACTED]")
+                    else -> sb.append(text, i, j)
+                }
+                i = j
+            }
+            return sb.toString()
+        }
     }
 }

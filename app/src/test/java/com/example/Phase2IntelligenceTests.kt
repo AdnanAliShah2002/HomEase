@@ -14,6 +14,7 @@ import com.example.data.remote.ConciergeRemoteService
 import com.example.data.remote.ProviderOnboardingDraft
 import com.example.ui.components.ConciergeSheet
 import com.example.ui.theme.HomEaseTheme
+import com.example.voice.GeminiLiveClient
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,17 +93,30 @@ class Phase2IntelligenceTests {
 
         val prov = ProviderOnboardingDraft(
             fullName = "Bilal Tariq",
-            cnicNumber = "61101-1234567-1",
+            hasCnicNumber = true,
+            hasDateOfBirth = false,
             serviceCategories = listOf("electrical", "ac_repair"),
             yearsOfExperience = 6,
             serviceRadiusKm = 15,
+            hasPayoutAccountNumber = false,
             focusedCard = "documents",
             hasProfilePhoto = true,
             hasCnicFront = true,
             hasCnicBack = false
         )
         assertEquals("documents", prov.focusedCard)
+        assertTrue(prov.hasCnicNumber)
+        assertFalse(prov.hasDateOfBirth)
         assertTrue(prov.hasProfilePhoto)
         assertFalse(prov.hasCnicBack)
+
+        val redacted = GeminiLiveClient.redactSensitiveOnboardingText(
+            "CNIC 35202-1234567-1 DOB 1994-05-12 wallet 03001234567 IBAN PK36SCBL0000001123456702 experience 6 years"
+        )
+        assertFalse(redacted.contains("35202"))
+        assertFalse(redacted.contains("1994-05-12"))
+        assertFalse(redacted.contains("03001234567"))
+        assertFalse(redacted.contains("PK36SCBL"))
+        assertTrue(redacted.contains("6 years"))
     }
 }
