@@ -511,6 +511,8 @@ fun ConciergeSheet(
                     item(key = "live_service_case") {
                         EvolvingServiceCaseCard(
                             draft = activeDraft,
+                            hasPendingConfirmation = pendingConfirmation != null && pendingConfirmation.status == "pending",
+                            activeBooking = liveBookings.firstOrNull { !it.status.equals("cancelled", true) },
                             language = language,
                             onEditPlan = { onOpenDraftInVisitPlan(activeDraft) }
                         )
@@ -936,10 +938,23 @@ private fun EmeraldVoiceStage(
 @Composable
 private fun EvolvingServiceCaseCard(
     draft: ConciergeDraftPlan,
+    hasPendingConfirmation: Boolean = false,
+    activeBooking: ConciergeBookingSnapshot? = null,
     language: AppLanguage,
     onEditPlan: () -> Unit
 ) {
     val ur = language == AppLanguage.URDU
+    val stageIdx = when (activeBooking?.status?.lowercase()) {
+        "completed" -> 4
+        "accepted", "on_the_way", "arrived", "in_progress", "awaiting_confirmation" -> 3
+        "searching" -> 2
+        else -> if (hasPendingConfirmation) 1 else 0
+    }
+    val stageLabels = if (ur) {
+        listOf("کیس", "تصدیق", "تلاش", "منظور")
+    } else {
+        listOf("Plan", "Confirm", "Matching", "Active")
+    }
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = ConciergeCard,
@@ -1022,6 +1037,37 @@ private fun EvolvingServiceCaseCard(
             if (!draft.safetyNotice.isNullOrBlank()) {
                 Surface(color = CedarAmberContainer, shape = RoundedCornerShape(12.dp)) {
                     Text(draft.safetyNotice, fontSize = 12.sp, color = ConciergeInk, modifier = Modifier.padding(10.dp))
+                }
+            }
+
+            // Minimal Service Case & Booking Progress Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                stageLabels.forEachIndexed { idx, label ->
+                    val reached = idx <= stageIdx
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (reached) ConciergeEmerald else ConciergeHairline)
+                        )
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            fontWeight = if (idx == stageIdx) FontWeight.Bold else FontWeight.Medium,
+                            color = if (reached) ConciergeEmeraldDeep else ConciergeQuiet
+                        )
+                    }
                 }
             }
         }

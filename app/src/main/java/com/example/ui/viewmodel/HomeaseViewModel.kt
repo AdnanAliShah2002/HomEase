@@ -1926,6 +1926,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     fun sendConciergeMessage(text: String, fromVoice: Boolean = false) {
         val clean = text.trim().take(700)
         if (clean.length < 2 || _conciergeBusy.value) return
+        if (geminiLiveConnected.value && !fromVoice) {
+            geminiLiveClient.sendLiveTextTurn(clean)
+            return
+        }
         lastTurnWasVoice = fromVoice
         val localMsg = ConciergeMessage(
             id = "local_${UUID.randomUUID()}",
