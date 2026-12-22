@@ -10,6 +10,9 @@ struct CustomerConciergeView: View {
     @State private var keyboardExpanded: Bool = false
     @State private var reviewBeforeSending: Bool = false
     @State private var pulsePhase: Bool = false
+    @State private var confirmMinimized: Bool = false
+    @State private var modalArea: String = ""
+    @State private var modalAddress: String = ""
 
     init(viewModel: HomEaseViewModel) {
         self.viewModel = viewModel
@@ -35,83 +38,263 @@ struct CustomerConciergeView: View {
     private var ur: Bool { viewModel.language == .urdu }
 
     var body: some View {
-        VStack(spacing: 0) {
-            immersiveVoiceHeroStage
+        ZStack {
+            VStack(spacing: 0) {
+                immersiveVoiceHeroStage
 
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let policy = viewModel.activeSmartBookingPolicy, policy.status.lowercased() == "active" {
-                            smartPolicyBanner(policy)
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if let policy = viewModel.activeSmartBookingPolicy, policy.status.lowercased() == "active" {
+                                smartPolicyBanner(policy)
+                            }
+
+                            if let draft = viewModel.conciergeDraft,
+                               draft.categoryId != nil || draft.specificProblem != nil || draft.explicitBudgetRs != nil || draft.preferredScheduleLabel != nil {
+                                let activeBk = viewModel.conciergeLiveBookings.first(where: { $0.status.lowercased() != "cancelled" })
+                                let hasConf = viewModel.conciergePendingConfirmation?.status == "pending"
+                                evolvingServiceCaseCard(draft, hasPendingConfirmation: hasConf, activeBooking: activeBk)
+                            }
+
+                            if !viewModel.conciergeLiveOffers.isEmpty {
+                                liveOffersSection(viewModel.conciergeLiveOffers)
+                            }
+
+                            if !viewModel.conciergeLiveBookings.isEmpty,
+                               !viewModel.conciergeMessages.contains(where: { !($0.cards?.bookings.isEmpty ?? true) }) {
+                                liveBookingsSection(viewModel.conciergeLiveBookings)
+                            }
+
+                            if viewModel.conciergeMessages.isEmpty && viewModel.conciergeStreamingText.isEmpty && viewModel.conciergeDraft == nil {
+                                welcomeSuggestions
+                            }
+
+                            ForEach(viewModel.conciergeMessages) { msg in
+                                messageRow(msg)
+                                    .id(msg.id)
+                            }
+
+                            if !viewModel.conciergeStreamingText.isEmpty || viewModel.isConciergeBusy {
+                                streamingBubble
+                                    .id("streaming_bubble")
+                            }
+
+                            if !voice.editableTranscript.isEmpty && (voice.state == .transcribing || reviewBeforeSending) {
+                                transcriptEditorPanel
+                                    .id("voice_transcript_editor")
+                            }
+
+                            if let err = viewModel.conciergeError ?? live.liveError ?? voice.voiceError {
+                                recoveryBanner(err)
+                            }
                         }
-
-                        if let draft = viewModel.conciergeDraft,
-                           draft.categoryId != nil || draft.specificProblem != nil || draft.explicitBudgetRs != nil || draft.preferredScheduleLabel != nil {
-                            let activeBk = viewModel.conciergeLiveBookings.first(where: { $0.status.lowercased() != "cancelled" })
-                            let hasConf = viewModel.conciergePendingConfirmation?.status == "pending"
-                            evolvingServiceCaseCard(draft, hasPendingConfirmation: hasConf, activeBooking: activeBk)
-                        }
-
-                        if !viewModel.conciergeLiveOffers.isEmpty {
-                            liveOffersSection(viewModel.conciergeLiveOffers)
-                        }
-
-                        if !viewModel.conciergeLiveBookings.isEmpty,
-                           !viewModel.conciergeMessages.contains(where: { !($0.cards?.bookings.isEmpty ?? true) }) {
-                            liveBookingsSection(viewModel.conciergeLiveBookings)
-                        }
-
-                        if viewModel.conciergeMessages.isEmpty && viewModel.conciergeStreamingText.isEmpty && viewModel.conciergeDraft == nil {
-                            welcomeSuggestions
-                        }
-
-                        ForEach(viewModel.conciergeMessages) { msg in
-                            messageRow(msg)
-                                .id(msg.id)
-                        }
-
-                        if !viewModel.conciergeStreamingText.isEmpty || viewModel.isConciergeBusy {
-                            streamingBubble
-                                .id("streaming_bubble")
-                        }
-
-                        if !voice.editableTranscript.isEmpty && (voice.state == .transcribing || reviewBeforeSending) {
-                            transcriptEditorPanel
-                                .id("voice_transcript_editor")
-                        }
-
-                        if let err = viewModel.conciergeError ?? live.liveError ?? voice.voiceError {
-                            recoveryBanner(err)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
+                    }
+                    .background(HomEaseColors.paper)
+                    .onChange(of: viewModel.conciergeMessages.count) { _, _ in
+                        if let last = viewModel.conciergeMessages.last {
+                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                         }
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 16)
                 }
-                .background(HomEaseColors.paper)
-                .onChange(of: viewModel.conciergeMessages.count) { _, _ in
-                    if let last = viewModel.conciergeMessages.last {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
-                    }
-                }
-            }
 
-            if let conf = viewModel.conciergePendingConfirmation, conf.status == "pending" {
-                confirmationCard(conf)
+                if let conf = viewModel.conciergePendingConfirmation, conf.status == "pending", confirmMinimized {
+                    Button {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+                            confirmMinimized = false
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.shield.fill")
+                                .foregroundStyle(HomEaseColors.conciergeEmeraldBright)
+                            Text(Strings.copy(en: "Action Ready · Tap to Confirm", ur: "تصدیق کے لیے یہاں دبائیں", viewModel.language))
+                                .font(HomEaseFont.ui(13.5, weight: .bold, language: viewModel.language))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            if let amt = conf.primaryAmountRs {
+                                Text("Rs \(amt)")
+                                    .font(HomEaseFont.ui(13.5, weight: .extrabold))
+                                    .foregroundStyle(HomEaseColors.conciergeEmeraldSoft)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(HomEaseColors.pine)
+                        .clipShape(Capsule())
+                    }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .background(HomEaseColors.paper)
+                }
+
+                if keyboardExpanded || live.fallbackModeActive || !viewModel.conciergeMessages.isEmpty || live.liveError != nil {
+                    composerDock
+                }
+            }
+            .background(HomEaseColors.paper.ignoresSafeArea())
+
+            if viewModel.conciergeRequiresAddressModal {
+                addressPopupModalOverlay
+                    .transition(.scale(scale: 0.90).combined(with: .opacity))
+                    .zIndex(20)
             }
 
-            if keyboardExpanded || live.fallbackModeActive || !viewModel.conciergeMessages.isEmpty || live.liveError != nil {
-                composerDock
+            if let conf = viewModel.conciergePendingConfirmation, conf.status == "pending", !confirmMinimized {
+                confirmationPopupModalOverlay(conf)
+                    .transition(.scale(scale: 0.90).combined(with: .opacity))
+                    .zIndex(30)
             }
         }
-        .background(HomEaseColors.paper.ignoresSafeArea())
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: viewModel.conciergePendingConfirmation?.id)
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: viewModel.conciergeRequiresAddressModal)
+        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: confirmMinimized)
         .accessibilityIdentifier("concierge_sheet")
         .onAppear {
             withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) {
                 pulsePhase = true
             }
+            syncAddressModalDefaults()
+        }
+        .onChange(of: viewModel.conciergePendingConfirmation?.id) { _, newId in
+            if newId != nil {
+                confirmMinimized = false
+                HomEaseHaptics.impact(.medium)
+            }
+        }
+        .onChange(of: viewModel.conciergeRequiresAddressModal) { _, open in
+            if open {
+                syncAddressModalDefaults()
+                HomEaseHaptics.impact(.light)
+            }
+        }
+    }
+
+    private func syncAddressModalDefaults() {
+        let draftArea = viewModel.conciergeDraft?.cityArea?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let userArea = viewModel.currentUser?.cityArea.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        modalArea = !draftArea.isEmpty ? draftArea : (!userArea.isEmpty ? userArea : "Islamabad")
+
+        let draftAddr = viewModel.conciergeDraft?.fullAddress?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let userAddr = viewModel.currentUser?.homeAddress.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let firstSaved = viewModel.currentUser?.savedAddresses.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        modalAddress = !draftAddr.isEmpty ? draftAddr : (!userAddr.isEmpty ? userAddr : firstSaved)
+    }
+
+    private var addressPopupModalOverlay: some View {
+        ZStack {
+            HomEaseColors.pineDark.opacity(0.54)
+                .ignoresSafeArea()
+                .onTapGesture { viewModel.dismissConciergeAddressModal() }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(HomEaseColors.conciergeEmeraldSoft)
+                            .frame(width: 38, height: 38)
+                        Image(systemName: "location.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(HomEaseColors.conciergeEmeraldDeep)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Strings.copy(en: "Confirm Service Address", ur: "سروس کا پتہ درج کریں", viewModel.language))
+                            .font(HomEaseFont.ui(16, weight: .bold, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.ink)
+                        Text(Strings.copy(en: "Needed so nearby specialists can quote & arrive accurately", ur: "تاکہ قریبی ماہر درست مقام پر پہنچ سکیں", viewModel.language))
+                            .font(HomEaseFont.ui(12, weight: .medium, language: viewModel.language))
+                            .foregroundStyle(HomEaseColors.quiet)
+                    }
+                    Spacer()
+                    Button {
+                        viewModel.dismissConciergeAddressModal()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(HomEaseColors.quiet)
+                            .frame(width: 30, height: 30)
+                    }
+                }
+
+                let saved = viewModel.currentUser?.savedAddresses ?? []
+                if !saved.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(saved.prefix(3), id: \.self) { addr in
+                                Button {
+                                    modalAddress = addr
+                                } label: {
+                                    Text(addr)
+                                        .font(HomEaseFont.ui(12, weight: .semibold))
+                                        .lineLimit(1)
+                                        .foregroundStyle(modalAddress == addr ? HomEaseColors.conciergeEmeraldDeep : HomEaseColors.ink)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(modalAddress == addr ? HomEaseColors.conciergeEmeraldSoft : HomEaseColors.tint)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TextField(Strings.copy(en: "City / Area / Sector", ur: "علاقہ / سیکٹر", viewModel.language), text: $modalArea)
+                    .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
+                    .padding(12)
+                    .background(HomEaseColors.paper)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                TextField(Strings.copy(en: "House, Street & Landmark", ur: "مکان نمبر، گلی اور قریبی نشان", viewModel.language), text: $modalAddress, axis: .vertical)
+                    .font(HomEaseFont.ui(14, weight: .medium, language: viewModel.language))
+                    .lineLimit(1...3)
+                    .padding(12)
+                    .background(HomEaseColors.paper)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(HomEaseColors.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityIdentifier("concierge_modal_address_input")
+
+                PrimaryCTAButton(
+                    title: Strings.copy(en: "Save Address & Continue", ur: "پتہ محفوظ کریں اور آگے بڑھیں", viewModel.language),
+                    language: viewModel.language,
+                    isLoading: false,
+                    isDisabled: modalAddress.trimmingCharacters(in: .whitespacesAndNewlines).count < 4
+                ) {
+                    viewModel.saveConciergePopupAddress(cityArea: modalArea, fullAddress: modalAddress)
+                }
+                .accessibilityIdentifier("concierge_save_address_btn")
+            }
+            .padding(20)
+            .background(HomEaseColors.card)
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(HomEaseColors.conciergeEmerald.opacity(0.45), lineWidth: 1.2))
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .shadow(color: Color.black.opacity(0.24), radius: 24, y: 12)
+            .padding(.horizontal, 20)
+            .accessibilityIdentifier("concierge_address_modal")
+        }
+    }
+
+    private func confirmationPopupModalOverlay(_ conf: ConciergeConfirmationCard) -> some View {
+        ZStack {
+            HomEaseColors.pineDark.opacity(0.56)
+                .ignoresSafeArea()
+                .onTapGesture { confirmMinimized = true }
+
+            VStack(alignment: .trailing, spacing: 10) {
+                Button {
+                    confirmMinimized = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.18))
+                        .clipShape(Circle())
+                }
+
+                confirmationCard(conf)
+                    .shadow(color: Color.black.opacity(0.26), radius: 26, y: 14)
+            }
+            .padding(.horizontal, 20)
         }
     }
 
@@ -468,6 +651,30 @@ struct CustomerConciergeView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 }
+            }
+
+            Button {
+                viewModel.openConciergeAddressModal()
+            } label: {
+                let addrEmpty = (draft.fullAddress?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                HStack(spacing: 6) {
+                    Image(systemName: "location.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(addrEmpty ? HomEaseColors.madderClay : HomEaseColors.conciergeEmeraldDeep)
+                    Text(
+                        addrEmpty
+                            ? Strings.copy(en: "Tap to add street address", ur: "پتہ شامل کرنے کے لیے یہاں دبائیں", viewModel.language)
+                            : (draft.fullAddress ?? "")
+                    )
+                    .font(HomEaseFont.ui(12, weight: addrEmpty ? .semibold : .medium, language: viewModel.language))
+                    .foregroundStyle(HomEaseColors.ink)
+                    .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(addrEmpty ? HomEaseColors.cedarAmberContainer : HomEaseColors.tint)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
             if let safety = draft.safetyNotice, !safety.isEmpty {

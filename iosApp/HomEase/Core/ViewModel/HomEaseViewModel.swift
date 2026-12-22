@@ -109,6 +109,7 @@ final class HomEaseViewModel: ObservableObject {
     @Published var serverRankedOffers: [String: ServerRankedOfferOverride] = [:]
     @Published var conciergeLiveOffers: [ConciergeOfferSnapshot] = []
     @Published var conciergeLiveBookings: [ConciergeBookingSnapshot] = []
+    @Published var conciergeRequiresAddressModal: Bool = false
     let voiceController = HomEaseVoiceController()
     let geminiLiveClient = GeminiLiveClient()
     private var appIsForeground: Bool = true
@@ -262,6 +263,12 @@ final class HomEaseViewModel: ObservableObject {
             }
             if let draft = update.draft { self.conciergeDraft = draft }
             self.conciergePendingConfirmation = update.pendingConfirmation
+            if update.requiresAddressModal {
+                self.conciergeRequiresAddressModal = true
+            }
+            if update.pendingConfirmation != nil {
+                self.conciergeRequiresAddressModal = false
+            }
             if let offers = update.offers { self.conciergeLiveOffers = offers }
             if let bookings = update.bookings { self.conciergeLiveBookings = bookings }
             if let actions = update.actionsEnabled { self.conciergeActionsEnabled = actions }
@@ -791,18 +798,77 @@ final class HomEaseViewModel: ObservableObject {
         }
     }
 
+    private func bestCustomerAddress() -> String? {
+        if let direct = currentUser?.homeAddress.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
+            return direct
+        }
+        return currentUser?.savedAddresses.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func startGeminiLiveSession() {
         guard !isGuestMode, client.isAuthenticated else { return }
         voiceController.stopAll()
         geminiLiveClient.startSession(
             conversationId: conciergeConversationId,
             cityArea: currentUser?.cityArea.isEmpty == false ? currentUser?.cityArea : nil,
-            fullAddress: currentUser?.homeAddress.isEmpty == false ? currentUser?.homeAddress : nil,
+            fullAddress: bestCustomerAddress(),
             lat: currentUser?.lat,
             lng: currentUser?.lng,
             language: language.rawValue,
             authTokenProvider: { [weak self] in self?.client.getSession()?.accessToken }
         )
+    }
+
+    func openConciergeAddressModal() {
+        conciergeRequiresAddressModal = true
+    }
+
+    func dismissConciergeAddressModal() {
+        conciergeRequiresAddressModal = false
+    }
+
+    func saveConciergePopupAddress(cityArea: String, fullAddress: String) {
+        let cleanAddr = String(fullAddress.trimmingCharacters(in: .whitespacesAndNewlines).prefix(220))
+        let cleanArea = String(cityArea.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        guard cleanAddr.count >= 4 else { return }
+        conciergeRequiresAddressModal = false
+
+        addSavedAddress(cleanAddr)
+        if var profile = currentUser {
+            profile.homeAddress = cleanAddr
+            if !cleanArea.isEmpty { profile.cityArea = cleanArea }
+            currentUser = profile
+            cacheProfile(profile)
+            Task { try? await client.upsertUser(profile) }
+        }
+
+        Task {
+            if let updated = await geminiLiveClient.saveDraftAddress(
+                conversationId: conciergeConversationId,
+                cityArea: cleanArea,
+                fullAddress: cleanAddr,
+                lat: currentUser?.lat,
+                lng: currentUser?.lng,
+                authToken: client.getSession()?.accessToken
+            ) {
+                conciergeDraft = updated
+            } else {
+                var d = conciergeDraft ?? ConciergeDraftPlan()
+                d.fullAddress = cleanAddr
+                if !cleanArea.isEmpty { d.cityArea = cleanArea }
+                conciergeDraft = d
+            }
+
+            let prompt = cleanArea.isEmpty
+                ? "My service address is \(cleanAddr). Please prepare my booking confirmation now."
+                : "My service address is \(cleanAddr) in \(cleanArea). Please prepare my booking confirmation now."
+            if geminiLiveClient.isSessionConnected {
+                geminiLiveClient.sendLiveTextTurn(prompt)
+            } else {
+                sendConciergeMessage(prompt, fromVoice: false)
+            }
+        }
     }
 
     func stopGeminiLiveSession() {
@@ -891,7 +957,7 @@ final class HomEaseViewModel: ObservableObject {
                 message: clean,
                 conversationId: conciergeConversationId,
                 cityArea: currentUser?.cityArea.isEmpty == false ? currentUser?.cityArea : nil,
-                fullAddress: currentUser?.homeAddress.isEmpty == false ? currentUser?.homeAddress : nil,
+                fullAddress: bestCustomerAddress(),
                 lat: currentUser?.lat,
                 lng: currentUser?.lng,
                 language: language.rawValue,
@@ -934,6 +1000,14 @@ final class HomEaseViewModel: ObservableObject {
             if let d = res.draft { conciergeDraft = d }
             conciergePendingConfirmation = res.pendingConfirmation
             conciergeActionsEnabled = res.actionsEnabled
+            let replyLower = (res.assistantMessage?.content ?? "").lowercased()
+            let missingAddr = (conciergeDraft?.fullAddress?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) &&
+                (replyLower.contains("edit address") || replyLower.contains("street address") || replyLower.contains("add your address"))
+            if res.pendingConfirmation != nil {
+                conciergeRequiresAddressModal = false
+            } else if missingAddr {
+                conciergeRequiresAddressModal = true
+            }
             voiceController.onBackendResponseReceived(
                 assistantText: res.assistantMessage?.content,
                 pendingConfirmation: res.pendingConfirmation,

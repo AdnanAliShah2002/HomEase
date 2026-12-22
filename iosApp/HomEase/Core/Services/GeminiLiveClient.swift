@@ -4,6 +4,7 @@ struct GeminiLiveMarketplaceUpdate {
     let conversationId: String?
     let draft: ConciergeDraftPlan?
     let pendingConfirmation: ConciergeConfirmationCard?
+    let requiresAddressModal: Bool
     let offers: [ConciergeOfferSnapshot]?
     let bookings: [ConciergeBookingSnapshot]?
     let aiEnabled: Bool?
@@ -171,6 +172,7 @@ final class GeminiLiveClient: ObservableObject {
                     conversationId: resolvedConvId,
                     draft: initialDraft,
                     pendingConfirmation: initialConfirm,
+                    requiresAddressModal: false,
                     offers: nil,
                     bookings: initialBookings,
                     aiEnabled: json["ai_enabled"] as? Bool,
@@ -362,6 +364,8 @@ final class GeminiLiveClient: ObservableObject {
                         let draft = (json["draft"] as? [String: Any]).flatMap { self.conciergeService.parseDraft($0) }
                         let confirm = (json["pending_confirmation"] as? [String: Any]).map { self.conciergeService.parseConfirmation($0) }
                         self.hasPendingConfirmation = confirm != nil
+                        let needsAddr = (json["requires_address_modal"] as? Bool == true) ||
+                            ((responsePayload["missing"] as? String) == "full_address")
                         let offers = (json["offers"] as? [[String: Any]]).map { self.conciergeService.parseLiveOffers($0) }
                         let bookings = (json["bookings"] as? [[String: Any]]).map { self.conciergeService.parseLiveBookings($0) }
 
@@ -370,6 +374,7 @@ final class GeminiLiveClient: ObservableObject {
                                 conversationId: cid,
                                 draft: draft,
                                 pendingConfirmation: confirm,
+                                requiresAddressModal: needsAddr,
                                 offers: offers,
                                 bookings: bookings,
                                 aiEnabled: nil,
@@ -413,6 +418,33 @@ final class GeminiLiveClient: ObservableObject {
                 ]
             )
         }
+    }
+
+    func saveDraftAddress(
+        conversationId: String?,
+        cityArea: String,
+        fullAddress: String,
+        lat: Double?,
+        lng: Double?,
+        authToken: String?
+    ) async -> ConciergeDraftPlan? {
+        guard let jwt = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !jwt.isEmpty, jwt != anonKey else { return nil }
+        var body: [String: Any] = [
+            "mode": "set_draft_address",
+            "full_address": fullAddress
+        ]
+        if let conversationId, !conversationId.isEmpty { body["conversation_id"] = conversationId }
+        if !cityArea.isEmpty { body["city_area"] = cityArea }
+        if let lat, !lat.isNaN { body["lat"] = lat }
+        if let lng, !lng.isNaN { body["lng"] = lng }
+        guard let (code, json) = await postEdgeJSON(jwt: jwt, body: body),
+              (200...299).contains(code),
+              json["success"] as? Bool == true else { return nil }
+        if let cid = json["conversation_id"] as? String, !cid.isEmpty {
+            activeConversationId = cid
+        }
+        return (json["draft"] as? [String: Any]).flatMap { conciergeService.parseDraft($0) }
     }
 
     private func sendAudioChunk(_ pcmData: Data) {
