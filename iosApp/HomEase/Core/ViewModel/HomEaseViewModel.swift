@@ -1,7 +1,9 @@
 import Foundation
+import AudioToolbox
 import Combine
 import CoreLocation
 import SwiftUI
+import UserNotifications
 
 enum AppDestination: Equatable {
     case splash
@@ -182,6 +184,8 @@ final class HomEaseViewModel: ObservableObject {
     private var offersSub: SupabaseRealtimeSubscription?
     private var openBroadcastSub: SupabaseRealtimeSubscription?
     private var providerProfileSub: SupabaseRealtimeSubscription?
+    private var alertedOpenJobIds: Set<String> = []
+    private var hasSeededInitialOpenJobs = false
     private var activeCallSessionId: String?
 
     private enum PrefKeys {
@@ -2099,12 +2103,40 @@ final class HomEaseViewModel: ObservableObject {
     func refreshOpenJobs(category: String? = nil) async {
         guard activeRole == .provider, currentUser?.status.isApproved == true else { return }
         if let jobs = try? await client.getOpenJobs(category: category) {
+            let prevIds = Set(self.availableJobs.map(\.id))
+            let newIds = Set(jobs.map(\.id))
             self.availableJobs = jobs
+            if !hasSeededInitialOpenJobs {
+                alertedOpenJobIds.formUnion(newIds)
+                hasSeededInitialOpenJobs = true
+            } else {
+                for job in jobs where !alertedOpenJobIds.contains(job.id) {
+                    alertProviderOfNewOpenJob(job)
+                }
+            }
+            if prevIds != newIds {
+                await loadProviderDashboardData()
+            }
         }
         if let userId = client.getSession()?.userId,
            let offers = try? await client.getProviderSubmittedOffers(providerId: userId) {
             self.providerSubmittedOffers = offers
         }
+    }
+
+    private func alertProviderOfNewOpenJob(_ job: ServiceRequest) {
+        guard alertedOpenJobIds.insert(job.id).inserted else { return }
+        AudioServicesPlaySystemSound(1007)
+        let content = UNMutableNotificationContent()
+        content.title = Strings.copy(
+            en: "New \(job.categoryTitle) Request · Rs \(job.budgetRs)",
+            ur: "نئی سروس درخواست · Rs \(job.budgetRs)",
+            language
+        )
+        content.body = "\(job.serviceTitle) (\(job.cityArea))"
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: "job_ping_\(job.id)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 
     func providerOfferForJob(_ jobId: String) -> JobOffer? {
@@ -2120,6 +2152,7 @@ final class HomEaseViewModel: ObservableObject {
             if ok {
                 providerActionNotice = Strings.copy(en: "Offer withdrawn.", ur: "پیشکش واپس لے لی گئی۔", language)
                 await refreshOpenJobs()
+                await loadProviderDashboardData()
                 return .success(())
             }
             let err = HomEaseAPIError.validation("Unable to withdraw offer (it may already have been accepted or closed).")
@@ -2139,6 +2172,7 @@ final class HomEaseViewModel: ObservableObject {
             try await client.acceptJobDirectly(jobId: job.id)
             providerActionNotice = Strings.copy(en: "Job accepted! Customer address unlocked.", ur: "کام قبول ہو گیا! گاہک کا پتہ کھل گیا ہے۔", language)
             await refreshAllData()
+            await loadProviderDashboardData()
             startStreamingProviderLocationIfNeeded()
             return .success(())
         } catch {
@@ -2168,6 +2202,7 @@ final class HomEaseViewModel: ObservableObject {
             )
             providerActionNotice = Strings.copy(en: "Offer sent to customer (Rs \(priceRs)).", ur: "پیشکش گاہک کو بھیج دی گئی۔", language)
             await refreshOpenJobs()
+            await loadProviderDashboardData()
             return .success(offerId)
         } catch {
             providerActionError = error.localizedDescription
@@ -2604,7 +2639,7 @@ final class HomEaseViewModel: ObservableObject {
         syncLoopTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refreshAllData()
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
             }
         }
     }

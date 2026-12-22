@@ -149,13 +149,20 @@ struct ProviderWorkView: View {
                     verificationGateCard
                 } else {
                     onlineToggleCard
-                    operationsSummaryCard
+
+                    if !viewModel.availableJobs.isEmpty && viewModel.providerActiveJob == nil {
+                        openRequestsSection
+                    }
 
                     if let active = viewModel.providerActiveJob {
                         activeJobWorkspace(active)
                     }
 
-                    openRequestsSection
+                    operationsSummaryCard
+
+                    if viewModel.availableJobs.isEmpty || viewModel.providerActiveJob != nil {
+                        openRequestsSection
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -381,7 +388,8 @@ struct ProviderWorkView: View {
                         .clipShape(Capsule())
                 }
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                    metricPill(label: Strings.copy(en: "New", ur: "نئی", viewModel.language), value: "\(viewModel.availableJobs.count)")
                     metricPill(label: Strings.copy(en: "Today", ur: "آج", viewModel.language), value: "\(todayCount)")
                     metricPill(label: Strings.copy(en: "Upcoming", ur: "آئندہ", viewModel.language), value: "\(upcomingCount)")
                     metricPill(label: Strings.copy(en: "Offers", ur: "بولی", viewModel.language), value: "\(pendingOffers)")
