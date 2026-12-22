@@ -18,11 +18,13 @@ import com.example.data.model.ProviderLocation
 import com.example.data.model.UserRole
 import com.example.data.remote.CategoryDetectionRemoteService
 import com.example.data.remote.CategoryDetectionResult
+import com.example.data.remote.ConciergeBookingSnapshot
 import com.example.data.remote.ConciergeConfirmationCard
 import com.example.data.remote.ConciergeDraftPlan
 import com.example.data.remote.ConciergeGateway
 import com.example.data.remote.ConciergeMessage
 import com.example.data.remote.ConciergeNavigationHint
+import com.example.data.remote.ConciergeOfferSnapshot
 import com.example.data.remote.ConciergeRemoteService
 import com.example.data.remote.DispatchProgressSnapshot
 import com.example.data.remote.ProviderDashboardSummary
@@ -30,6 +32,7 @@ import com.example.data.remote.ProviderRankedOpportunity
 import com.example.data.remote.SmartBookingPolicyConfig
 import com.example.data.remote.SmartBookingPolicySnapshot
 import com.example.voice.VoiceCapabilities
+import com.example.voice.GeminiLiveClient
 import com.example.voice.VoiceConciergeController
 import com.example.voice.VoiceInteractionState
 import com.example.voice.VoiceLanguageMode
@@ -264,6 +267,60 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             }
         )
     }
+
+    private val geminiLiveClient: GeminiLiveClient by lazy {
+        GeminiLiveClient(
+            context = application,
+            conciergeService = (conciergeService as? ConciergeRemoteService) ?: ConciergeRemoteService(),
+            isAgoraCallActive = { agoraVoiceManager.callState.value !is CallState.Idle && agoraVoiceManager.callState.value !is CallState.Ended },
+            isAppForeground = { appInForeground },
+            onMarketplaceUpdated = { update ->
+                update.conversationId?.takeIf { it.isNotBlank() }?.let { cid ->
+                    _conciergeConversationId.value = cid
+                    conciergePrefs.edit().putString("conv_id", cid).apply()
+                }
+                if (update.draft != null) _conciergeDraft.value = update.draft
+                _conciergePendingConfirmation.value = update.pendingConfirmation
+                update.offers?.let { _conciergeLiveOffers.value = it }
+                update.bookings?.let { _conciergeLiveBookings.value = it }
+                update.aiEnabled?.let { _conciergeError.value = if (!it) "HomEase AI is paused by operations." else _conciergeError.value }
+                update.actionsEnabled?.let { _conciergeActionsEnabled.value = it }
+                update.smartBookingEnabled?.let { _smartBookingEnabled.value = it }
+            },
+            onTurnCommitted = { userTxt, assistantTxt ->
+                val additions = buildList {
+                    if (userTxt.isNotBlank()) {
+                        add(ConciergeMessage(id = "live_u_${UUID.randomUUID()}", role = "user", content = userTxt))
+                    }
+                    if (assistantTxt.isNotBlank()) {
+                        add(ConciergeMessage(id = "live_a_${UUID.randomUUID()}", role = "assistant", content = assistantTxt))
+                    }
+                }
+                if (additions.isNotEmpty()) {
+                    _conciergeMessages.value = _conciergeMessages.value + additions
+                }
+            },
+            onFallbackRequested = { reason ->
+                _conciergeError.value = reason
+                voiceController.setSessionActive(_isConciergeOpen.value, _language.value)
+            }
+        )
+    }
+
+    private val _conciergeLiveOffers = MutableStateFlow<List<ConciergeOfferSnapshot>>(emptyList())
+    val conciergeLiveOffers: StateFlow<List<ConciergeOfferSnapshot>> = _conciergeLiveOffers.asStateFlow()
+
+    private val _conciergeLiveBookings = MutableStateFlow<List<ConciergeBookingSnapshot>>(emptyList())
+    val conciergeLiveBookings: StateFlow<List<ConciergeBookingSnapshot>> = _conciergeLiveBookings.asStateFlow()
+
+    val geminiLiveConnected: StateFlow<Boolean> by lazy { geminiLiveClient.isSessionConnected }
+    val geminiLiveUserTranscript: StateFlow<String> by lazy { geminiLiveClient.liveUserTranscript }
+    val geminiLiveAssistantTranscript: StateFlow<String> by lazy { geminiLiveClient.liveAssistantTranscript }
+    val geminiLiveState: StateFlow<VoiceInteractionState> by lazy { geminiLiveClient.state }
+    val geminiLiveRmsLevel: StateFlow<Float> by lazy { geminiLiveClient.rmsLevel }
+    val geminiLiveMuted: StateFlow<Boolean> by lazy { geminiLiveClient.isMuted }
+    val geminiLiveError: StateFlow<String?> by lazy { geminiLiveClient.liveError }
+    val geminiLiveFallbackActive: StateFlow<Boolean> by lazy { geminiLiveClient.fallbackModeActive }
 
     val voiceState: StateFlow<VoiceInteractionState> by lazy { voiceController.state }
     val voiceLanguageMode: StateFlow<VoiceLanguageMode> by lazy { voiceController.languageMode }
@@ -1455,6 +1512,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun confirmSessionExpiredSignIn() {
         voiceController.stopAll()
+        geminiLiveClient.stopSession()
         val tokenSnapshot = _fcmToken.value
         val jwtSnapshot = supabaseClient.getSession()?.accessToken
         authAttemptSeq.incrementAndGet()
@@ -1485,6 +1543,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     fun logout() {
         voiceController.stopAll()
+        geminiLiveClient.stopSession()
         val tokenSnapshot = _fcmToken.value
         val jwtSnapshot = supabaseClient.getSession()?.accessToken
         val wasProvider = _activeRole.value == UserRole.PROVIDER
@@ -1517,6 +1576,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _conciergeConversationId.value = null
         _conciergeMessages.value = emptyList()
         _conciergeDraft.value = null
+        _conciergeLiveOffers.value = emptyList()
+        _conciergeLiveBookings.value = emptyList()
         _conciergePendingConfirmation.value = null
         _conciergeStreamingText.value = ""
         _conciergeStatusText.value = null
@@ -1579,34 +1640,77 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             val trimmed = initialPrompt?.trim()
             if (!trimmed.isNullOrBlank()) {
                 sendConciergeMessage(trimmed, fromVoice = false)
-            } else if (startListeningImmediately && voiceController.hasMicPermission()) {
-                voiceController.startListening(autoSendFinal = true)
+            } else if (startListeningImmediately && geminiLiveClient.hasMicPermission()) {
+                startGeminiLiveSession()
             }
         }
     }
 
+    fun startGeminiLiveSession() {
+        if (_isGuestMode.value || !supabaseClient.isAuthenticated()) return
+        voiceController.stopAll()
+        val user = _currentUser.value
+        geminiLiveClient.startLiveSession(
+            conversationId = _conciergeConversationId.value,
+            cityArea = user?.cityArea?.ifBlank { null },
+            fullAddress = user?.homeAddress?.ifBlank { null },
+            lat = user?.lat,
+            lng = user?.lng,
+            language = _language.value.code,
+            accessTokenProvider = { getBearerTokenOrNull() }
+        )
+    }
+
+    fun stopGeminiLiveSession() {
+        geminiLiveClient.stopSession()
+    }
+
     fun closeConcierge() {
+        geminiLiveClient.stopSession()
         voiceController.stopAll()
         voiceController.setSessionActive(false, _language.value)
         _isConciergeOpen.value = false
     }
 
     fun onStartVoiceListening(autoSendFinal: Boolean = true) {
-        voiceController.setSessionActive(true, _language.value)
-        voiceController.startListening(autoSendFinal = autoSendFinal)
+        if (_isConciergeOpen.value && !_isProviderCopilotOpen.value && !geminiLiveFallbackActive.value) {
+            startGeminiLiveSession()
+        } else {
+            voiceController.setSessionActive(true, _language.value)
+            voiceController.startListening(autoSendFinal = autoSendFinal)
+        }
     }
 
-    fun onStopVoiceListening() = voiceController.stopListening()
+    fun onStopVoiceListening() {
+        if (geminiLiveConnected.value) {
+            geminiLiveClient.stopSession()
+        } else {
+            voiceController.stopListening()
+        }
+    }
     fun onVoiceLanguageSelected(mode: VoiceLanguageMode) = voiceController.setLanguageMode(mode)
     fun onToggleVoiceContinuous() = voiceController.toggleContinuousMode(!voiceController.continuousMode.value)
-    fun onToggleVoiceMute() = voiceController.toggleMute()
-    fun onInterruptVoicePlayback() = voiceController.interruptPlayback()
+    fun onToggleVoiceMute() {
+        if (_isConciergeOpen.value && (geminiLiveConnected.value || !geminiLiveFallbackActive.value)) {
+            geminiLiveClient.toggleMute()
+        } else {
+            voiceController.toggleMute()
+        }
+    }
+    fun onInterruptVoicePlayback() {
+        if (geminiLiveConnected.value) {
+            geminiLiveClient.interruptPlayback()
+        } else {
+            voiceController.interruptPlayback()
+        }
+    }
     fun onUpdateVoiceTranscript(text: String) = voiceController.updateEditableTranscript(text)
     fun onSubmitVoiceTranscript() = voiceController.submitEditedTranscript()
     fun onRefreshVoiceCapabilities() = voiceController.refreshCapabilities()
 
     fun onAppBackgroundedForVoice() {
         appInForeground = false
+        geminiLiveClient.interruptOrPause("Live voice paused while app moved to background.")
         voiceController.onAppBackgrounded()
     }
 
@@ -2022,6 +2126,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetConciergeConversation() {
+        geminiLiveClient.stopSession()
         voiceController.stopAll()
         viewModelScope.launch {
             conciergeService.resetConversation { getBearerTokenOrNull() }
@@ -2029,12 +2134,15 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             _conciergeConversationId.value = null
             _conciergeMessages.value = emptyList()
             _conciergeDraft.value = null
+            _conciergeLiveOffers.value = emptyList()
+            _conciergeLiveBookings.value = emptyList()
             _conciergePendingConfirmation.value = null
             _conciergeError.value = null
         }
     }
 
     fun openConciergeDraftInVisitPlan(draft: ConciergeDraftPlan) {
+        geminiLiveClient.stopSession()
         voiceController.stopAll()
         _isConciergeOpen.value = false
         startNewRequestFlow(
@@ -2243,6 +2351,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private val endedCallSessionIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun startVoiceCall(job: ServiceRequestEntity) {
+        geminiLiveClient.interruptOrPause("Voice assistant paused while Agora call starts.")
         voiceController.abortInteractionToInterrupted("Voice assistant paused while customer-provider Agora call starts.")
         val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
         val isProvider = _activeRole.value == UserRole.PROVIDER
@@ -2279,6 +2388,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun acceptIncomingCall(info: IncomingCallInfo) {
+        geminiLiveClient.interruptOrPause("Voice assistant paused for incoming Agora call.")
         voiceController.abortInteractionToInterrupted("Voice assistant paused for incoming Agora call.")
         val currentPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
         activeCallSessionId = info.callSessionId

@@ -144,6 +144,16 @@ class MainActivity : ComponentActivity() {
             val voiceMuted by viewModel.voiceMuted.collectAsStateWithLifecycle()
             val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
             val voiceLatency by viewModel.voiceLatency.collectAsStateWithLifecycle()
+            val geminiLiveConnected by viewModel.geminiLiveConnected.collectAsStateWithLifecycle()
+            val geminiLiveState by viewModel.geminiLiveState.collectAsStateWithLifecycle()
+            val geminiLiveUserTranscript by viewModel.geminiLiveUserTranscript.collectAsStateWithLifecycle()
+            val geminiLiveAssistantTranscript by viewModel.geminiLiveAssistantTranscript.collectAsStateWithLifecycle()
+            val geminiLiveRmsLevel by viewModel.geminiLiveRmsLevel.collectAsStateWithLifecycle()
+            val geminiLiveMuted by viewModel.geminiLiveMuted.collectAsStateWithLifecycle()
+            val geminiLiveError by viewModel.geminiLiveError.collectAsStateWithLifecycle()
+            val geminiLiveFallbackActive by viewModel.geminiLiveFallbackActive.collectAsStateWithLifecycle()
+            val conciergeLiveOffers by viewModel.conciergeLiveOffers.collectAsStateWithLifecycle()
+            val conciergeLiveBookings by viewModel.conciergeLiveBookings.collectAsStateWithLifecycle()
             val isProviderCopilotOpen by viewModel.isProviderCopilotOpen.collectAsStateWithLifecycle()
             val providerCopilotMessages by viewModel.providerCopilotMessages.collectAsStateWithLifecycle()
             val providerCopilotPendingConfirmation by viewModel.providerCopilotPendingConfirmation.collectAsStateWithLifecycle()
@@ -524,6 +534,15 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (isConciergeOpen) {
+                        val effectiveVoiceState = if (geminiLiveConnected || geminiLiveState != com.example.voice.VoiceInteractionState.IDLE) {
+                            geminiLiveState
+                        } else {
+                            voiceState
+                        }
+                        val effectiveRms = if (geminiLiveConnected) geminiLiveRmsLevel else voiceRmsLevel
+                        val effectivePartial = geminiLiveUserTranscript.ifBlank { voicePartialTranscript }
+                        val effectiveMuted = if (geminiLiveConnected) geminiLiveMuted else voiceMuted
+                        val effectiveVoiceErr = geminiLiveError ?: voiceError
                         com.example.ui.components.ConciergeSheet(
                             language = language,
                             messages = conciergeMessages,
@@ -536,16 +555,21 @@ class MainActivity : ComponentActivity() {
                             isConfirming = conciergeConfirmBusy,
                             actionsEnabled = conciergeActionsEnabled,
                             errorText = conciergeError,
-                            voiceState = voiceState,
+                            voiceState = effectiveVoiceState,
                             voiceLanguageMode = voiceLanguageMode,
                             voiceCapabilities = voiceCapabilities,
-                            voicePartialTranscript = voicePartialTranscript,
+                            voicePartialTranscript = effectivePartial,
                             voiceEditableTranscript = voiceEditableTranscript,
-                            voiceRmsLevel = voiceRmsLevel,
+                            voiceRmsLevel = effectiveRms,
                             voiceContinuousMode = voiceContinuousMode,
-                            voiceMuted = voiceMuted,
-                            voiceError = voiceError,
+                            voiceMuted = effectiveMuted,
+                            voiceError = effectiveVoiceErr,
                             voiceLatency = voiceLatency,
+                            liveSessionConnected = geminiLiveConnected,
+                            liveAssistantTranscript = geminiLiveAssistantTranscript,
+                            liveOffers = conciergeLiveOffers,
+                            liveBookings = conciergeLiveBookings,
+                            liveFallbackActive = geminiLiveFallbackActive,
                             onStartVoiceListening = { autoSend -> viewModel.onStartVoiceListening(autoSend) },
                             onStopVoiceListening = { viewModel.onStopVoiceListening() },
                             onVoiceLanguageSelected = { mode -> viewModel.onVoiceLanguageSelected(mode) },

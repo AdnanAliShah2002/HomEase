@@ -355,53 +355,57 @@ class ConciergeRemoteService(
         )
     }
 
+    internal fun parseOfferList(arr: JSONArray?): List<ConciergeOfferSnapshot> = buildList {
+        if (arr == null) return@buildList
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            add(
+                ConciergeOfferSnapshot(
+                    id = o.optString("id", ""),
+                    jobId = o.optString("job_id", ""),
+                    providerName = o.optClean("provider_name") ?: "Technician",
+                    effectivePriceRs = o.optInt("effective_price_rs", 0),
+                    providerRating = o.optDouble("provider_rating", 4.8),
+                    distanceKm = o.optDouble("distance_km", 0.0),
+                    proposedAvailability = o.optClean("proposed_availability"),
+                    offerNote = o.optClean("offer_note"),
+                    isRecommended = o.optBoolean("is_recommended", false),
+                    version = o.optInt("version", 1),
+                    ratingCount = o.optInt("rating_count", 0),
+                    proximitySource = o.optClean("proximity_source"),
+                    recommendationReason = o.optClean("recommendation_reason")
+                )
+            )
+        }
+    }
+
+    internal fun parseBookingList(arr: JSONArray?): List<ConciergeBookingSnapshot> = buildList {
+        if (arr == null) return@buildList
+        for (i in 0 until arr.length()) {
+            val b = arr.optJSONObject(i) ?: continue
+            add(
+                ConciergeBookingSnapshot(
+                    id = b.optString("id", ""),
+                    serviceTitle = b.optClean("service_title") ?: "Service",
+                    categoryId = b.optClean("category_id") ?: "plumbing",
+                    status = b.optClean("status") ?: "searching",
+                    bookingType = b.optClean("booking_type") ?: "custom_quote",
+                    budgetRs = b.optInt("budget_rs", 0),
+                    agreedPriceRs = b.optInt("agreed_price_rs", 0),
+                    quotedRepairPriceRs = if (b.isNull("quoted_repair_price_rs")) null else b.optInt("quoted_repair_price_rs"),
+                    quoteApproved = b.optBoolean("quote_approved", false),
+                    preferredSchedule = b.optClean("preferred_schedule"),
+                    providerName = b.optClean("provider_name")
+                )
+            )
+        }
+    }
+
     private fun parseCards(obj: JSONObject): ConciergeCards {
         val draft = obj.optJSONObject("draft")?.let { parseDraft(it) }
-        val bookings = buildList {
-            val arr = obj.optJSONArray("bookings") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val b = arr.optJSONObject(i) ?: continue
-                add(
-                    ConciergeBookingSnapshot(
-                        id = b.optString("id", ""),
-                        serviceTitle = b.optClean("service_title") ?: "Service",
-                        categoryId = b.optClean("category_id") ?: "plumbing",
-                        status = b.optClean("status") ?: "searching",
-                        bookingType = b.optClean("booking_type") ?: "custom_quote",
-                        budgetRs = b.optInt("budget_rs", 0),
-                        agreedPriceRs = b.optInt("agreed_price_rs", 0),
-                        quotedRepairPriceRs = if (b.isNull("quoted_repair_price_rs")) null else b.optInt("quoted_repair_price_rs"),
-                        quoteApproved = b.optBoolean("quote_approved", false),
-                        preferredSchedule = b.optClean("preferred_schedule"),
-                        providerName = b.optClean("provider_name")
-                    )
-                )
-            }
-        }
+        val bookings = parseBookingList(obj.optJSONArray("bookings"))
         val offersObj = obj.optJSONObject("offers")
-        val offers = buildList {
-            val arr = offersObj?.optJSONArray("items") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                add(
-                    ConciergeOfferSnapshot(
-                        id = o.optString("id", ""),
-                        jobId = o.optString("job_id", ""),
-                        providerName = o.optClean("provider_name") ?: "Technician",
-                        effectivePriceRs = o.optInt("effective_price_rs", 0),
-                        providerRating = o.optDouble("provider_rating", 4.8),
-                        distanceKm = o.optDouble("distance_km", 0.0),
-                        proposedAvailability = o.optClean("proposed_availability"),
-                        offerNote = o.optClean("offer_note"),
-                        isRecommended = o.optBoolean("is_recommended", false),
-                        version = o.optInt("version", 1),
-                        ratingCount = o.optInt("rating_count", 0),
-                        proximitySource = o.optClean("proximity_source"),
-                        recommendationReason = o.optClean("recommendation_reason")
-                    )
-                )
-            }
-        }
+        val offers = parseOfferList(offersObj?.optJSONArray("items"))
         val confirm = obj.optJSONObject("confirmation")?.let { parseConfirmation(it) }
         val navObj = obj.optJSONObject("navigation")
         val navHint = navObj?.optClean("destination")?.let { dest ->
@@ -540,7 +544,7 @@ class ConciergeRemoteService(
         )
     }
 
-    private fun parseDraft(obj: JSONObject): ConciergeDraftPlan {
+    internal fun parseDraft(obj: JSONObject): ConciergeDraftPlan {
         if (obj.length() == 0) return ConciergeDraftPlan()
         return ConciergeDraftPlan(
             categoryId = obj.optClean("category_id"),
@@ -570,7 +574,7 @@ class ConciergeRemoteService(
         )
     }
 
-    private fun parseConfirmation(obj: JSONObject): ConciergeConfirmationCard {
+    internal fun parseConfirmation(obj: JSONObject): ConciergeConfirmationCard {
         val actionName = obj.optString("action_name", "")
         val payload = obj.optJSONObject("payload") ?: JSONObject()
         val lines = mutableListOf<String>()

@@ -45,15 +45,16 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.HomeRepairService
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,10 +83,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -97,39 +98,49 @@ import com.example.data.remote.ConciergeMessage
 import com.example.data.remote.ConciergeNavigationHint
 import com.example.data.remote.ConciergeOfferSnapshot
 import com.example.data.remote.SmartBookingPolicySnapshot
-import com.example.ui.theme.CedarAmber
 import com.example.ui.theme.CedarAmberContainer
 import com.example.ui.theme.ConciergeCard
+import com.example.ui.theme.ConciergeEmerald
+import com.example.ui.theme.ConciergeEmeraldBright
+import com.example.ui.theme.ConciergeEmeraldDeep
+import com.example.ui.theme.ConciergeEmeraldSoft
 import com.example.ui.theme.ConciergeHairline
 import com.example.ui.theme.ConciergeInk
 import com.example.ui.theme.ConciergePaper
 import com.example.ui.theme.ConciergePine
+import com.example.ui.theme.ConciergePineDark
+import com.example.ui.theme.ConciergePineLight
 import com.example.ui.theme.ConciergePineSoft
 import com.example.ui.theme.ConciergeQuiet
 import com.example.ui.theme.ConciergeTint
+import com.example.ui.theme.HomEaseDisplayFont
 import com.example.ui.theme.MadderClay
 import com.example.ui.theme.MadderClayContainer
+import com.example.ui.theme.MossJade
+import com.example.ui.theme.MossJadeContainer
+import com.example.ui.theme.homEaseFontFor
 import com.example.voice.VoiceCapabilities
 import com.example.voice.VoiceInteractionState
 import com.example.voice.VoiceLanguageMode
 import com.example.voice.VoiceLatencyMetrics
+import kotlin.math.sin
 
 @Composable
 fun ConciergeSheet(
     language: AppLanguage,
     messages: List<ConciergeMessage>,
-    activeDraft: ConciergeDraftPlan?,
-    pendingConfirmation: ConciergeConfirmationCard?,
+    activeDraft: ConciergeDraftPlan? = null,
+    pendingConfirmation: ConciergeConfirmationCard? = null,
     activeSmartPolicy: SmartBookingPolicySnapshot? = null,
-    streamingText: String,
-    statusText: String?,
-    isBusy: Boolean,
-    isConfirming: Boolean,
-    actionsEnabled: Boolean,
-    errorText: String?,
+    streamingText: String = "",
+    statusText: String? = null,
+    isBusy: Boolean = false,
+    isConfirming: Boolean = false,
+    actionsEnabled: Boolean = true,
+    errorText: String? = null,
     voiceState: VoiceInteractionState = VoiceInteractionState.IDLE,
     voiceLanguageMode: VoiceLanguageMode = VoiceLanguageMode.AUTO,
-    voiceCapabilities: VoiceCapabilities = VoiceCapabilities(recognitionAvailable = true, ttsReady = true),
+    voiceCapabilities: VoiceCapabilities = VoiceCapabilities(),
     voicePartialTranscript: String = "",
     voiceEditableTranscript: String = "",
     voiceRmsLevel: Float = 0f,
@@ -137,7 +148,12 @@ fun ConciergeSheet(
     voiceMuted: Boolean = false,
     voiceError: String? = null,
     voiceLatency: VoiceLatencyMetrics = VoiceLatencyMetrics(),
-    onStartVoiceListening: (autoSendFinal: Boolean) -> Unit = {},
+    liveSessionConnected: Boolean = false,
+    liveAssistantTranscript: String = "",
+    liveOffers: List<ConciergeOfferSnapshot> = emptyList(),
+    liveBookings: List<ConciergeBookingSnapshot> = emptyList(),
+    liveFallbackActive: Boolean = false,
+    onStartVoiceListening: (Boolean) -> Unit = {},
     onStopVoiceListening: () -> Unit = {},
     onVoiceLanguageSelected: (VoiceLanguageMode) -> Unit = {},
     onToggleVoiceContinuous: () -> Unit = {},
@@ -154,43 +170,43 @@ fun ConciergeSheet(
     onFallbackManualBooking: () -> Unit,
     onClose: () -> Unit
 ) {
-    val ur = language == AppLanguage.URDU
-    fun copy(en: String, urText: String) = if (ur) urText else en
     val context = LocalContext.current
-
-    var inputText by remember { mutableStateOf("") }
-    var micPermissionDenied by remember { mutableStateOf(false) }
+    val ur = language == AppLanguage.URDU
+    val copy = { en: String, urdu: String -> if (ur) urdu else en }
+    var input by remember { mutableStateOf("") }
     var reviewBeforeSending by remember { mutableStateOf(false) }
+    var keyboardExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            micPermissionDenied = false
             onStartVoiceListening(!reviewBeforeSending)
-        } else {
-            micPermissionDenied = true
         }
     }
 
     fun triggerVoiceMic() {
-        val granted = runCatching {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
         if (granted) {
-            micPermissionDenied = false
             onStartVoiceListening(!reviewBeforeSending)
         } else {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    LaunchedEffect(messages.size, streamingText, pendingConfirmation?.id) {
-        val total = messages.size + (if (streamingText.isNotEmpty()) 1 else 0) + (if (pendingConfirmation != null) 1 else 0)
-        if (total > 0) {
-            listState.animateScrollToItem((total - 1).coerceAtLeast(0))
-        }
+    LaunchedEffect(
+        messages.size,
+        streamingText,
+        pendingConfirmation?.id,
+        voiceState,
+        liveAssistantTranscript,
+        voicePartialTranscript,
+        liveOffers.size
+    ) {
+        val target = (messages.size + 4).coerceAtLeast(0)
+        runCatching { listState.animateScrollToItem(target) }
     }
 
     Surface(
@@ -199,153 +215,336 @@ fun ConciergeSheet(
             .testTag("concierge_sheet"),
         color = ConciergePaper
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-        ) {
-            // Top bar
-            Row(
+        Column(modifier = Modifier.fillMaxSize()) {
+            // =================================================================
+            // IMMERSIVE DEEP FOREST GREEN + EMERALD VOICE HERO STAGE
+            // =================================================================
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ConciergeCard)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(ConciergePineDark, ConciergePine)
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(ConciergePineSoft),
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.AutoAwesome, null, tint = ConciergePine, modifier = Modifier.size(18.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = copy("HomEase Voice Concierge", "ہوم ایز وائس کنسیئرج"),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.5.sp,
-                        color = ConciergeInk
-                    )
-                    Text(
-                        text = statusText ?: voiceStateLabel(voiceState, ur),
-                        fontSize = 11.5.sp,
-                        color = if (voiceState == VoiceInteractionState.LISTENING) ConciergePine else ConciergeQuiet,
-                        modifier = Modifier.testTag("voice_state_label")
-                    )
-                }
-                IconButton(
-                    onClick = onToggleVoiceMute,
-                    modifier = Modifier.testTag("voice_mute_btn")
-                ) {
-                    Icon(
-                        if (voiceMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        copy(if (voiceMuted) "Unmute voice" else "Mute voice", "آواز بند/چالو"),
-                        tint = if (voiceMuted) MadderClay else ConciergePine
-                    )
-                }
-                IconButton(onClick = onResetConversation, enabled = !isBusy) {
-                    Icon(Icons.Default.Refresh, copy("New chat", "نئی گفتگو"), tint = ConciergeQuiet)
-                }
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, copy("Close", "بند کریں"), tint = ConciergeInk)
-                }
-            }
-            HorizontalDivider(color = ConciergeHairline)
-
-            // Interactive Voice Orb & Controls Strip
-            VoiceOrbPanel(
-                language = language,
-                voiceState = voiceState,
-                voiceLanguageMode = voiceLanguageMode,
-                capabilities = voiceCapabilities,
-                rmsLevel = voiceRmsLevel,
-                continuousMode = voiceContinuousMode,
-                reviewBeforeSending = reviewBeforeSending,
-                latency = voiceLatency,
-                onTapMic = {
-                    when (voiceState) {
-                        VoiceInteractionState.LISTENING -> onStopVoiceListening()
-                        VoiceInteractionState.SPEAKING -> {
-                            onInterruptVoicePlayback()
-                            triggerVoiceMic()
-                        }
-                        else -> triggerVoiceMic()
-                    }
-                },
-                onInterruptSpeaking = onInterruptVoicePlayback,
-                onSelectLanguage = onVoiceLanguageSelected,
-                onToggleContinuous = onToggleVoiceContinuous,
-                onToggleReviewMode = { reviewBeforeSending = !reviewBeforeSending }
-            )
-            HorizontalDivider(color = ConciergeHairline)
-
-            if (activeSmartPolicy != null && activeSmartPolicy.status.equals("active", true)) {
-                Surface(
-                    color = ConciergePineSoft,
-                    border = BorderStroke(1.dp, ConciergePine.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("concierge_active_smart_policy_banner")
-                ) {
+                    // Minimal top chrome
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = copy("Smart Booking Active", "سمارٹ بکنگ فعال ہے"),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ConciergePine
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            liveSessionConnected -> ConciergeEmeraldBright
+                                            voiceState == VoiceInteractionState.ERROR_RECOVERY -> Color(0xFFFFB4A2)
+                                            else -> ConciergeEmerald.copy(alpha = 0.65f)
+                                        }
+                                    )
                             )
-                            val ratingTxt = activeSmartPolicy.minRating?.let { " · ≥ ${it}★" } ?: ""
-                            Text(
-                                text = copy(
-                                    "Auto-book ≤ Rs ${activeSmartPolicy.maxPriceRs}$ratingTxt · ${activeSmartPolicy.maxWaitMinutes}m window",
-                                    "زیادہ سے زیادہ Rs ${activeSmartPolicy.maxPriceRs}$ratingTxt"
-                                ),
-                                fontSize = 11.5.sp,
-                                color = ConciergeQuiet
+                            Spacer(Modifier.width(9.dp))
+                            Column {
+                                Text(
+                                    text = copy("HomEase Concierge", "ہوم ایز کنسیرج"),
+                                    fontFamily = if (ur) homEaseFontFor(language) else HomEaseDisplayFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                    color = ConciergePaper
+                                )
+                                Text(
+                                    text = immersiveStateSubtitle(voiceState, liveSessionConnected, ur),
+                                    fontSize = 12.sp,
+                                    color = ConciergeEmeraldSoft.copy(alpha = 0.85f),
+                                    modifier = Modifier.testTag("voice_state_label")
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onToggleVoiceMute,
+                            modifier = Modifier.testTag("voice_mute_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (voiceMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = copy("Mute voice", "آواز بند کریں"),
+                                tint = if (voiceMuted) Color(0xFFFFB4A2) else ConciergeEmeraldSoft
                             )
                         }
-                        OutlinedButton(
-                            onClick = { onStopSmartBooking(activeSmartPolicy.jobId, activeSmartPolicy.id) },
-                            border = BorderStroke(1.dp, MadderClay),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("concierge_stop_smart_booking_btn")
+                        IconButton(
+                            onClick = onResetConversation,
+                            modifier = Modifier.testTag("concierge_reset_btn")
                         ) {
-                            Text(
-                                text = copy("Stop Auto-Book", "بند کریں"),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MadderClay
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = copy("New chat", "نئی گفتگو"),
+                                tint = ConciergeEmeraldSoft.copy(alpha = 0.82f)
+                            )
+                        }
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.testTag("concierge_close_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = copy("Close", "بند کریں"),
+                                tint = ConciergePaper
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Central Emerald Voice Orb + Acoustic Waveform
+                    EmeraldVoiceStage(
+                        voiceState = voiceState,
+                        rmsLevel = voiceRmsLevel,
+                        liveSessionConnected = liveSessionConnected,
+                        isMuted = voiceMuted,
+                        language = language,
+                        onTapOrb = {
+                            when {
+                                voiceState == VoiceInteractionState.SPEAKING -> onInterruptVoicePlayback()
+                                liveSessionConnected || voiceState == VoiceInteractionState.LISTENING -> onStopVoiceListening()
+                                else -> triggerVoiceMic()
+                            }
+                        },
+                        onInterrupt = onInterruptVoicePlayback
+                    )
+
+                    // Live streaming speech captions (User & Concierge Urdu/English)
+                    val activeUserCaption = voicePartialTranscript.trim()
+                    val activeAssistantCaption = liveAssistantTranscript.trim()
+                    AnimatedVisibility(visible = activeUserCaption.isNotEmpty() || activeAssistantCaption.isNotEmpty()) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.08f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, ConciergeEmeraldBright.copy(alpha = 0.24f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (activeUserCaption.isNotEmpty()) {
+                                    Text(
+                                        text = activeUserCaption,
+                                        color = ConciergeEmeraldSoft,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("voice_partial_text")
+                                    )
+                                }
+                                if (activeAssistantCaption.isNotEmpty()) {
+                                    Text(
+                                        text = activeAssistantCaption,
+                                        color = ConciergePaper,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Minimalist control pills inside dark pine stage
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val micActive = liveSessionConnected || voiceState == VoiceInteractionState.LISTENING
+                        Surface(
+                            onClick = {
+                                if (voiceState == VoiceInteractionState.SPEAKING) {
+                                    onInterruptVoicePlayback()
+                                } else if (micActive) {
+                                    onStopVoiceListening()
+                                } else {
+                                    triggerVoiceMic()
+                                }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = when {
+                                voiceState == VoiceInteractionState.SPEAKING -> Color(0xFFFFE5DF)
+                                micActive -> ConciergeEmerald
+                                else -> Color.White.copy(alpha = 0.14f)
+                            },
+                            modifier = Modifier.testTag("voice_listen_toggle_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        voiceState == VoiceInteractionState.SPEAKING -> Icons.Default.Stop
+                                        micActive -> Icons.Default.MicOff
+                                        else -> Icons.Default.Mic
+                                    },
+                                    contentDescription = null,
+                                    tint = if (voiceState == VoiceInteractionState.SPEAKING) MadderClay else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        voiceState == VoiceInteractionState.SPEAKING -> copy("Interrupt", "روکیں")
+                                        micActive -> copy("End Live", "لائیو بند کریں")
+                                        else -> copy("Start Live Voice", "لائیو آواز شروع کریں")
+                                    },
+                                    color = if (voiceState == VoiceInteractionState.SPEAKING) MadderClay else Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { keyboardExpanded = !keyboardExpanded },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (keyboardExpanded) ConciergePaper else Color.White.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Keyboard,
+                                    contentDescription = copy("Type instead", "لکھ کر بات کریں"),
+                                    tint = if (keyboardExpanded) ConciergePineDark else ConciergeEmeraldSoft,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = copy("Type", "لکھیں"),
+                                    color = if (keyboardExpanded) ConciergePineDark else ConciergeEmeraldSoft,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
-                HorizontalDivider(color = ConciergeHairline)
             }
 
-            // Conversation list
+            // =================================================================
+            // WARM IVORY DYNAMIC SERVICE CASE & CONVERSATION WORKSPACE
+            // =================================================================
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    .fillMaxWidth()
+                    .background(ConciergePaper),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (messages.isEmpty() && streamingText.isEmpty()) {
-                    item {
+                if (activeSmartPolicy != null && activeSmartPolicy.status.equals("active", true)) {
+                    item(key = "smart_policy_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ConciergeCard,
+                            border = BorderStroke(1.dp, ConciergeEmerald.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("concierge_active_smart_policy_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, null, tint = ConciergeEmeraldDeep, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = copy("Smart Booking Active", "سمارٹ بکنگ فعال ہے"),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        color = ConciergeInk
+                                    )
+                                    val ratingLabel = activeSmartPolicy.minRating?.let { " · ≥ ${it}★" } ?: ""
+                                    Text(
+                                        text = "Cap Rs ${activeSmartPolicy.maxPriceRs}$ratingLabel · ${activeSmartPolicy.maxWaitMinutes}m",
+                                        fontSize = 12.sp,
+                                        color = ConciergeQuiet
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onStopSmartBooking(activeSmartPolicy.jobId, activeSmartPolicy.id) },
+                                    modifier = Modifier.testTag("concierge_stop_smart_booking_btn")
+                                ) {
+                                    Text(copy("Pause", "روکیں"), fontWeight = FontWeight.Bold, color = MadderClay, fontSize = 12.5.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Live dynamically evolving Service Case Card
+                if (activeDraft != null && (
+                        !activeDraft.categoryId.isNullOrBlank() ||
+                            !activeDraft.specificProblem.isNullOrBlank() ||
+                            activeDraft.explicitBudgetRs != null ||
+                            !activeDraft.preferredScheduleLabel.isNullOrBlank()
+                        )
+                ) {
+                    item(key = "live_service_case") {
+                        EvolvingServiceCaseCard(
+                            draft = activeDraft,
+                            language = language,
+                            onEditPlan = { onOpenDraftInVisitPlan(activeDraft) }
+                        )
+                    }
+                }
+
+                // Live offers retrieved during voice conversation
+                if (liveOffers.isNotEmpty()) {
+                    item(key = "live_voice_offers") {
+                        ConciergeOffersComparisonCard(
+                            offers = liveOffers,
+                            language = language,
+                            onAskFollowUp = { prompt -> onSendMessage(prompt) }
+                        )
+                    }
+                }
+
+                // Live bookings retrieved during voice conversation
+                if (liveBookings.isNotEmpty() && messages.none { it.cards?.bookings?.isNotEmpty() == true }) {
+                    item(key = "live_voice_bookings") {
+                        ConciergeBookingsListCard(
+                            bookings = liveBookings,
+                            language = language,
+                            onAskFollowUp = { prompt -> onSendMessage(prompt) }
+                        )
+                    }
+                }
+
+                if (messages.isEmpty() && streamingText.isEmpty() && activeDraft == null) {
+                    item(key = "welcome") {
                         ConciergeWelcomePrompts(
                             language = language,
-                            onSelectPrompt = { prompt -> onSendMessage(prompt) }
+                            onSelectPrompt = onSendMessage,
+                            onFallbackManual = onFallbackManualBooking
                         )
                     }
                 }
@@ -355,13 +554,13 @@ fun ConciergeSheet(
                         msg = msg,
                         language = language,
                         onOpenDraftInVisitPlan = onOpenDraftInVisitPlan,
-                        onNavigateFromHint = onNavigateFromHint,
-                        onAskFollowUp = { prompt -> onSendMessage(prompt) }
+                        onAskFollowUp = onSendMessage,
+                        onNavigateFromHint = onNavigateFromHint
                     )
                 }
 
                 if (streamingText.isNotEmpty() || isBusy) {
-                    item(key = "streaming_bubble") {
+                    item(key = "streaming") {
                         ConciergeStreamingBubble(
                             text = streamingText,
                             statusText = statusText,
@@ -370,74 +569,68 @@ fun ConciergeSheet(
                     }
                 }
 
-                if (activeDraft != null && !activeDraft.categoryId.isNullOrBlank() && pendingConfirmation == null) {
-                    item(key = "active_draft_card") {
-                        ConciergeDraftSummaryCard(
-                            draft = activeDraft,
-                            language = language,
-                            onEditInVisitPlan = { onOpenDraftInVisitPlan(activeDraft) }
-                        )
-                    }
-                }
-
-                if (pendingConfirmation != null && pendingConfirmation.status == "pending") {
-                    item(key = "pending_confirm_${pendingConfirmation.id}") {
-                        ConciergeConfirmationActionCard(
-                            card = pendingConfirmation,
-                            isConfirming = isConfirming,
-                            actionsEnabled = actionsEnabled,
-                            language = language,
-                            onConfirm = { onConfirmAction(pendingConfirmation) },
-                            onEditDraft = activeDraft?.let { d -> { onOpenDraftInVisitPlan(d) } }
-                        )
-                    }
-                }
-            }
-
-            // Live partial or editable final transcription preview
-            AnimatedVisibility(visible = voicePartialTranscript.isNotBlank() || voiceEditableTranscript.isNotBlank()) {
-                Surface(
-                    color = ConciergeTint,
-                    border = BorderStroke(1.dp, ConciergePine.copy(alpha = 0.25f)),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .testTag("voice_transcript_editor")
+                if (voiceEditableTranscript.isNotBlank() &&
+                    (voiceState == VoiceInteractionState.TRANSCRIBING || reviewBeforeSending)
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (voicePartialTranscript.isNotBlank() && voiceState == VoiceInteractionState.LISTENING) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.GraphicEq, null, tint = ConciergePine, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = voicePartialTranscript,
-                                    color = ConciergeInk,
-                                    fontSize = 13.5.sp,
-                                    modifier = Modifier.testTag("voice_partial_text")
+                    item(key = "editable_transcript") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ConciergeCard,
+                            border = BorderStroke(1.dp, ConciergeEmerald.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("voice_transcript_editor")
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = voiceEditableTranscript,
+                                    onValueChange = onUpdateVoiceTranscript,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("voice_editable_field"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    maxLines = 3
                                 )
-                            }
-                        } else if (voiceEditableTranscript.isNotBlank()) {
-                            OutlinedTextField(
-                                value = voiceEditableTranscript,
-                                onValueChange = onUpdateVoiceTranscript,
-                                label = { Text(copy("Edit spoken request", "بولی گئی بات درست کریں"), fontSize = 11.5.sp) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("voice_editable_field"),
-                                maxLines = 3
-                            )
-                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                                TextButton(onClick = { onUpdateVoiceTranscript("") }) {
-                                    Text(copy("Discard", "ختم کریں"), color = ConciergeQuiet)
-                                }
                                 Button(
                                     onClick = onSubmitVoiceTranscript,
-                                    enabled = !isBusy && voiceEditableTranscript.trim().length >= 2,
                                     colors = ButtonDefaults.buttonColors(containerColor = ConciergePine),
-                                    modifier = Modifier.testTag("voice_send_edited_btn")
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .testTag("voice_send_edited_btn")
                                 ) {
-                                    Text(copy("Send", "بھیجیں"))
+                                    Text(copy("Send", "بھیجیں"), fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val recoveryBanner = errorText ?: voiceError
+                if (recoveryBanner != null || voiceState == VoiceInteractionState.ERROR_RECOVERY || liveFallbackActive) {
+                    item(key = "recovery_banner") {
+                        Surface(
+                            color = if (liveFallbackActive || voiceState == VoiceInteractionState.ERROR_RECOVERY) CedarAmberContainer else MadderClayContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("concierge_recovery_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = recoveryBanner ?: copy("Type your request below or continue with manual booking.", "نیچے لکھیں یا دستی بکنگ استعمال کریں۔"),
+                                    color = ConciergeInk,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = onFallbackManualBooking,
+                                    modifier = Modifier.testTag("concierge_fallback_manual_btn")
+                                ) {
+                                    Text(copy("Manual", "دستی"), fontWeight = FontWeight.Bold, color = ConciergePine, fontSize = 12.5.sp)
                                 }
                             }
                         }
@@ -445,123 +638,131 @@ fun ConciergeSheet(
                 }
             }
 
-            // Combined error / permission / service recovery banner
-            val activeErr = when {
-                micPermissionDenied -> copy(
-                    "Microphone permission denied. Enable mic in Settings or type / book manually below.",
-                    "مائیکروفون کی اجازت نہیں ملی۔ آپ نیچے ٹائپ کر کے یا دستی بکنگ کر سکتے ہیں۔"
-                )
-                !voiceError.isNullOrBlank() -> voiceError
-                !errorText.isNullOrBlank() -> errorText
-                else -> null
-            }
-            if (!activeErr.isNullOrBlank()) {
-                Surface(
-                    color = MadderClayContainer,
-                    shape = RoundedCornerShape(12.dp),
+            // =================================================================
+            // STICKY LEVEL-3 CONFIRMATION CARD (ALWAYS VISIBLE WITHOUT SCROLLING)
+            // =================================================================
+            if (pendingConfirmation != null && pendingConfirmation.status == "pending") {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .testTag("concierge_recovery_banner")
+                        .background(ConciergePaper)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Warning, null, tint = MadderClay, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(activeErr, color = MadderClay, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onFallbackManualBooking) {
-                            Text(copy("Manual", "دستی بکنگ"), fontWeight = FontWeight.Bold, color = ConciergePine)
-                        }
-                    }
+                    ConciergeConfirmationActionCard(
+                        card = pendingConfirmation,
+                        isConfirming = isConfirming,
+                        actionsEnabled = actionsEnabled,
+                        language = language,
+                        onConfirm = { onConfirmAction(pendingConfirmation) },
+                        onEditDraft = activeDraft?.let { { onOpenDraftInVisitPlan(it) } }
+                    )
                 }
             }
 
-            // Seamless voice & text input dock
-            HorizontalDivider(color = ConciergeHairline)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ConciergeCard)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it.take(700) },
-                    enabled = !isBusy && !isConfirming,
-                    placeholder = {
-                        Text(
-                            copy("Type or tap Speak above…", "ٹائپ کریں یا مائیک استعمال کریں…"),
-                            fontSize = 13.5.sp,
-                            color = ConciergeQuiet
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("concierge_chat_input"),
-                    maxLines = 4,
-                    shape = RoundedCornerShape(18.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        val trimmed = inputText.trim()
-                        if (trimmed.length >= 2 && !isBusy) {
-                            inputText = ""
-                            onSendMessage(trimmed)
-                        }
-                    }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ConciergePine,
-                        unfocusedBorderColor = ConciergeHairline,
-                        focusedContainerColor = ConciergePaper,
-                        unfocusedContainerColor = ConciergePaper
-                    )
-                )
-                Spacer(Modifier.width(8.dp))
-                val canSend = inputText.trim().length >= 2 && !isBusy && !isConfirming
-                if (canSend || isBusy) {
-                    IconButton(
-                        onClick = {
-                            val trimmed = inputText.trim()
-                            if (trimmed.length >= 2) {
-                                inputText = ""
-                                onSendMessage(trimmed)
+            // =================================================================
+            // COLLAPSIBLE / FALLBACK TEXT COMPOSER DOCK
+            // =================================================================
+            AnimatedVisibility(visible = keyboardExpanded || liveFallbackActive || messages.isNotEmpty() || voiceError != null) {
+                Surface(
+                    color = ConciergeCard,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        HorizontalDivider(color = ConciergeHairline)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .imePadding()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (liveSessionConnected || voiceState == VoiceInteractionState.LISTENING) ConciergeEmerald else ConciergePineSoft,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clickable {
+                                        if (liveSessionConnected || voiceState == VoiceInteractionState.LISTENING) {
+                                            onStopVoiceListening()
+                                        } else {
+                                            triggerVoiceMic()
+                                        }
+                                    }
+                                    .testTag("concierge_mic_dock_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (liveSessionConnected || voiceState == VoiceInteractionState.LISTENING) Icons.Default.GraphicEq else Icons.Default.Mic,
+                                        contentDescription = copy("Voice mode", "وائس موڈ"),
+                                        tint = if (liveSessionConnected || voiceState == VoiceInteractionState.LISTENING) Color.White else ConciergePine,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
-                        },
-                        enabled = canSend,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (canSend) ConciergePine else ConciergeTint)
-                            .testTag("concierge_chat_send")
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(Modifier.size(18.dp), color = ConciergePine, strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                copy("Send", "بھیجیں"),
-                                tint = Color.White
+
+                            Spacer(Modifier.width(8.dp))
+
+                            OutlinedTextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                placeholder = {
+                                    Text(
+                                        copy("Message HomEase Concierge…", "یہاں اپنا مسئلہ لکھیں…"),
+                                        fontSize = 13.5.sp,
+                                        color = ConciergeQuiet
+                                    )
+                                },
+                                singleLine = false,
+                                maxLines = 3,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("concierge_chat_input"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = ConciergeEmeraldDeep,
+                                    unfocusedBorderColor = ConciergeHairline,
+                                    focusedContainerColor = ConciergePaper,
+                                    unfocusedContainerColor = ConciergePaper
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (input.trim().length >= 2 && !isBusy) {
+                                            onSendMessage(input.trim())
+                                            input = ""
+                                        }
+                                    }
+                                )
                             )
+
+                            Spacer(Modifier.width(8.dp))
+
+                            Surface(
+                                shape = CircleShape,
+                                color = if (input.trim().length >= 2 && !isBusy) ConciergePine else ConciergeHairline,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clickable(enabled = input.trim().length >= 2 && !isBusy) {
+                                        onSendMessage(input.trim())
+                                        input = ""
+                                    }
+                                    .testTag("concierge_chat_send")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isBusy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = ConciergePine)
+                                    } else {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = copy("Send", "بھیجیں"),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                } else {
-                    IconButton(
-                        onClick = {
-                            if (voiceState == VoiceInteractionState.LISTENING) onStopVoiceListening() else triggerVoiceMic()
-                        },
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (voiceState == VoiceInteractionState.LISTENING) MadderClay else ConciergePine)
-                            .testTag("concierge_mic_dock_btn")
-                    ) {
-                        Icon(
-                            if (voiceState == VoiceInteractionState.LISTENING) Icons.Default.Stop else Icons.Default.Mic,
-                            copy("Voice input", "آواز سے بولیں"),
-                            tint = Color.White
-                        )
                     }
                 }
             }
@@ -569,6 +770,267 @@ fun ConciergeSheet(
     }
 }
 
+@Composable
+private fun EmeraldVoiceStage(
+    voiceState: VoiceInteractionState,
+    rmsLevel: Float,
+    liveSessionConnected: Boolean,
+    isMuted: Boolean,
+    language: AppLanguage,
+    onTapOrb: () -> Unit,
+    onInterrupt: () -> Unit
+) {
+    val ur = language == AppLanguage.URDU
+    val transition = rememberInfiniteTransition(label = "emeraldOrb")
+    val ambientPulse by transition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ambientPulse"
+    )
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.283f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wavePhase"
+    )
+
+    val rmsScale by animateFloatAsState(
+        targetValue = when (voiceState) {
+            VoiceInteractionState.LISTENING -> 1f + (rmsLevel.coerceIn(0f, 1f) * 0.24f)
+            VoiceInteractionState.SPEAKING -> 1.04f + (rmsLevel.coerceIn(0f, 1f) * 0.28f)
+            VoiceInteractionState.UNDERSTANDING, VoiceInteractionState.PREPARING_ACTION -> ambientPulse
+            else -> if (liveSessionConnected) ambientPulse * 0.98f else 1f
+        },
+        animationSpec = tween(durationMillis = 120),
+        label = "rmsScale"
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("voice_orb_panel")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(124.dp)
+        ) {
+            // Luminous emerald outer aura
+            Box(
+                modifier = Modifier
+                    .size(118.dp)
+                    .scale(rmsScale * ambientPulse)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                ConciergeEmerald.copy(
+                                    alpha = if (liveSessionConnected || voiceState == VoiceInteractionState.SPEAKING) 0.34f else 0.14f
+                                ),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            // Secondary delicate ring
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                border = BorderStroke(
+                    1.dp,
+                    if (voiceState == VoiceInteractionState.SPEAKING) ConciergeEmeraldBright.copy(alpha = 0.65f)
+                    else ConciergeEmerald.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier
+                    .size(94.dp)
+                    .scale(rmsScale)
+            ) {}
+
+            // Core Emerald / Forest Sphere
+            Surface(
+                shape = CircleShape,
+                color = when {
+                    isMuted -> ConciergePineLight
+                    voiceState == VoiceInteractionState.SPEAKING -> ConciergeEmeraldBright
+                    liveSessionConnected || voiceState == VoiceInteractionState.LISTENING -> ConciergeEmerald
+                    else -> ConciergePineLight
+                },
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .size(74.dp)
+                    .scale(rmsScale)
+                    .clickable(onClick = onTapOrb)
+                    .testTag("voice_orb_btn")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (voiceState == VoiceInteractionState.UNDERSTANDING || voiceState == VoiceInteractionState.PREPARING_ACTION) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                isMuted -> Icons.Default.MicOff
+                                voiceState == VoiceInteractionState.SPEAKING -> Icons.Default.GraphicEq
+                                else -> Icons.Default.Mic
+                            },
+                            contentDescription = if (ur) "وائس کنسیرج" else "Voice Concierge",
+                            tint = if (voiceState == VoiceInteractionState.SPEAKING) ConciergePineDark else Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Dynamic reactive acoustic equalizer bars when live audio is flowing
+        if (liveSessionConnected || voiceState == VoiceInteractionState.SPEAKING || voiceState == VoiceInteractionState.LISTENING) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.height(20.dp)
+            ) {
+                val activeLevel = maxOf(0.18f, rmsLevel)
+                for (i in 0 until 7) {
+                    val weight = 0.55f + 0.45f * kotlin.math.abs(sin(phase + i * 0.72f))
+                    val barH = (6f + (14f * activeLevel * weight)).dp
+                    Box(
+                        modifier = Modifier
+                            .width(3.5.dp)
+                            .height(barH)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                if (voiceState == VoiceInteractionState.SPEAKING) ConciergeEmeraldBright
+                                else ConciergeEmeraldSoft.copy(alpha = 0.85f)
+                            )
+                    )
+                }
+            }
+        }
+
+        if (voiceState == VoiceInteractionState.SPEAKING) {
+            TextButton(
+                onClick = onInterrupt,
+                modifier = Modifier.testTag("voice_interrupt_btn")
+            ) {
+                Text(
+                    text = if (ur) "بولنا روکیں" else "Tap anywhere to interrupt",
+                    fontSize = 11.5.sp,
+                    color = ConciergeEmeraldSoft.copy(alpha = 0.8f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvolvingServiceCaseCard(
+    draft: ConciergeDraftPlan,
+    language: AppLanguage,
+    onEditPlan: () -> Unit
+) {
+    val ur = language == AppLanguage.URDU
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ConciergeCard,
+        border = BorderStroke(1.dp, ConciergeEmerald.copy(alpha = 0.3f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MossJadeContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.HomeRepairService, null, tint = ConciergeEmeraldDeep, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = draft.categoryTitle ?: if (ur) "سروس کیس" else "Service Case",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            color = ConciergeEmeraldDeep
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onEditPlan,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (ur) "وزٹ پلان میں ترمیم" else "Edit in Visit Plan",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ConciergePine
+                    )
+                }
+            }
+
+            Text(
+                text = draft.specificProblem ?: draft.serviceNote ?: draft.categoryTitle ?: if (ur) "نئی مرمت کی درخواست" else "Preparing your request",
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = ConciergeInk
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                draft.assetName?.takeIf { it.isNotBlank() }?.let { asset ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = ConciergeTint) {
+                        Text(asset, fontSize = 12.sp, color = ConciergeInk, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                    }
+                }
+                draft.preferredScheduleLabel?.takeIf { it.isNotBlank() }?.let { sched ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = ConciergeTint) {
+                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Schedule, null, tint = ConciergeQuiet, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(sched, fontSize = 12.sp, color = ConciergeInk)
+                        }
+                    }
+                }
+                draft.explicitBudgetRs?.let { budget ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = ConciergeEmeraldSoft) {
+                        Text(
+                            text = "Rs $budget",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeEmeraldDeep,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!draft.safetyNotice.isNullOrBlank()) {
+                Surface(color = CedarAmberContainer, shape = RoundedCornerShape(12.dp)) {
+                    Text(draft.safetyNotice, fontSize = 12.sp, color = ConciergeInk, modifier = Modifier.padding(10.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shared VoiceOrbPanel preserved for ProviderCopilotSheet and backward-compatible unit tests.
+ */
 @Composable
 internal fun VoiceOrbPanel(
     language: AppLanguage,
@@ -586,68 +1048,57 @@ internal fun VoiceOrbPanel(
     onToggleReviewMode: () -> Unit
 ) {
     val ur = language == AppLanguage.URDU
-    val pulse = if (voiceState == VoiceInteractionState.SPEAKING) {
-        val infiniteTransition = rememberInfiniteTransition(label = "voice_orb")
-        val p by infiniteTransition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.14f,
-            animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "pulse"
-        )
-        p
-    } else {
-        1f
+    val targetScale = when (voiceState) {
+        VoiceInteractionState.LISTENING -> 1f + (rmsLevel.coerceIn(0f, 1f) * 0.25f)
+        VoiceInteractionState.SPEAKING -> 1.12f
+        VoiceInteractionState.UNDERSTANDING, VoiceInteractionState.PREPARING_ACTION -> 1.06f
+        else -> 1f
     }
-    val dynamicScale by animateFloatAsState(
-        targetValue = when (voiceState) {
-            VoiceInteractionState.LISTENING -> 1f + (rmsLevel * 0.24f)
-            VoiceInteractionState.SPEAKING -> pulse
-            VoiceInteractionState.UNDERSTANDING, VoiceInteractionState.PREPARING_ACTION -> 1.06f
-            else -> 1f
-        },
-        label = "orb_scale"
+    val animatedScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = tween(durationMillis = 160),
+        label = "voiceOrbScale"
     )
-    val orbBrush = when (voiceState) {
-        VoiceInteractionState.LISTENING -> Brush.radialGradient(listOf(Color(0xFFFF9368), ConciergePine))
-        VoiceInteractionState.SPEAKING -> Brush.radialGradient(listOf(Color(0xFF2E6F5E), ConciergePine))
-        VoiceInteractionState.AWAITING_CONFIRMATION -> Brush.radialGradient(listOf(CedarAmber, ConciergePine))
-        VoiceInteractionState.INTERRUPTED, VoiceInteractionState.ERROR_RECOVERY -> Brush.radialGradient(listOf(MadderClay, ConciergeInk))
-        else -> Brush.radialGradient(listOf(ConciergePine, Color(0xFF0E2A21)))
-    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(ConciergeCard)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .background(ConciergePineDark)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("voice_orb_panel"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Interactive Voice Orb
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(56.dp)
-                    .scale(dynamicScale)
+                    .scale(animatedScale)
                     .clip(CircleShape)
-                    .background(orbBrush)
-                    .clickable(onClick = onTapMic)
-                    .semantics { contentDescription = "Voice Concierge orb" }
-                    .testTag("voice_orb_btn"),
-                contentAlignment = Alignment.Center
+                    .background(
+                        when (voiceState) {
+                            VoiceInteractionState.LISTENING -> ConciergeEmerald
+                            VoiceInteractionState.SPEAKING -> ConciergeEmeraldBright
+                            VoiceInteractionState.ERROR_RECOVERY -> CedarAmberContainer
+                            VoiceInteractionState.INTERRUPTED -> Color(0xFFFFD8CC)
+                            else -> ConciergePineLight
+                        }
+                    )
+                    .clickable(enabled = capabilities.recognitionAvailable) { onTapMic() }
+                    .testTag("voice_orb_btn")
             ) {
                 Icon(
                     imageVector = when (voiceState) {
-                        VoiceInteractionState.LISTENING -> Icons.Default.GraphicEq
-                        VoiceInteractionState.SPEAKING -> Icons.AutoMirrored.Filled.VolumeUp
-                        VoiceInteractionState.ERROR_RECOVERY -> Icons.Default.MicOff
+                        VoiceInteractionState.SPEAKING -> Icons.Default.GraphicEq
+                        VoiceInteractionState.AWAITING_CONFIRMATION -> Icons.Default.VerifiedUser
                         else -> Icons.Default.Mic
                     },
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp)
+                    contentDescription = if (ur) "وائس اسسٹنٹ" else "Voice assistant",
+                    tint = if (voiceState == VoiceInteractionState.SPEAKING) ConciergePineDark else Color.White,
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -656,33 +1107,13 @@ internal fun VoiceOrbPanel(
                     text = voiceOrbHeadline(voiceState, ur),
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
-                    color = ConciergeInk
+                    color = ConciergePaper
                 )
-                val capabilitySummary = buildString {
-                    append(if (capabilities.recognitionAvailable) capabilities.activeRecognitionLocale else if (ur) "متن دستیاب" else "Speech unavailable (Text ready)")
-                    if (capabilities.requiresNetworkDisclosure && capabilities.recognitionAvailable) {
-                        append(if (ur) " · نیٹ ورک آواز" else " · Network speech")
-                    }
-                    if (!capabilities.urduTtsSupported && voiceLanguageMode == VoiceLanguageMode.URDU_PK) {
-                        append(if (ur) " · اردو آواز دستیاب نہیں" else " · Urdu TTS unavailable")
-                    }
-                }
                 Text(
-                    text = capabilitySummary,
-                    fontSize = 11.sp,
-                    color = ConciergeQuiet
+                    text = immersiveStateSubtitle(voiceState, voiceState == VoiceInteractionState.LISTENING, ur),
+                    fontSize = 11.5.sp,
+                    color = ConciergeEmeraldSoft.copy(alpha = 0.85f)
                 )
-                if (latency.lastTranscriptionMs != null || latency.lastLlmResponseMs != null) {
-                    Text(
-                        text = listOfNotNull(
-                            latency.lastTranscriptionMs?.let { "STT ${it}ms" },
-                            latency.lastLlmResponseMs?.let { "AI ${it}ms" },
-                            latency.lastTtsStartMs?.let { "TTS ${it}ms" }
-                        ).joinToString(" · "),
-                        fontSize = 10.5.sp,
-                        color = ConciergePine
-                    )
-                }
             }
 
             if (voiceState == VoiceInteractionState.SPEAKING) {
@@ -691,17 +1122,17 @@ internal fun VoiceOrbPanel(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.testTag("voice_interrupt_btn")
                 ) {
-                    Icon(Icons.Default.Stop, null, modifier = Modifier.size(14.dp), tint = MadderClay)
+                    Icon(Icons.Default.Stop, null, modifier = Modifier.size(14.dp), tint = Color(0xFFFFB4A2))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (ur) "روکیں" else "Stop", fontSize = 11.5.sp, color = MadderClay)
+                    Text(if (ur) "روکیں" else "Stop", fontSize = 11.5.sp, color = Color(0xFFFFB4A2))
                 }
             } else {
                 Button(
                     onClick = onTapMic,
                     enabled = capabilities.recognitionAvailable,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (voiceState == VoiceInteractionState.LISTENING) MadderClay else ConciergePineSoft,
-                        contentColor = if (voiceState == VoiceInteractionState.LISTENING) Color.White else ConciergePine
+                        containerColor = if (voiceState == VoiceInteractionState.LISTENING) MadderClay else ConciergeEmerald,
+                        contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("voice_listen_toggle_btn")
@@ -719,7 +1150,6 @@ internal fun VoiceOrbPanel(
             }
         }
 
-        // Language & Mode pills
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -733,8 +1163,10 @@ internal fun VoiceOrbPanel(
                     label = { Text(if (ur) mode.labelUr else mode.labelEn, fontSize = 10.5.sp) },
                     modifier = Modifier.height(28.dp),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ConciergePineSoft,
-                        selectedLabelColor = ConciergePine
+                        selectedContainerColor = ConciergeEmerald,
+                        selectedLabelColor = Color.White,
+                        containerColor = Color.White.copy(alpha = 0.08f),
+                        labelColor = ConciergeEmeraldSoft
                     )
                 )
             }
@@ -747,8 +1179,10 @@ internal fun VoiceOrbPanel(
                     .height(28.dp)
                     .testTag("voice_continuous_chip"),
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = Color(0xFFFFE5D9),
-                    selectedLabelColor = ConciergeInk
+                    selectedContainerColor = ConciergeEmeraldSoft,
+                    selectedLabelColor = ConciergePineDark,
+                    containerColor = Color.White.copy(alpha = 0.08f),
+                    labelColor = ConciergeEmeraldSoft
                 )
             )
             FilterChip(
@@ -757,79 +1191,107 @@ internal fun VoiceOrbPanel(
                 label = { Text(if (ur) "ترمیم" else "Review", fontSize = 10.5.sp) },
                 modifier = Modifier
                     .height(28.dp)
-                    .testTag("voice_review_chip")
+                    .testTag("voice_review_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = ConciergeEmeraldSoft,
+                    selectedLabelColor = ConciergePineDark,
+                    containerColor = Color.White.copy(alpha = 0.08f),
+                    labelColor = ConciergeEmeraldSoft
+                )
             )
         }
     }
 }
 
-private fun voiceStateLabel(state: VoiceInteractionState, ur: Boolean): String = when (state) {
-    VoiceInteractionState.IDLE -> if (ur) "انگریزی · اردو · رومن اردو" else "English · اردو · Roman Urdu"
-    VoiceInteractionState.LISTENING -> if (ur) "سن رہا ہے (لائیو)…" else "Listening (live foreground mic)…"
-    VoiceInteractionState.TRANSCRIBING -> if (ur) "تحریر مکمل ہو رہی ہے…" else "Review or send spoken text…"
-    VoiceInteractionState.UNDERSTANDING -> if (ur) "آپ کی بات سمجھ رہا ہے…" else "Understanding your request…"
-    VoiceInteractionState.PREPARING_ACTION -> if (ur) "منصوبہ یا آفر تیار کر رہا ہے…" else "Preparing your plan…"
-    VoiceInteractionState.SPEAKING -> if (ur) "جواب سنا رہا ہے (روکنے کے لیے دبائیں)…" else "Speaking response (tap Stop to interrupt)…"
-    VoiceInteractionState.AWAITING_CONFIRMATION -> if (ur) "واضح تصدیق کا انتظار…" else "Awaiting your explicit confirmation"
-    VoiceInteractionState.INTERRUPTED -> if (ur) "آواز عارضی طور پر روک دی گئی" else "Voice session paused / interrupted"
-    VoiceInteractionState.ERROR_RECOVERY -> if (ur) "متبادل ٹیکسٹ یا دستی بکنگ تیار ہے" else "Voice unavailable — type or book manually"
+private fun immersiveStateSubtitle(state: VoiceInteractionState, liveConnected: Boolean, ur: Boolean): String = when (state) {
+    VoiceInteractionState.IDLE -> if (liveConnected) {
+        if (ur) "لائیو سیشن منسلک ہے" else "Live voice ready"
+    } else {
+        if (ur) "اردو · انگریزی · رومن اردو" else "English · اردو · Roman Urdu"
+    }
+    VoiceInteractionState.LISTENING -> if (ur) "میں سن رہا ہوں…" else "Listening naturally…"
+    VoiceInteractionState.TRANSCRIBING -> if (ur) "متن چیک کریں" else "Review spoken text"
+    VoiceInteractionState.UNDERSTANDING -> if (ur) "سمجھ رہا ہے…" else "Understanding…"
+    VoiceInteractionState.PREPARING_ACTION -> if (ur) "مارکیٹ پلیس سے منسلک…" else "Preparing service action…"
+    VoiceInteractionState.SPEAKING -> if (ur) "بول رہا ہے — روکنے کے لیے بولیں یا دبائیں" else "Speaking — interrupt anytime"
+    VoiceInteractionState.AWAITING_CONFIRMATION -> if (ur) "نیچے تصدیق کریں" else "Tap Confirm below to proceed"
+    VoiceInteractionState.INTERRUPTED -> if (ur) "عارضی طور پر رکا ہوا" else "Paused"
+    VoiceInteractionState.ERROR_RECOVERY -> if (ur) "ٹیکسٹ یا دستی بکنگ تیار ہے" else "Text & manual booking ready"
 }
 
 private fun voiceOrbHeadline(state: VoiceInteractionState, ur: Boolean): String = when (state) {
     VoiceInteractionState.IDLE -> if (ur) "بولنے کے لیے مائیک دبائیں" else "Tap the orb to talk"
     VoiceInteractionState.LISTENING -> if (ur) "میں سن رہا ہوں…" else "Listening now…"
-    VoiceInteractionState.TRANSCRIBING -> if (ur) "متن چیک یا ترمیم کریں" else "Review transcript"
+    VoiceInteractionState.TRANSCRIBING -> if (ur) "متن چیک کریں" else "Review spoken text"
     VoiceInteractionState.UNDERSTANDING -> if (ur) "تجزیہ جاری ہے…" else "Understanding…"
     VoiceInteractionState.PREPARING_ACTION -> if (ur) "کارروائی تیار ہو رہی ہے…" else "Preparing action…"
     VoiceInteractionState.SPEAKING -> if (ur) "بول رہا ہے…" else "Speaking…"
-    VoiceInteractionState.AWAITING_CONFIRMATION -> if (ur) "تصدیق کریں یا ترمیم کریں" else "Confirm details below"
-    VoiceInteractionState.INTERRUPTED -> if (ur) "آڈیو فوکس متاثر ہوا" else "Session interrupted"
-    VoiceInteractionState.ERROR_RECOVERY -> if (ur) "ٹیکسٹ یا دستی بکنگ استعمال کریں" else "Continue in text or manual"
+    VoiceInteractionState.AWAITING_CONFIRMATION -> if (ur) "تصدیق یا ترمیم کریں" else "Confirm details below"
+    VoiceInteractionState.INTERRUPTED -> if (ur) "آواز روک دی گئی" else "Interrupted"
+    VoiceInteractionState.ERROR_RECOVERY -> if (ur) "ٹیکسٹ یا دستی بکنگ" else "Continue in text or manual"
 }
 
 @Composable
 private fun ConciergeWelcomePrompts(
     language: AppLanguage,
-    onSelectPrompt: (String) -> Unit
+    onSelectPrompt: (String) -> Unit,
+    onFallbackManual: () -> Unit
 ) {
     val ur = language == AppLanguage.URDU
-    val suggestions = if (ur) {
+    val samples = if (ur) {
         listOf(
             "میرا اے سی ٹھنڈا نہیں کر رہا، کل شام کاریگر بھیج دیں",
-            "میری موجودہ بکنگز دکھائیں",
-            "کچن کا نل لیک ہو رہا ہے، بجٹ 1500 ہے"
+            "میری موجودہ بکنگز اور آفرز دکھائیں",
+            "کچن کا نل لیک ہو رہا ہے، بجٹ 1500 روپے ہے"
         )
     } else {
         listOf(
             "Mera AC cooling nahi kar raha, kal shaam technician bhej dein",
-            "Show my current bookings and offers",
-            "Find an electrician near me tomorrow evening"
+            "Compare offers on my current booking",
+            "Kitchen sink tap is leaking, budget is around Rs 1500"
         )
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Text(
-            text = if (ur) "بولیں یا لکھیں — مرمت، آفرز یا پچھلی سروس پوچھیں" else "Speak or type about repairs, quotes, offers, or booking tracking",
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 13.5.sp,
-            color = ConciergeInk
+            text = if (ur) "آپ اردو یا انگریزی میں براہ راست بات کر سکتے ہیں، یا نیچے سے آغاز کریں:"
+            else "Tap the emerald orb to speak naturally in Urdu or English, or try:",
+            color = ConciergeQuiet,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Start
         )
-        suggestions.forEach { sample ->
+        samples.forEach { sample ->
             Surface(
+                onClick = { onSelectPrompt(sample) },
                 shape = RoundedCornerShape(14.dp),
                 color = ConciergeCard,
                 border = BorderStroke(1.dp, ConciergeHairline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelectPrompt(sample) }
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = sample,
-                    fontSize = 13.5.sp,
-                    color = ConciergePine,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(12.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(sample, fontSize = 13.5.sp, color = ConciergeInk, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = ConciergeEmeraldDeep, modifier = Modifier.size(16.dp))
+                }
             }
+        }
+        TextButton(
+            onClick = onFallbackManual,
+            modifier = Modifier.align(Alignment.End)
+        ) {
+            Text(
+                text = if (ur) "دستی بکنگ فارم کھولیں" else "Or book manually",
+                color = ConciergePine,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
@@ -839,22 +1301,18 @@ private fun ConciergeMessageRow(
     msg: ConciergeMessage,
     language: AppLanguage,
     onOpenDraftInVisitPlan: (ConciergeDraftPlan) -> Unit,
-    onNavigateFromHint: (ConciergeNavigationHint) -> Unit,
-    onAskFollowUp: (String) -> Unit
+    onAskFollowUp: (String) -> Unit,
+    onNavigateFromHint: (ConciergeNavigationHint) -> Unit
 ) {
     val isUser = msg.role == "user"
     val ur = language == AppLanguage.URDU
     Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isUser) 16.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 16.dp
-            ),
+            shape = RoundedCornerShape(16.dp),
             color = if (isUser) ConciergePine else ConciergeCard,
             border = if (isUser) null else BorderStroke(1.dp, ConciergeHairline),
             modifier = Modifier.widthIn(max = 310.dp)
@@ -871,30 +1329,25 @@ private fun ConciergeMessageRow(
         val cards = msg.cards
         if (!isUser && cards != null) {
             if (cards.bookings.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
                 ConciergeBookingsListCard(cards.bookings, language, onAskFollowUp)
             }
             if (cards.offers.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
                 ConciergeOffersComparisonCard(cards.offers, language, onAskFollowUp)
             }
             cards.navigation?.let { nav ->
-                Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = { onNavigateFromHint(nav) },
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ConciergeEmeraldDeep.copy(alpha = 0.5f)),
                     modifier = Modifier.testTag("concierge_nav_hint_btn")
                 ) {
-                    Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(14.dp), tint = ConciergePine)
-                    Spacer(Modifier.width(6.dp))
-                    val navLabel = when (nav.destination) {
+                    val label = when (nav.destination) {
                         "tracking" -> if (ur) "لائیو ٹریکنگ کھولیں" else "Open Live Tracking"
-                        "offers" -> if (ur) "آفرز موازنہ دیکھیں" else "Open Offers Comparison"
+                        "offers" -> if (ur) "آفرز دیکھیں" else "Open Offers Comparison"
                         "quote_review" -> if (ur) "مرمت کوٹ دیکھیں" else "Review Repair Quote"
-                        "visit_plan" -> if (ur) "وزٹ پلان کھولیں" else "Open Visit Plan"
-                        else -> if (ur) "بکنگ کی تفصیل دیکھیں" else "Open Booking Details"
+                        else -> if (ur) "بکنگ دیکھیں" else "Open Booking Details"
                     }
-                    Text(navLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
+                    Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = ConciergeEmeraldDeep)
                 }
             }
         }
@@ -902,80 +1355,30 @@ private fun ConciergeMessageRow(
 }
 
 @Composable
-internal fun ConciergeStreamingBubble(text: String, statusText: String?, isUrdu: Boolean) {
+internal fun ConciergeStreamingBubble(
+    text: String,
+    statusText: String?,
+    isUrdu: Boolean
+) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ConciergeCard,
         border = BorderStroke(1.dp, ConciergeHairline),
-        modifier = Modifier.widthIn(max = 300.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (text.isBlank()) {
-                CircularProgressIndicator(Modifier.size(16.dp), color = ConciergePine, strokeWidth = 2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = statusText ?: if (isUrdu) "سوچ رہا ہے…" else "Thinking…",
-                    fontSize = 13.5.sp,
-                    color = ConciergeQuiet
-                )
-            } else {
-                Text(text = text, fontSize = 14.sp, lineHeight = 20.sp, color = ConciergeInk)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConciergeDraftSummaryCard(
-    draft: ConciergeDraftPlan,
-    language: AppLanguage,
-    onEditInVisitPlan: () -> Unit
-) {
-    val ur = language == AppLanguage.URDU
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ConciergeCard,
-        border = BorderStroke(1.dp, ConciergePine.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.widthIn(max = 310.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (ur) "سروس ڈرافٹ" else "Prepared Service Plan",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = ConciergePine,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onEditInVisitPlan, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                    Icon(Icons.Default.Edit, null, modifier = Modifier.size(14.dp), tint = ConciergePine)
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (ur) "ترمیم / پتہ" else "Edit / Address", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
+            if (!statusText.isNullOrBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp, color = ConciergeEmeraldDeep)
+                    Spacer(Modifier.width(6.dp))
+                    Text(statusText, fontSize = 11.5.sp, color = ConciergeEmeraldDeep, fontWeight = FontWeight.Medium)
                 }
             }
             Text(
-                text = draft.specificProblem ?: draft.categoryTitle ?: "Service Request",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.5.sp,
+                text = if (text.isNotEmpty()) text else if (isUrdu) "جواب تیار ہو رہا ہے…" else "Thinking…",
+                fontSize = 14.sp,
                 color = ConciergeInk
             )
-            val meta = listOfNotNull(
-                draft.categoryTitle,
-                draft.preferredScheduleLabel,
-                draft.explicitBudgetRs?.let { "Max Rs $it" },
-                draft.bookingType?.replace('_', ' ')
-            ).joinToString(" · ")
-            if (meta.isNotEmpty()) {
-                Text(meta, fontSize = 12.5.sp, color = ConciergeQuiet)
-            }
-            if (!draft.safetyNotice.isNullOrBlank()) {
-                Surface(color = CedarAmberContainer, shape = RoundedCornerShape(10.dp)) {
-                    Text(draft.safetyNotice, fontSize = 12.sp, color = ConciergeInk, modifier = Modifier.padding(8.dp))
-                }
-            }
         }
     }
 }
@@ -1009,7 +1412,7 @@ private fun ConciergeBookingsListCard(
                     }
                     if (b.status.equals("searching", true)) {
                         TextButton(onClick = { onAskFollowUp("Compare offers for booking ${b.id}") }) {
-                            Text(if (ur) "آفرز" else "Offers", fontWeight = FontWeight.Bold, color = ConciergePine, fontSize = 12.sp)
+                            Text(if (ur) "آفرز" else "Offers", fontWeight = FontWeight.Bold, color = ConciergeEmeraldDeep, fontSize = 12.sp)
                         }
                     }
                 }
@@ -1030,7 +1433,7 @@ private fun ConciergeOffersComparisonCard(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = ConciergeCard,
-                border = BorderStroke(1.dp, if (o.isRecommended) ConciergePine else ConciergeHairline),
+                border = BorderStroke(1.dp, if (o.isRecommended) ConciergeEmeraldDeep else ConciergeHairline),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1043,7 +1446,7 @@ private fun ConciergeOffersComparisonCard(
                                     if (ur) "تجویز کردہ" else "Recommended",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ConciergePine
+                                    color = ConciergeEmeraldDeep
                                 )
                             }
                         }
@@ -1054,7 +1457,7 @@ private fun ConciergeOffersComparisonCard(
                         )
                     }
                     TextButton(onClick = { onAskFollowUp("Prepare accepting offer ${o.id} on job ${o.jobId}") }) {
-                        Text(if (ur) "منتخب کریں" else "Select", fontWeight = FontWeight.Bold, color = ConciergePine, fontSize = 12.sp)
+                        Text(if (ur) "منتخب کریں" else "Select", fontWeight = FontWeight.Bold, color = ConciergeEmeraldDeep, fontSize = 12.sp)
                     }
                 }
             }
@@ -1073,20 +1476,20 @@ internal fun ConciergeConfirmationActionCard(
 ) {
     val ur = language == AppLanguage.URDU
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = ConciergeCard,
-        border = BorderStroke(1.5.dp, ConciergePine),
+        border = BorderStroke(1.5.dp, ConciergeEmeraldDeep),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("concierge_confirmation_card")
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.VerifiedUser, null, tint = ConciergePine, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.VerifiedUser, null, tint = ConciergeEmeraldDeep, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(card.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ConciergeInk, modifier = Modifier.weight(1f))
                 card.primaryAmountRs?.let { amt ->
-                    Text("Rs $amt", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = ConciergePine)
+                    Text("Rs $amt", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = ConciergeEmeraldDeep)
                 }
             }
 

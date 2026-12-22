@@ -60,6 +60,10 @@ val SubtleStone = ConciergeStone
 
 val MossJade = Color(0xFF1B664E)
 val MossJadeContainer = Color(0xFFE5F0EB)
+val ConciergeEmerald = Color(0xFF10B981)
+val ConciergeEmeraldBright = Color(0xFF34D399)
+val ConciergeEmeraldDeep = Color(0xFF047857)
+val ConciergeEmeraldSoft = Color(0xFFD1FAE5)
 val CedarAmber = ConciergePeachText
 val CedarAmberContainer = Color(0xFFFFF1EA)
 val MadderClay = Color(0xFF9E3628)
