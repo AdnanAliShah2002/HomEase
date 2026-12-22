@@ -3547,6 +3547,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             if (remoteJobKey != null) updatedMap.remove(remoteJobKey)
             _providerSubmittedOffers.value = updatedMap
             _providerActionNotice.value = "Offer withdrawn."
+            loadProviderDashboardData()
         }
     }
 
@@ -3634,6 +3635,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 _isProviderActionLoading.value = false
                 _fullscreenPingJob.value = null
                 _currentDestination.value = AppNavDestination.PROVIDER_HOME
+                loadProviderDashboardData()
             }
         } else {
             // Compare Offers (default): same-price acceptances create an offer for customer comparison
@@ -4317,6 +4319,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     if (status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS", "AWAITING_CUSTOMER_CONFIRMATION", "COMPLETED", "CANCELLED")) {
                         android.util.Log.d("HomeaseViewModel", "Provider assigned job realtime event: status=$status")
                         handleJobWonOnProviderSide(record)
+                        loadProviderDashboardData()
                     }
                 } catch (e: Exception) {
                     android.util.Log.w("HomeaseViewModel", "Error in provider assigned jobs flow", e)
@@ -4348,6 +4351,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                                 jobResult.getOrNull()?.let { handleJobWonOnProviderSide(it) }
                             }
                         }
+                        loadProviderDashboardData()
                     }
                 } catch (e: Exception) {
                     android.util.Log.w("HomeaseViewModel", "Error in provider offers flow", e)
@@ -4448,6 +4452,44 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     private var providerJobPollingJob: kotlinx.coroutines.Job? = null
     private var providerProfileRealtimeChannel: com.example.data.remote.RealtimeChannel? = null
     private var providerProfileRealtimeJob: kotlinx.coroutines.Job? = null
+    private val alertedOpenJobIds = mutableSetOf<String>()
+
+    private fun alertProviderOfNewOpenJob(
+        savedEntity: ServiceRequestEntity,
+        openFullScreen: Boolean = true
+    ) {
+        val remoteId = savedEntity.remoteId?.takeIf { it.isNotBlank() } ?: return
+        if (!alertedOpenJobIds.add(remoteId)) return
+
+        val appCtx = getApplication<Application>()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            try {
+                val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                android.media.RingtoneManager.getRingtone(appCtx, uri)?.play()
+            } catch (_: Exception) {}
+
+            val areaLabel = savedEntity.cityArea.ifBlank { "Nearby" }
+            val title = if (_language.value == AppLanguage.URDU) {
+                "نئی سروس درخواست · Rs ${savedEntity.budgetRs}"
+            } else {
+                "New ${savedEntity.categoryTitle} Request · Rs ${savedEntity.budgetRs}"
+            }
+            val body = "${savedEntity.serviceTitle} ($areaLabel)"
+            com.example.service.HomEaseFirebaseMessagingService.showLocalJobPingNotification(
+                context = appCtx,
+                jobId = remoteId,
+                title = title,
+                body = body
+            )
+
+            if (openFullScreen) {
+                _fullscreenPingJob.value = savedEntity
+                if (_currentDestination.value == AppNavDestination.PROVIDER_HOME) {
+                    _currentDestination.value = AppNavDestination.PROVIDER_JOB_ACCEPT
+                }
+            }
+        }
+    }
 
     private fun applyRemoteProviderProfile(current: UserEntity, profile: JSONObject): UserEntity {
         val remoteStatus = profile.optString("status", current.status.ifBlank { "pending" }).uppercase()
@@ -4652,10 +4694,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                                 val currentProvider = _currentUser.value
                                 val isEligible = currentProvider == null || isJobEligibleForProvider(savedEntity, currentProvider)
                                 if (isEligible) {
-                                    _fullscreenPingJob.value = savedEntity
-                                    if (_currentDestination.value == AppNavDestination.PROVIDER_HOME) {
-                                        _currentDestination.value = AppNavDestination.PROVIDER_JOB_ACCEPT
-                                    }
+                                    loadProviderDashboardData()
+                                    alertProviderOfNewOpenJob(savedEntity, openFullScreen = true)
                                 }
                             }
                         } catch (e: Exception) {
@@ -4664,9 +4704,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
-                // 2. Initial fetch & 10s safety check across all open jobs filtered locally by category + GPS vicinity
+                // 2. Initial fetch & 3s safety check across all open jobs filtered locally by category + GPS vicinity
                 providerJobPollingJob = launch {
                     val seenJobIds = mutableSetOf<String>()
+                    var lastOpenSet: Set<String> = emptySet()
                     var initialLoadDone = false
                     while (isActive) {
                         try {
@@ -4676,6 +4717,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                             if (jobsResult.isSuccess) {
                                 val jobList = jobsResult.getOrThrow()
                                 val openRemoteIds = jobList.mapNotNull { it.optString("id").takeIf { id -> id.isNotBlank() } }
+                                val openSet = openRemoteIds.toSet()
+                                if (openSet != lastOpenSet) {
+                                    lastOpenSet = openSet
+                                    loadProviderDashboardData()
+                                }
                                 repository.reconcileOpenJobs(openRemoteIds)
 
                                 // Refresh provider's own pending/rejected offers so revise & withdraw stay accurate
@@ -4701,11 +4747,10 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                                     val savedEntity = entity.copy(id = localId)
 
                                     val isEligible = currentProvider == null || isJobEligibleForProvider(savedEntity, currentProvider)
-                                    if (isNew && initialLoadDone && isEligible) {
-                                        _fullscreenPingJob.value = savedEntity
-                                        if (_currentDestination.value == AppNavDestination.PROVIDER_HOME) {
-                                            _currentDestination.value = AppNavDestination.PROVIDER_JOB_ACCEPT
-                                        }
+                                    if (!initialLoadDone && remoteId.isNotBlank()) {
+                                        alertedOpenJobIds.add(remoteId)
+                                    } else if (isNew && initialLoadDone && isEligible) {
+                                        alertProviderOfNewOpenJob(savedEntity, openFullScreen = true)
                                     }
                                 }
                                 initialLoadDone = true
@@ -4713,7 +4758,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                         } catch (e: Exception) {
                             android.util.Log.e("HomeaseViewModel", "Error polling open jobs", e)
                         }
-                        delay(10000L)
+                        delay(3000L)
                     }
                 }
             }
@@ -4764,7 +4809,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                                 val openRemoteIds = jobList.mapNotNull { it.optString("id").takeIf { id -> id.isNotBlank() } }
                                 repository.reconcileOpenJobs(openRemoteIds)
                                 for (jobObj in jobList) {
-                                    repository.syncRemoteJob(jsonToServiceRequestEntity(jobObj))
+                                    val entity = jsonToServiceRequestEntity(jobObj)
+                                    val localId = repository.syncRemoteJob(entity)
+                                    val savedEntity = entity.copy(id = localId)
+                                    if (isJobEligibleForProvider(savedEntity, updated)) {
+                                        alertProviderOfNewOpenJob(savedEntity, openFullScreen = false)
+                                    }
                                 }
                             }
                         }

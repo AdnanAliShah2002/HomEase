@@ -125,6 +125,50 @@ class HomEaseFirebaseMessagingService : FirebaseMessagingService() {
             val notifId = if (jobId.isNotEmpty()) jobId.hashCode() else System.currentTimeMillis().toInt()
             notificationManager.notify(notifId, builder.build())
         }
+
+        fun showLocalJobPingNotification(
+            context: Context,
+            jobId: String,
+            title: String,
+            body: String
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            createNotificationChannels(context)
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("job_id", jobId)
+                putExtra("notification_type", "job_ping")
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                ("job_ping_$jobId").hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val builder = NotificationCompat.Builder(context, CHANNEL_JOB_PINGS)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setSound(defaultSound)
+                .setVibrate(longArrayOf(0, 300, 200, 300))
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setContentIntent(pendingIntent)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+            try {
+                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                notificationManager.notify(("job_ping_$jobId").hashCode(), builder.build())
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Unable to show local job ping notification: ${e.message}")
+            }
+        }
     }
 
     override fun onNewToken(token: String) {

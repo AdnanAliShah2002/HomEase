@@ -223,6 +223,11 @@ fun ProviderHomeScreen(
     val providerStatusUpper = provider.status.uppercase()
     val isApproved = providerStatusUpper == "APPROVED" || providerStatusUpper == "ACTIVE"
 
+    val onlinePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        onToggleOnline(true)
+    }
     var showLocationPermissionExplanation by remember { mutableStateOf(false) }
     var pendingTripJob by remember { mutableStateOf<ServiceRequestEntity?>(null) }
 
@@ -763,7 +768,26 @@ fun ProviderHomeScreen(
                             GlassSwitch(
                                 checked = isOnline,
                                 onCheckedChange = { next ->
-                                    onToggleOnline(next)
+                                    if (next) {
+                                        val needed = buildList {
+                                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                                                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                            }
+                                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                add(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        }
+                                        if (needed.isNotEmpty()) {
+                                            onlinePermissionLauncher.launch(needed.toTypedArray())
+                                        } else {
+                                            onToggleOnline(true)
+                                        }
+                                    } else {
+                                        onToggleOnline(false)
+                                    }
                                 },
                                 modifier = Modifier.testTag("provider_online_switch")
                             )
@@ -957,12 +981,12 @@ fun ProviderHomeScreen(
                     }
                 }
 
-                // 0. Authoritative Operations & Earnings Summary Card
-                item {
+                val summaryCard: @Composable () -> Unit = {
                     val ur = language == AppLanguage.URDU
                     val ds = dashboardSummary
                     val completedVal = ds?.earnings?.completedAgreedValueRs ?: completedJobs.sumOf { it.agreedPriceRs.toLong() }
                     val awaitingVal = ds?.earnings?.awaitingConfirmationValueRs ?: 0L
+                    val newCount = incomingJobs.size
                     val todayCount = ds?.schedule?.todayAssignedCount ?: if (activeJob != null) 1 else 0
                     val upcomingCount = ds?.schedule?.upcomingScheduledCount ?: 0
                     val pendingOffersCount = ds?.pendingOffersCount ?: submittedOffersByJobId.size
@@ -993,6 +1017,15 @@ fun ProviderHomeScreen(
                                 )
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text(if (ur) "نئی" else "New", fontSize = 11.sp, color = TextSlateMuted)
+                                    Text(
+                                        text = "$newCount",
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (newCount > 0) ConciergePine else PineInk
+                                    )
+                                }
                                 Column {
                                     Text(if (ur) "آج کے کام" else "Today", fontSize = 11.sp, color = TextSlateMuted)
                                     Text("$todayCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = PineInk)
@@ -1029,99 +1062,7 @@ fun ProviderHomeScreen(
                     }
                 }
 
-                // 1. Current Active Job (if any)
-                if (activeJob != null) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = Strings.get("active_job", language).uppercase(),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black,
-                                color = DeepIndigo,
-                                letterSpacing = 0.5.sp
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            SimplifiedActiveJobCard(
-                                job = activeJob,
-                                language = language,
-                                onStartTrip = {
-                                    val hasFine = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.ACCESS_FINE_LOCATION
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasFine) {
-                                        onStartTrip(activeJob)
-                                    } else {
-                                        pendingTripJob = activeJob
-                                        showLocationPermissionExplanation = true
-                                    }
-                                },
-                                onArrived = { onArrived(activeJob) },
-                                onStartWork = { onStartWork(activeJob) },
-                                onSubmitQuote = { priceRs -> onSubmitQuote(activeJob, priceRs) },
-                                onComplete = { showCompleteConfirmation = true },
-                                onOpenChat = { onOpenChat(activeJob) },
-                                onStartCall = { onStartCall(activeJob) },
-                                onCancelJob = { showCancelDialog = true }
-                            )
-                        }
-                    }
-                }
-
-                // Error banner for action failures (e.g. job already claimed by another provider)
-                if (!providerActionError.isNullOrBlank()) {
-                    item {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEE2E2)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = "Error",
-                                    tint = Color(0xFFDC2626),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = providerActionError,
-                                    color = Color(0xFF991B1B),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = onClearProviderActionError,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Dismiss",
-                                        tint = Color(0xFF991B1B),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2. Incoming Job Requests Feed (Simplified, Large Buttons, Icon-First)
-                item {
+                val newRequestsSection: @Composable () -> Unit = {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1246,6 +1187,108 @@ fun ProviderHomeScreen(
                             }
                         }
                     }
+                }
+
+                // Error banner for action failures (e.g. job already claimed by another provider)
+                if (!providerActionError.isNullOrBlank()) {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEE2E2)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Error",
+                                    tint = Color(0xFFDC2626),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = providerActionError,
+                                    color = Color(0xFF991B1B),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onClearProviderActionError,
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Dismiss",
+                                        tint = Color(0xFF991B1B),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Surface incoming requests ABOVE Operations summary when idle so new jobs show without scrolling
+                if (incomingJobs.isNotEmpty() && activeJob == null) {
+                    item { newRequestsSection() }
+                }
+
+                // Current Active Job (if any)
+                if (activeJob != null) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = Strings.get("active_job", language).uppercase(),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = DeepIndigo,
+                                letterSpacing = 0.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            SimplifiedActiveJobCard(
+                                job = activeJob,
+                                language = language,
+                                onStartTrip = {
+                                    val hasFine = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.ACCESS_FINE_LOCATION
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasFine) {
+                                        onStartTrip(activeJob)
+                                    } else {
+                                        pendingTripJob = activeJob
+                                        showLocationPermissionExplanation = true
+                                    }
+                                },
+                                onArrived = { onArrived(activeJob) },
+                                onStartWork = { onStartWork(activeJob) },
+                                onSubmitQuote = { priceRs -> onSubmitQuote(activeJob, priceRs) },
+                                onComplete = { showCompleteConfirmation = true },
+                                onOpenChat = { onOpenChat(activeJob) },
+                                onStartCall = { onStartCall(activeJob) },
+                                onCancelJob = { showCancelDialog = true }
+                            )
+                        }
+                    }
+                }
+
+                item { summaryCard() }
+
+                if (incomingJobs.isEmpty() || activeJob != null) {
+                    item { newRequestsSection() }
                 }
 
                 // 3. Simple Earnings Summary
