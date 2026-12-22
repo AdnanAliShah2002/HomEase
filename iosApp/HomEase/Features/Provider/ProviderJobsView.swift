@@ -10,9 +10,21 @@ struct ProviderJobsView: View {
     }
 
     private var todayJobs: [ServiceRequest] {
-        activeJobs.filter { job in
+        let now = Date()
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let todayIso = f.string(from: now)
+        f.dateFormat = "d MMM"
+        let todayShort = f.string(from: now).lowercased()
+        f.dateFormat = "MMM d"
+        let todayShortRev = f.string(from: now).lowercased()
+        return activeJobs.filter { job in
             let sched = (job.preferredSchedule ?? "").lowercased()
-            return sched.isEmpty || sched.contains("today") || sched.contains("asap") || sched.contains("now") || job.urgencyLevel.lowercased() == "urgent"
+            return sched.isEmpty || sched.contains("today") ||
+                sched.contains("asap") || sched.contains("now") ||
+                sched.contains(todayIso) || sched.contains(todayShort) ||
+                sched.contains(todayShortRev) || job.urgencyLevel.lowercased() == "urgent"
         }
     }
 
