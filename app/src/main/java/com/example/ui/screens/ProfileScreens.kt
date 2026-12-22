@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -1433,54 +1435,64 @@ fun AddAddressDialog(
     var label by remember { mutableStateOf("Home") }
     var address by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Add Saved Address", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        },
-        text = {
-            Column {
-                Text("Label (e.g., Home, Office, Mother's House)", fontSize = 12.sp, color = TextSlateMuted)
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                )
+    com.example.ui.components.HomEaseBottomSheet(
+        title = "Add Saved Address",
+        subtitle = "Pin or enter an address for faster booking",
+        tone = com.example.ui.components.HomEaseModalTone.Primary,
+        onDismiss = onDismiss
+    ) {
+        Text("Label (e.g., Home, Office, Parents)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SlateMoss)
+        OutlinedTextField(
+            value = label,
+            onValueChange = { label = it },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = ForestPrimary,
+                unfocusedBorderColor = com.example.ui.theme.ConciergeHairline,
+                focusedContainerColor = LinenWhite,
+                unfocusedContainerColor = LinenWhite
+            )
+        )
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                LocationPickerInput(
-                    label = "Full Street Address & Area",
-                    addressValue = address,
-                    testTagPrefix = "add_saved_address",
-                    isRequired = true,
-                    showGpsShortcut = true,
-                    onLocationSelected = { selectedAddr, _, _, _ ->
-                        address = selectedAddr
-                    }
-                )
+        LocationPickerInput(
+            label = "Full Street Address & Area",
+            addressValue = address,
+            testTagPrefix = "add_saved_address",
+            isRequired = true,
+            showGpsShortcut = true,
+            onLocationSelected = { selectedAddr, _, _, _ ->
+                address = selectedAddr
             }
-        },
-        confirmButton = {
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(0.42f).height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, com.example.ui.theme.ConciergeHairline)
+            ) {
+                Text("Cancel", color = SlateMoss)
+            }
             Button(
                 onClick = {
                     if (address.isNotBlank()) {
                         onAdd(label.ifBlank { "Address" }, address.trim())
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                enabled = address.isNotBlank(),
+                modifier = Modifier.weight(0.58f).height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White)
             ) {
-                Text("Save Address")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSlateMuted)
+                Text("Save Address", fontWeight = FontWeight.Bold)
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -1504,40 +1516,27 @@ fun OpenSourceLicensesDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = LinenWhite,
-        title = {
+    com.example.ui.components.HomEaseConfirmationDialog(
+        title = if (language == AppLanguage.URDU) "اوپن سورس لائسنس" else "Open-source font notices",
+        language = language,
+        tone = com.example.ui.components.HomEaseModalTone.Primary,
+        confirmText = Strings.get("close_btn", language),
+        onConfirm = onDismiss,
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .height(300.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
             Text(
-                text = if (language == AppLanguage.URDU) "اوپن سورس لائسنس" else "Open-source font notices",
-                fontFamily = com.example.ui.theme.HomEaseDisplayFont,
-                fontWeight = FontWeight.Medium,
-                color = PineInk
+                text = licenseText,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = SlateMoss
             )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .height(340.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    text = licenseText,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = SlateMoss
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary)
-            ) {
-                Text(Strings.get("close_btn", language), color = Color.White)
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -1549,60 +1548,32 @@ fun DeleteAccountConfirmDialog(
     onConfirmDelete: () -> Unit
 ) {
     val isUr = language == AppLanguage.URDU
-    AlertDialog(
-        onDismissRequest = { if (!isDeleting) onDismiss() },
-        containerColor = LinenWhite,
-        title = {
+    com.example.ui.components.HomEaseConfirmationDialog(
+        title = if (isUr) "اکاؤنٹ حذف کریں؟" else "Delete your HomEase account?",
+        message = if (isUr) {
+            "یہ عمل آپ کا پروفائل، محفوظ پتے، AI گفتگو، اور ذاتی ڈیٹا مستقل طور پر حذف کر دے گا۔ فعال بکنگز مکمل یا منسوخ ہونا ضروری ہیں۔"
+        } else {
+            "This permanently deletes your profile, saved addresses, AI history, and personal details. Active or in-progress bookings must be completed or cancelled first."
+        },
+        language = language,
+        tone = com.example.ui.components.HomEaseModalTone.Destructive,
+        confirmText = if (isDeleting) {
+            if (isUr) "حذف ہو رہا ہے..." else "Deleting..."
+        } else {
+            if (isUr) "مستقل حذف کریں" else "Delete Permanently"
+        },
+        dismissText = Strings.get("cancel_btn", language),
+        isLoading = isDeleting,
+        onConfirm = onConfirmDelete,
+        onDismiss = onDismiss
+    ) {
+        if (!errorMessage.isNullOrBlank()) {
             Text(
-                text = if (isUr) "اکاؤنٹ حذف کریں؟" else "Delete your HomEase account?",
-                fontFamily = com.example.ui.theme.HomEaseDisplayFont,
-                fontWeight = FontWeight.Medium,
-                color = PineInk
+                text = errorMessage,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MadderClay
             )
-        },
-        text = {
-            Column {
-                Text(
-                    text = if (isUr) {
-                        "یہ عمل آپ کا پروفائل، محفوظ پتے، AI گفتگو، اور ذاتی ڈیٹا مستقل طور پر حذف کر دے گا۔ فعال بکنگز مکمل یا منسوخ ہونا ضروری ہیں۔"
-                    } else {
-                        "This permanently deletes your profile, saved addresses, AI history, and personal details. Active or in-progress bookings must be completed or cancelled first."
-                    },
-                    fontSize = 13.sp,
-                    color = SlateMoss,
-                    lineHeight = 19.sp
-                )
-                if (!errorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = errorMessage,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MadderClay
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirmDelete,
-                enabled = !isDeleting,
-                colors = ButtonDefaults.buttonColors(containerColor = MadderClay)
-            ) {
-                Text(
-                    text = if (isDeleting) {
-                        if (isUr) "حذف ہو رہا ہے..." else "Deleting..."
-                    } else {
-                        if (isUr) "مستقل حذف کریں" else "Delete Permanently"
-                    },
-                    color = Color.White
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isDeleting) {
-                Text(Strings.get("cancel_btn", language), color = SlateMoss)
-            }
         }
-    )
+    }
 }

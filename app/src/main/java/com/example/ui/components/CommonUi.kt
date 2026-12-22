@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Iron
 import androidx.compose.material.icons.filled.Kitchen
+import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Plumbing
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -602,44 +604,32 @@ fun PaymentStubDialog(
     language: AppLanguage,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ConciergeCard,
-        title = {
+    HomEaseConfirmationDialog(
+        title = Strings.get("payment_method", language),
+        message = Strings.get("payment_placeholder", language),
+        language = language,
+        tone = HomEaseModalTone.Primary,
+        icon = Icons.Default.Payment,
+        confirmText = Strings.get("done", language),
+        onConfirm = onDismiss,
+        onDismiss = onDismiss
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ConciergeTint,
+            border = BorderStroke(1.dp, ConciergeHairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Text(
-                text = Strings.get("payment_method", language),
-                fontFamily = HomEaseDisplayFont,
-                fontWeight = FontWeight.Medium,
-                color = ConciergeInk
+                text = Strings.get("cash_on_completion", language),
+                fontFamily = homEaseFontFor(language),
+                color = ConciergeInk,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(12.dp)
             )
-        },
-        text = {
-            Column {
-                Text(
-                    text = Strings.get("payment_placeholder", language),
-                    fontFamily = homEaseFontFor(language),
-                    color = ConciergeQuiet,
-                    fontSize = 14.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = Strings.get("cash_on_completion", language),
-                    fontFamily = homEaseFontFor(language),
-                    color = ConciergeInk,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = ConciergePine)
-            ) {
-                Text(Strings.get("done", language), color = Color.White)
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -647,33 +637,15 @@ fun RatingStubDialog(
     language: AppLanguage,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ConciergeCard,
-        title = {
-            Text(
-                text = Strings.get("ratings_stub_title", language),
-                fontFamily = HomEaseDisplayFont,
-                fontWeight = FontWeight.Medium,
-                color = ConciergeInk
-            )
-        },
-        text = {
-            Text(
-                text = Strings.get("ratings_stub_desc", language),
-                fontFamily = homEaseFontFor(language),
-                color = ConciergeQuiet,
-                fontSize = 14.sp
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = ConciergePine)
-            ) {
-                Text(Strings.get("done", language), color = Color.White)
-            }
-        }
+    HomEaseConfirmationDialog(
+        title = Strings.get("ratings_stub_title", language),
+        message = Strings.get("ratings_stub_desc", language),
+        language = language,
+        tone = HomEaseModalTone.Success,
+        icon = Icons.Default.Star,
+        confirmText = Strings.get("done", language),
+        onConfirm = onDismiss,
+        onDismiss = onDismiss
     )
 }
 

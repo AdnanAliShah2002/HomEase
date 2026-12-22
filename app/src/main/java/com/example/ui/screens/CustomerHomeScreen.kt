@@ -204,40 +204,30 @@ fun CustomerHomeScreen(
     }
 
     if (showLocationDialog) {
-        AlertDialog(
-            onDismissRequest = { showLocationDialog = false },
-            containerColor = LinenWhite,
-            title = {
-                Text(
-                    text = Strings.get("select_area", language),
-                    fontWeight = FontWeight.SemiBold,
-                    color = PineInk
-                )
-            },
-            text = {
-                LocationPickerInput(
-                    label = Strings.get("city_area", language),
-                    addressValue = selectedLocation,
-                    cityAreaValue = selectedLocation,
-                    latitude = user.lat,
-                    longitude = user.lng,
-                    language = language,
-                    testTagPrefix = "home_location",
-                    isRequired = false,
-                    showGpsShortcut = true,
-                    onLocationSelected = { address, city, _, _ ->
-                        selectedLocation = if (city.isNotBlank()) city else address
-                        showLocationDialog = false
-                        onUpdateProfile(user.name, selectedLocation, user.savedAddressesCsv)
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showLocationDialog = false }) {
-                    Text(Strings.get("cancel", language), color = SlateMoss)
+        com.example.ui.components.HomEaseBottomSheet(
+            title = Strings.get("select_area", language),
+            language = language,
+            tone = com.example.ui.components.HomEaseModalTone.Primary,
+            icon = Icons.Default.LocationOn,
+            onDismiss = { showLocationDialog = false }
+        ) {
+            LocationPickerInput(
+                label = Strings.get("city_area", language),
+                addressValue = selectedLocation,
+                cityAreaValue = selectedLocation,
+                latitude = user.lat,
+                longitude = user.lng,
+                language = language,
+                testTagPrefix = "home_location",
+                isRequired = false,
+                showGpsShortcut = true,
+                onLocationSelected = { address, city, _, _ ->
+                    selectedLocation = if (city.isNotBlank()) city else address
+                    showLocationDialog = false
+                    onUpdateProfile(user.name, selectedLocation, user.savedAddressesCsv)
                 }
-            }
-        )
+            )
+        }
     }
 
     if (showPaymentDialog) {

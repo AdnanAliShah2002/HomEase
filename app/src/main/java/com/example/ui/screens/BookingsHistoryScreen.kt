@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -88,6 +89,7 @@ import com.example.ui.theme.ConciergeCard
 import com.example.ui.theme.ConciergeHairline
 import com.example.ui.theme.ConciergeInk
 import com.example.ui.theme.ConciergePaper
+import com.example.ui.theme.ConciergePeach
 import com.example.ui.theme.ConciergePeachSoft
 import com.example.ui.theme.ConciergePine
 import com.example.ui.theme.ConciergePineSoft
@@ -830,13 +832,27 @@ fun CustomerMyHomeView(
 /**
  * Provider Bookings & Job History View ("Jobs" tab)
  */
+enum class ProviderJobsFilter {
+    ACTIVE,
+    TODAY,
+    UPCOMING,
+    OFFERS,
+    COMPLETED
+}
+
 @Composable
 fun ProviderBookingsView(
     allJobs: List<ServiceRequestEntity>,
     language: AppLanguage,
-    onOpenJobDetails: (ServiceRequestEntity) -> Unit = {}
+    selectedFilter: ProviderJobsFilter = ProviderJobsFilter.ACTIVE,
+    onSelectFilter: (ProviderJobsFilter) -> Unit = {},
+    submittedOffersByJobId: Map<String, com.example.data.db.JobOfferEntity> = emptyMap(),
+    availableJobsById: Map<String, ServiceRequestEntity> = emptyMap(),
+    onOpenJobDetails: (ServiceRequestEntity) -> Unit = {},
+    onNavigateToWork: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var internalFilter by remember(selectedFilter) { mutableStateOf(selectedFilter) }
+    val activeFilter = internalFilter
     var selectedJobForDetails by remember { mutableStateOf<ServiceRequestEntity?>(null) }
 
     if (selectedJobForDetails != null) {
@@ -851,8 +867,23 @@ fun ProviderBookingsView(
     val activeJobs = allJobs.filter {
         it.status in listOf("ACCEPTED", "ON_THE_WAY", "ARRIVED", "IN_PROGRESS", "AWAITING_CUSTOMER_CONFIRMATION")
     }
+    val todayJobs = activeJobs.filter { job ->
+        val sched = job.preferredSchedule.lowercase()
+        sched.isBlank() || sched.contains("today") || sched.contains("asap") ||
+            sched.contains("now") || job.urgencyLevel.equals("URGENT", true)
+    }
+    val upcomingJobs = activeJobs.filter { job ->
+        job !in todayJobs
+    }
+    val pendingOffers = submittedOffersByJobId.entries.filter { (_, offer) ->
+        offer.status.equals("pending", ignoreCase = true)
+    }
     val pastJobs = allJobs.filter { it.status == "COMPLETED" }
-    val totalEarnings = pastJobs.sumOf { if (it.agreedPriceRs > 0) it.agreedPriceRs else it.budgetRs }
+    val totalAgreedCompleted = pastJobs.sumOf { if (it.agreedPriceRs > 0) it.agreedPriceRs else it.budgetRs }
+    val awaitingConfirmRs = activeJobs
+        .filter { it.status == "AWAITING_CUSTOMER_CONFIRMATION" }
+        .sumOf { if (it.agreedPriceRs > 0) it.agreedPriceRs else it.budgetRs }
+    val isUr = language == AppLanguage.URDU
 
     Column(
         modifier = Modifier
@@ -873,111 +904,230 @@ fun ProviderBookingsView(
                 "${Strings.get("tab_active", language)} (${activeJobs.size})",
                 "${Strings.get("tab_completed", language)} (${pastJobs.size})"
             ),
-            selectedIndex = selectedTab,
-            onItemSelected = { selectedTab = it },
+            selectedIndex = if (activeFilter == ProviderJobsFilter.COMPLETED) 1 else 0,
+            onItemSelected = { idx ->
+                val next = if (idx == 1) ProviderJobsFilter.COMPLETED else ProviderJobsFilter.ACTIVE
+                internalFilter = next
+                onSelectFilter(next)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             itemTestTags = listOf("provider_tab_active", "provider_tab_past")
         )
 
-        if (selectedTab == 0) {
-            if (activeJobs.isEmpty()) {
-                EmptyBookingsState(
-                    title = Strings.get("no_active_jobs_provider", language),
-                    description = Strings.get("no_active_jobs_provider_sub", language),
-                    buttonText = null,
-                    onAction = {}
-                )
-            } else {
+        // Sub-filter strip across Active, Today, Upcoming, Offers, and Completed
+        val chips = listOf(
+            ProviderJobsFilter.ACTIVE to (if (isUr) "فعال (${activeJobs.size})" else "All Active (${activeJobs.size})"),
+            ProviderJobsFilter.TODAY to (if (isUr) "آج (${todayJobs.size})" else "Today (${todayJobs.size})"),
+            ProviderJobsFilter.UPCOMING to (if (isUr) "آئندہ (${upcomingJobs.size})" else "Upcoming (${upcomingJobs.size})"),
+            ProviderJobsFilter.OFFERS to (if (isUr) "بولی (${pendingOffers.size})" else "Offers (${pendingOffers.size})"),
+            ProviderJobsFilter.COMPLETED to (if (isUr) "مکمل (${pastJobs.size})" else "Done (${pastJobs.size})")
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            chips.forEach { (filter, label) ->
+                val isSelected = activeFilter == filter
+                Surface(
+                    onClick = {
+                        internalFilter = filter
+                        onSelectFilter(filter)
+                    },
+                    shape = CircleShape,
+                    color = if (isSelected) ConciergePine else ConciergeCard,
+                    border = BorderStroke(1.dp, if (isSelected) ConciergePine else ConciergeHairline)
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = homEaseFontFor(language),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isSelected) Color.White else ConciergeQuiet,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        when (activeFilter) {
+            ProviderJobsFilter.OFFERS -> {
+                if (pendingOffers.isEmpty()) {
+                    EmptyBookingsState(
+                        title = if (isUr) "کوئی زیر التوا پیشکش نہیں" else "No pending offers right now",
+                        description = if (isUr) "نئی درخواستوں پر بھیجی گئی بولیاں یہاں نظر آئیں گی۔" else "Offers you submit on nearby requests will appear here until accepted or withdrawn.",
+                        buttonText = if (isUr) "ورک ٹیب دیکھیں" else "Browse Requests",
+                        onAction = onNavigateToWork
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(pendingOffers, key = { (_, offer) -> offer.id }) { (jobId, offer) ->
+                            val matchingJob = availableJobsById[jobId]
+                            val offeredAmount = if (offer.counterPriceRs > 0) offer.counterPriceRs else offer.offerPriceRs
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = ConciergeCard,
+                                border = BorderStroke(1.dp, ConciergeHairline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateToWork() }
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        GlassBadge(
+                                            text = if (isUr) "پیشکش زیر التوا" else "Offer Pending",
+                                            tone = GlassBadgeTone.JADE,
+                                            leadingDot = true
+                                        )
+                                        Text(
+                                            text = "Rs ${NumberFormat.getInstance().format(offeredAmount)}",
+                                            fontFamily = HomEaseDisplayFont,
+                                            fontSize = 18.sp,
+                                            color = ConciergePine
+                                        )
+                                    }
+                                    Text(
+                                        text = matchingJob?.serviceTitle ?: if (isUr) "سروس درخواست" else "Service Request",
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ConciergeInk
+                                    )
+                                    val subMeta = listOfNotNull(
+                                        matchingJob?.cityArea?.takeIf { it.isNotBlank() },
+                                        offer.offerNote?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ")
+                                    if (subMeta.isNotBlank()) {
+                                        Text(text = subMeta, fontSize = 12.5.sp, color = ConciergeQuiet)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ProviderJobsFilter.COMPLETED -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(activeJobs, key = { it.id }) { job ->
-                        ProviderActiveJobItemCard(
-                            job = job,
-                            language = language,
-                            onClick = { selectedJobForDetails = job }
-                        )
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = ConciergeCard,
-                        border = BorderStroke(1.dp, ConciergeHairline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("provider_completed_counter_badge")
-                    ) {
-                        Row(
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = ConciergePine,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(18.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .testTag("provider_completed_counter_badge")
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MossJadeContainer),
-                                    contentAlignment = Alignment.Center
+                            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Verified, contentDescription = null, tint = MossJade, modifier = Modifier.size(22.dp))
+                                    Column {
+                                        Text(
+                                            text = if (isUr) "مکمل شدہ طے رقم" else "Completed Agreed Value",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White.copy(alpha = 0.8f)
+                                        )
+                                        Text(
+                                            text = "Rs ${NumberFormat.getInstance().format(totalAgreedCompleted)}",
+                                            fontFamily = HomEaseDisplayFont,
+                                            fontSize = 26.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = if (isUr) "تصدیق کا انتظار" else "Awaiting Confirm",
+                                            fontSize = 11.5.sp,
+                                            color = Color.White.copy(alpha = 0.78f)
+                                        )
+                                        Text(
+                                            text = "Rs ${NumberFormat.getInstance().format(awaitingConfirmRs)}",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ConciergePeach
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "${pastJobs.size} ${Strings.get("jobs_completed_badge", language)}",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ConciergeInk
-                                    )
-                                    Text(
-                                        text = Strings.get("total_earnings", language),
-                                        fontSize = 12.sp,
-                                        color = ConciergeQuiet
-                                    )
-                                }
+                                Text(
+                                    text = if (isUr) "صرف طے شدہ رقم؛ ایپ میں نقد ادائیگی کی تصدیق شامل نہیں۔" else "Agreed booking values only; in-app cash settlement is not tracked.",
+                                    fontSize = 11.sp,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
                             }
-                            Text(
-                                text = "Rs ${NumberFormat.getInstance().format(totalEarnings)}",
-                                fontFamily = HomEaseDisplayFont,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = ConciergePine
+                        }
+                    }
+
+                    if (pastJobs.isEmpty()) {
+                        item {
+                            EmptyBookingsState(
+                                title = Strings.get("no_completed_jobs", language),
+                                description = Strings.get("no_completed_jobs_provider_sub", language),
+                                buttonText = null,
+                                onAction = {}
+                            )
+                        }
+                    } else {
+                        items(pastJobs, key = { it.id }) { job ->
+                            ProviderPastJobCard(
+                                job = job,
+                                language = language,
+                                onClick = { selectedJobForDetails = job }
                             )
                         }
                     }
                 }
+            }
 
-                if (pastJobs.isEmpty()) {
-                    item {
-                        EmptyBookingsState(
-                            title = Strings.get("no_completed_jobs", language),
-                            description = Strings.get("no_completed_jobs_provider_sub", language),
-                            buttonText = null,
-                            onAction = {}
-                        )
+            else -> {
+                val filteredActive = when (activeFilter) {
+                    ProviderJobsFilter.TODAY -> todayJobs
+                    ProviderJobsFilter.UPCOMING -> upcomingJobs
+                    else -> activeJobs
+                }
+                if (filteredActive.isEmpty()) {
+                    val emptyTitle = when (activeFilter) {
+                        ProviderJobsFilter.TODAY -> if (isUr) "آج کا کوئی فعال کام نہیں" else "No jobs scheduled for today"
+                        ProviderJobsFilter.UPCOMING -> if (isUr) "کوئی آئندہ بکنگ نہیں" else "No upcoming scheduled bookings"
+                        else -> Strings.get("no_active_jobs_provider", language)
                     }
+                    EmptyBookingsState(
+                        title = emptyTitle,
+                        description = Strings.get("no_active_jobs_provider_sub", language),
+                        buttonText = null,
+                        onAction = {}
+                    )
                 } else {
-                    items(pastJobs, key = { it.id }) { job ->
-                        ProviderPastJobCard(
-                            job = job,
-                            language = language,
-                            onClick = { selectedJobForDetails = job }
-                        )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(filteredActive, key = { it.id }) { job ->
+                            ProviderActiveJobItemCard(
+                                job = job,
+                                language = language,
+                                onClick = { selectedJobForDetails = job }
+                            )
+                        }
                     }
                 }
             }

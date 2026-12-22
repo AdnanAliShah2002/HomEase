@@ -26,12 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assignment
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -39,24 +39,25 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.material3.FilterChip
 import com.example.data.remote.ProviderDashboardSummary
 import com.example.data.remote.ProviderRankedOpportunity
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -64,25 +65,38 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import com.example.ui.components.CounterOfferBottomSheet
+import com.example.ui.components.HomEaseCommunicationBar
+import com.example.ui.components.HomEaseConfirmationDialog
+import com.example.ui.components.HomEaseFeedbackBanner
+import com.example.ui.components.HomEaseModalTone
+import com.example.ui.components.JobWonCelebrationDialog
+import com.example.ui.theme.ConciergePeachSoft
+import com.example.ui.theme.ConciergePeachText
+import com.example.ui.theme.MadderClay
+import com.example.ui.theme.MadderClayContainer
 import com.example.data.db.ServiceRequestEntity
 import com.example.data.db.UserEntity
 import com.example.data.localization.AppLanguage
@@ -213,6 +227,9 @@ fun ProviderHomeScreen(
     onOpenProviderCopilot: (String?, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+    val workListState = rememberLazyListState()
     val isOnline = provider.isOnline
     var counterTargetJob by remember { mutableStateOf<ServiceRequestEntity?>(null) }
     var counterPriceInput by remember { mutableStateOf("") }
@@ -220,6 +237,7 @@ fun ProviderHomeScreen(
     var showCompleteConfirmation by remember { mutableStateOf(false) }
     var showCancelDialog by remember { mutableStateOf(false) }
     var currentNavTab by remember { mutableStateOf("jobs") }
+    var selectedJobsFilter by remember { mutableStateOf(ProviderJobsFilter.ACTIVE) }
     val providerStatusUpper = provider.status.uppercase()
     val isApproved = providerStatusUpper == "APPROVED" || providerStatusUpper == "ACTIVE"
 
@@ -240,183 +258,24 @@ fun ProviderHomeScreen(
         }
     }
 
-    // Counter Dialog with clear contrast and mathematical increments
     if (counterTargetJob != null) {
         val job = counterTargetJob!!
-        AlertDialog(
-            onDismissRequest = { counterTargetJob = null },
-            title = {
-                Text(
-                    text = Strings.get("counter_dialog_title", language),
-                    fontWeight = FontWeight.Bold,
-                    color = TextSlate,
-                    fontSize = 19.sp
-                )
+        val existingOffer = job.remoteId?.let { submittedOffersByJobId[it] }
+        CounterOfferBottomSheet(
+            job = job,
+            initialPriceInput = counterPriceInput,
+            initialNoteInput = counterNoteInput,
+            isRevision = existingOffer != null,
+            language = language,
+            inputTestTag = "counter_price_input",
+            onDismiss = {
+                counterTargetJob = null
+                counterNoteInput = ""
             },
-            text = {
-                Column {
-                    Text(
-                        text = "${job.serviceTitle} (${job.cityArea})",
-                        fontWeight = FontWeight.Bold,
-                        color = DeepIndigo,
-                        fontSize = 16.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "${if (language == AppLanguage.URDU) "کسٹمر کی پیشکش:" else "Customer Offer:"} Rs ${job.budgetRs}",
-                        color = TextSlateMuted,
-                        fontSize = 14.sp
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = Strings.get("counter_dialog_desc", language),
-                        color = TextSlate,
-                        fontSize = 13.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = counterPriceInput,
-                        onValueChange = { input ->
-                            val digits = input.filter { it.isDigit() }
-                            if (digits.length <= 6) {
-                                counterPriceInput = digits
-                            }
-                        },
-                        prefix = { Text("Rs ", fontWeight = FontWeight.Bold, color = DeepIndigo, fontSize = 18.sp) },
-                        trailingIcon = {
-                            if (counterPriceInput.isNotEmpty()) {
-                                IconButton(onClick = { counterPriceInput = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextSlateMuted)
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(
-                            color = TextSlate,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("counter_price_input"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = TextSlate,
-                            unfocusedTextColor = TextSlate,
-                            cursorColor = DeepIndigo,
-                            focusedBorderColor = DeepIndigo,
-                            unfocusedBorderColor = BorderStroke,
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White
-                        )
-                    )
-
-                    // Quick inspection quote preset chip
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = SoftOrangeContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                counterPriceInput = "300"
-                                counterNoteInput = "Rs 300 to inspect and quote"
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("💡", fontSize = 13.sp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Rs 300 to inspect and quote",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SoftOrange
-                            )
-                        }
-                    }
-
-                    // Quick increments: mathematical addition
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(200, 500, 1000).forEach { inc ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(DeepIndigoContainer)
-                                    .clickable {
-                                        val currentVal = counterPriceInput.toIntOrNull() ?: job.budgetRs
-                                        counterPriceInput = (currentVal + inc).coerceIn(100, 100000).toString()
-                                    }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "+ Rs $inc",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DeepIndigo
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Optional Counter Note
-                    OutlinedTextField(
-                        value = counterNoteInput,
-                        onValueChange = { counterNoteInput = it },
-                        placeholder = { Text(if (language == AppLanguage.URDU) "کوئی وضاحتی نوٹ (اختیاری)" else "Optional note (e.g. available in 20 mins)", color = TextSlateMuted, fontSize = 12.sp) },
-                        maxLines = 2,
-                        textStyle = androidx.compose.ui.text.TextStyle(color = TextSlate, fontSize = 13.sp),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = TextSlate,
-                            unfocusedTextColor = TextSlate,
-                            cursorColor = DeepIndigo,
-                            focusedBorderColor = DeepIndigo,
-                            unfocusedBorderColor = BorderStroke,
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val price = counterPriceInput.toIntOrNull() ?: job.budgetRs
-                        onCounterJob(job, price, counterNoteInput.ifBlank { null })
-                        counterTargetJob = null
-                        counterNoteInput = ""
-                    },
-                    modifier = Modifier.height(48.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SoftOrange)
-                ) {
-                    Text(
-                        text = Strings.get("send_counter_offer", language),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { 
-                    counterTargetJob = null
-                    counterNoteInput = ""
-                }) {
-                    Text(Strings.get("cancel", language), color = TextSlateMuted, fontSize = 14.sp)
-                }
+            onSubmit = { price, note ->
+                onCounterJob(job, price, note)
+                counterTargetJob = null
+                counterNoteInput = ""
             }
         )
     }
@@ -424,6 +283,7 @@ fun ProviderHomeScreen(
     if (showCompleteConfirmation && activeJob != null) {
         ProviderCompleteConfirmationDialog(
             jobTitle = activeJob.serviceTitle,
+            language = language,
             onConfirm = {
                 showCompleteConfirmation = false
                 onCompleteActiveJob(activeJob.id)
@@ -447,150 +307,39 @@ fun ProviderHomeScreen(
     }
 
     if (jobWonConfirmation != null) {
-        val wonJob = jobWonConfirmation
-        AlertDialog(
-            onDismissRequest = onDismissJobWonConfirmation,
-            icon = {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(AppleSystemGreenContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = AppleSystemGreen,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            },
-            title = {
-                Text(
-                    text = if (language == AppLanguage.URDU) "پیشکش قبول ہو گئی!" else "Offer Accepted! Job Won",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = Color(0xFF1B5E20)
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (language == AppLanguage.URDU)
-                            "صارف نے آپ کی پیشکش قبول کر لی ہے:"
-                        else
-                            "Great news! The customer has accepted your offer for:",
-                        fontSize = 14.sp,
-                        color = TextSlateMuted
-                    )
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = wonJob.serviceTitle,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = Color(0xFF1B5E20)
-                            )
-                            Text(
-                                text = "Agreed Price: Rs. ${wonJob.agreedPriceRs}",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = Color(0xFF2E7D32)
-                            )
-                            if (wonJob.cityArea.isNotBlank()) {
-                                Text(
-                                    text = "Location: ${wonJob.cityArea}",
-                                    fontSize = 12.sp,
-                                    color = Color(0xFF388E3C)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = onDismissJobWonConfirmation,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(if (language == AppLanguage.URDU) "فعال کام دیکھیں" else "View Active Job", color = Color.White)
-                }
-            }
+        JobWonCelebrationDialog(
+            job = jobWonConfirmation,
+            language = language,
+            onDismiss = onDismissJobWonConfirmation
         )
     }
 
     if (showLocationPermissionExplanation && pendingTripJob != null) {
-        AlertDialog(
-            onDismissRequest = {
+        HomEaseConfirmationDialog(
+            title = if (language == AppLanguage.URDU) "لائیو لوکیشن شیئرنگ" else "Live Location Sharing",
+            message = if (language == AppLanguage.URDU)
+                "کسٹمر کو آپ کے سفر کی لائیو ٹریکنگ دکھانے کے لیے، ہوم ایز آپ کی لوکیشن کو پس منظر میں شیئر کرے گا۔ ٹریکنگ کے دوران ایک مستقل نوٹیفکیشن ظاہر رہے گا، اور آپ کے پہنچنے پر ٹریکنگ خود بخود بند ہو جائے گی۔"
+            else
+                "To share live arrival progress with the customer, HomEase shares your location while you are on the way. Location sharing stops immediately when you tap Arrived.",
+            language = language,
+            tone = HomEaseModalTone.Primary,
+            icon = Icons.Default.NearMe,
+            confirmText = if (language == AppLanguage.URDU) "اجازت دیں اور شروع کریں" else "Allow & Start Trip",
+            dismissText = Strings.get("cancel", language),
+            onDismiss = {
                 showLocationPermissionExplanation = false
                 pendingTripJob = null
             },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.NearMe,
-                        contentDescription = null,
-                        tint = DeepIndigo,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (language == AppLanguage.URDU) "لائیو لوکیشن شیئرنگ" else "Live Location Sharing",
-                        fontWeight = FontWeight.Bold,
-                        color = TextSlate,
-                        fontSize = 18.sp
-                    )
-                }
-            },
-            text = {
-                Text(
-                    text = if (language == AppLanguage.URDU)
-                        "کسٹمر کو آپ کے سفر کی لائیو ٹریکنگ دکھانے کے لیے، ہوم ایز آپ کی لوکیشن کو پس منظر میں شیئر کرے گا۔ ٹریکنگ کے دوران ایک مستقل نوٹیفکیشن ظاہر رہے گا، اور آپ کے پہنچنے پر ٹریکنگ خود بخود بند ہو جائے گی۔"
-                    else
-                        "To share real-time arrival tracking with the customer, HomEase will share your location while you are on the way. A persistent notification will remain visible, and location sharing stops immediately when you tap 'Arrived'.",
-                    fontSize = 14.sp,
-                    color = TextSlate,
-                    lineHeight = 20.sp
+            onConfirm = {
+                showLocationPermissionExplanation = false
+                val perms = mutableListOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
                 )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showLocationPermissionExplanation = false
-                        val perms = mutableListOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        )
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                            perms.add(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                        locationPermissionLauncher.launch(perms.toTypedArray())
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(
-                        text = if (language == AppLanguage.URDU) "اجازت دیں اور شروع کریں" else "Allow & Start Trip",
-                        fontWeight = FontWeight.Bold
-                    )
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showLocationPermissionExplanation = false
-                    pendingTripJob = null
-                }) {
-                    Text(text = Strings.get("cancel", language), color = TextSlateMuted)
-                }
+                locationPermissionLauncher.launch(perms.toTypedArray())
             }
         )
     }
@@ -618,9 +367,20 @@ fun ProviderHomeScreen(
             when (currentNavTab) {
                 "bookings" -> {
                     Box(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
+                        val mergedJobs = remember(activeJob, pastJobs, completedJobs) {
+                            (listOfNotNull(activeJob) + pastJobs + completedJobs).distinctBy { it.id }
+                        }
+                        val availableById = remember(incomingJobs) {
+                            incomingJobs.mapNotNull { j -> j.remoteId?.let { id -> id to j } }.toMap()
+                        }
                         ProviderBookingsView(
-                            allJobs = pastJobs.ifEmpty { completedJobs },
-                            language = language
+                            allJobs = mergedJobs,
+                            language = language,
+                            selectedFilter = selectedJobsFilter,
+                            onSelectFilter = { selectedJobsFilter = it },
+                            submittedOffersByJobId = submittedOffersByJobId,
+                            availableJobsById = availableById,
+                            onNavigateToWork = { currentNavTab = "jobs" }
                         )
                     }
                 }
@@ -640,6 +400,7 @@ fun ProviderHomeScreen(
                 }
                 else -> {
                     LazyColumn(
+                        state = workListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 16.dp,
@@ -663,10 +424,8 @@ fun ProviderHomeScreen(
                     else -> if (language == AppLanguage.URDU) "اس وقت کوئی کام نہیں" else "No active jobs"
                 }
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -682,14 +441,17 @@ fun ProviderHomeScreen(
                             letterSpacing = 0.8.sp
                         )
                         Surface(
-                            onClick = { if (!isRefreshingStatus) onCheckVerificationStatus() },
-                            shape = RoundedCornerShape(999.dp),
-                            color = ConciergePine.copy(alpha = 0.1f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, ConciergePine.copy(alpha = 0.22f)),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!isRefreshingStatus) onCheckVerificationStatus()
+                            },
+                            shape = CircleShape,
+                            color = ConciergePineSoft,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, ConciergePine.copy(alpha = 0.2f)),
                             modifier = Modifier.testTag("provider_refresh_ping_btn")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -729,45 +491,65 @@ fun ProviderHomeScreen(
                         fontWeight = if (language == AppLanguage.URDU) FontWeight.Bold else FontWeight.ExtraBold,
                         color = ConciergeInk
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassCard(shape = RoundedCornerShape(20.dp))
+
+                    // Unified Availability Card
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ConciergeCard,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = 1.dp,
+                            color = if (isOnline) ConciergePine.copy(alpha = 0.28f) else ConciergeHairline
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(18.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(16.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
-                                        .background(if (isOnline) AppleSystemGreen else AppleLabelSecondary)
-                                )
+                                        .background(if (isOnline) MossJadeContainer else ConciergeTint),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isOnline) MossJade else ConciergeQuiet.copy(alpha = 0.45f))
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = if (isOnline) Strings.get("online", language) else Strings.get("offline", language),
-                                        fontSize = 19.sp,
+                                        fontFamily = HomEaseUiFont,
+                                        fontSize = 17.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = AppleLabelPrimary,
-                                        letterSpacing = (-0.3).sp
+                                        color = ConciergeInk
                                     )
                                     Text(
                                         text = if (isOnline) Strings.get("ready_for_jobs", language) else Strings.get("switch_on_to_get_jobs", language),
-                                        fontSize = 13.sp,
-                                        color = AppleLabelSecondary
+                                        fontFamily = HomEaseUiFont,
+                                        fontSize = 12.5.sp,
+                                        color = ConciergeQuiet,
+                                        maxLines = 2
                                     )
                                 }
                             }
-
+                            Spacer(modifier = Modifier.width(10.dp))
                             GlassSwitch(
                                 checked = isOnline,
                                 onCheckedChange = { next ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (next) {
                                         val needed = buildList {
                                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -794,87 +576,90 @@ fun ProviderHomeScreen(
                         }
                     }
 
-                    // Apple Inset Verification Status Pill
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isApproved) AppleSystemGreenContainer else AppleSystemOrangeContainer)
-                            .border(0.5.dp, if (isApproved) AppleSystemGreen.copy(alpha = 0.25f) else AppleSystemOrange.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isApproved) Icons.Default.CheckCircle else Icons.Default.HourglassTop,
-                            contentDescription = null,
-                            tint = if (isApproved) AppleSystemGreen else AppleSystemOrangeDark,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                isApproved -> if (language == AppLanguage.URDU) "حیثیت: تصدیق شدہ کاریگر" else "Status: Approved & Verified"
-                                providerStatusUpper == "REJECTED" -> if (language == AppLanguage.URDU) "درخواست مسترد ہو گئی" else "Status: Needs Resubmission"
-                                providerStatusUpper == "SUSPENDED" -> if (language == AppLanguage.URDU) "اکاؤنٹ معطل ہے" else "Status: Account Suspended"
-                                else -> if (language == AppLanguage.URDU) "حیثیت: جائزہ جاری ہے" else "Status: Under Review"
-                            },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when {
-                                isApproved -> Color(0xFF065F46)
-                                providerStatusUpper in setOf("REJECTED", "SUSPENDED") -> Color(0xFF991B1B)
-                                else -> Color(0xFF92400E)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { if (!isRefreshingStatus) onCheckVerificationStatus() },
-                            modifier = Modifier.size(28.dp).testTag("provider_status_refresh_btn")
-                        ) {
-                            if (isRefreshingStatus) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = if (isApproved) AppleSystemGreen else AppleSystemOrangeDark
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Refresh verification status",
-                                    tint = if (isApproved) AppleSystemGreen else AppleSystemOrangeDark,
-                                    modifier = Modifier.size(17.dp)
-                                )
+                    // Concierge Verification Status Strip
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = when {
+                            isApproved -> MossJadeContainer
+                            providerStatusUpper in setOf("REJECTED", "SUSPENDED") -> MadderClayContainer
+                            else -> CedarAmberContainer
+                        },
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            when {
+                                isApproved -> MossJade.copy(alpha = 0.24f)
+                                providerStatusUpper in setOf("REJECTED", "SUSPENDED") -> MadderClay.copy(alpha = 0.28f)
+                                else -> CedarAmber.copy(alpha = 0.26f)
                             }
-                        }
-                    }
-                    if (isApproved && !statusCheckMessage.isNullOrBlank()) {
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ForestContainer)
-                                .border(0.5.dp, ConciergePine.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(15.dp))
+                            Icon(
+                                imageVector = if (isApproved) Icons.Default.CheckCircle else Icons.Default.HourglassTop,
+                                contentDescription = null,
+                                tint = when {
+                                    isApproved -> MossJade
+                                    providerStatusUpper in setOf("REJECTED", "SUSPENDED") -> MadderClay
+                                    else -> CedarAmber
+                                },
+                                modifier = Modifier.size(17.dp)
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = statusCheckMessage,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PineInk,
+                                text = when {
+                                    isApproved -> if (language == AppLanguage.URDU) "حیثیت: تصدیق شدہ کاریگر" else "Status: Approved & Verified"
+                                    providerStatusUpper == "REJECTED" -> if (language == AppLanguage.URDU) "درخواست مسترد ہو گئی" else "Status: Needs Resubmission"
+                                    providerStatusUpper == "SUSPENDED" -> if (language == AppLanguage.URDU) "اکاؤنٹ معطل ہے" else "Status: Account Suspended"
+                                    else -> if (language == AppLanguage.URDU) "حیثیت: جائزہ جاری ہے" else "Status: Under Review"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    isApproved -> MossJade
+                                    providerStatusUpper in setOf("REJECTED", "SUSPENDED") -> MadderClay
+                                    else -> CedarAmber
+                                },
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = onClearStatusMessage, modifier = Modifier.size(22.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = ConciergePine, modifier = Modifier.size(14.dp))
+                            IconButton(
+                                onClick = { if (!isRefreshingStatus) onCheckVerificationStatus() },
+                                modifier = Modifier.size(26.dp).testTag("provider_status_refresh_btn")
+                            ) {
+                                if (isRefreshingStatus) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = if (isApproved) MossJade else CedarAmber
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Refresh verification status",
+                                        tint = if (isApproved) MossJade else CedarAmber,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
+                    }
+
+                    if (isApproved && !statusCheckMessage.isNullOrBlank()) {
+                        HomEaseFeedbackBanner(
+                            message = statusCheckMessage,
+                            tone = HomEaseModalTone.Success,
+                            onDismiss = onClearStatusMessage
+                        )
                     }
                 }
             }
 
-            // Voice-First Provider Copilot Launcher Card (role-scoped, accessible for onboarding OR jobs)
+            // Voice-First Provider Copilot Launcher Card (flush 16.dp alignment)
             item {
                 val ur = language == AppLanguage.URDU
                 Surface(
@@ -882,7 +667,6 @@ fun ProviderHomeScreen(
                     color = ConciergePine,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
                         .testTag("provider_copilot_launcher_card")
                 ) {
                     Row(
@@ -895,38 +679,41 @@ fun ProviderHomeScreen(
                             Text(
                                 text = if (ur) "پرووائیڈر کوپائلٹ (آواز اور ٹیکسٹ)" else "Provider Copilot · Voice & Text",
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = if (isApproved) {
-                                    if (ur) "بول کر کام دیکھیں، بولی لگائیں یا اسٹیٹس اپ ڈیٹ کریں" else "Speak in Urdu/English to browse jobs, bid, or update milestones"
+                                    if (ur) "بول کر کام دیکھیں، بولی لگائیں یا اسٹیٹس اپ ڈیٹ کریں" else "Speak in Urdu or English to browse jobs, bid, or update milestones"
                                 } else {
-                                    if (ur) "تصدیق اور کمی کے بارے میں اردو/انگریزی میں پوچھیں" else "Ask in Urdu/English about onboarding checklist & review status"
+                                    if (ur) "تصدیق اور کمی کے بارے میں اردو/انگریزی میں پوچھیں" else "Ask in Urdu or English about onboarding checklist & review status"
                                 },
                                 fontSize = 12.sp,
-                                color = Color.White.copy(alpha = 0.85f)
+                                color = Color.White.copy(alpha = 0.82f)
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Surface(
-                            onClick = { onOpenProviderCopilot(null, true) },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenProviderCopilot(null, true)
+                            },
                             shape = CircleShape,
                             color = ConciergePeach,
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(46.dp)
                                 .testTag("provider_copilot_mic_btn")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Mic, contentDescription = "Voice Copilot", tint = PineInk, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Default.Mic, contentDescription = "Voice Copilot", tint = PineInk, modifier = Modifier.size(21.dp))
                             }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         OutlinedButton(
                             onClick = { onOpenProviderCopilot(null, false) },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("provider_copilot_open_btn")
@@ -955,118 +742,266 @@ fun ProviderHomeScreen(
                 // Case B: PROVIDER IS APPROVED -> Show Action Notice, Active Job & Job Requests
                 if (!providerActionNotice.isNullOrBlank()) {
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(ForestContainer)
-                                .border(1.dp, ConciergePine.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                                .testTag("provider_action_notice_banner"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = providerActionNotice,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PineInk,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(onClick = onClearProviderActionNotice, modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = ConciergePine, modifier = Modifier.size(16.dp))
-                            }
-                        }
+                        HomEaseFeedbackBanner(
+                            message = providerActionNotice,
+                            tone = HomEaseModalTone.Success,
+                            onDismiss = onClearProviderActionNotice,
+                            testTag = "provider_action_notice_banner"
+                        )
                     }
                 }
 
                 val summaryCard: @Composable () -> Unit = {
                     val ur = language == AppLanguage.URDU
                     val ds = dashboardSummary
-                    val completedVal = ds?.earnings?.completedAgreedValueRs ?: completedJobs.sumOf { it.agreedPriceRs.toLong() }
-                    val awaitingVal = ds?.earnings?.awaitingConfirmationValueRs ?: 0L
+                    val completedVal = ds?.earnings?.completedAgreedValueRs ?: completedJobs.sumOf {
+                        if (it.agreedPriceRs > 0) it.agreedPriceRs.toLong() else it.budgetRs.toLong()
+                    }
+                    val awaitingVal = ds?.earnings?.awaitingConfirmationValueRs
+                        ?: (if (activeJob?.status.equals("AWAITING_CUSTOMER_CONFIRMATION", true)) activeJob?.agreedPriceRs?.toLong() ?: 0L else 0L)
                     val newCount = incomingJobs.size
                     val todayCount = ds?.schedule?.todayAssignedCount ?: if (activeJob != null) 1 else 0
                     val upcomingCount = ds?.schedule?.upcomingScheduledCount ?: 0
                     val pendingOffersCount = ds?.pendingOffersCount ?: submittedOffersByJobId.size
                     val completedCount = ds?.schedule?.completedCount ?: completedJobs.size
                     val ratingVal = ds?.avgRating ?: provider.avgRating
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.White,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                    val ratingCount = ds?.ratingCount ?: 0
+                    val hasGps = ds?.hasGpsFix ?: (provider.lat != null && provider.lng != null)
+
+                    val fmtCompleted = NumberFormat.getNumberInstance(Locale.US).format(completedVal)
+                    val fmtAwaiting = NumberFormat.getNumberInstance(Locale.US).format(awaitingVal)
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .testTag("provider_metrics_summary_card")
+                            .testTag("provider_metrics_summary_card"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = if (ur) "آپ کا کاروباری خلاصہ" else "Operations & Agreed Value",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PineInk
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%.1f★ (%d)", ratingVal, ds?.ratingCount ?: 0),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ConciergePine
-                                )
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column {
-                                    Text(if (ur) "نئی" else "New", fontSize = 11.sp, color = TextSlateMuted)
+                        // Hero Deep Forest Agreed Value Card
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = ConciergePine,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = "$newCount",
-                                        fontSize = 17.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (newCount > 0) ConciergePine else PineInk
+                                        text = if (ur) "آپ کا کاروباری خلاصہ" else "OPERATIONS & AGREED VALUE",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        letterSpacing = 0.7.sp
                                     )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = if (hasGps) {
+                                                    if (ur) "GPS فعال" else "GPS Live"
+                                                } else {
+                                                    if (ur) "GPS سست" else "GPS Idle"
+                                                },
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (hasGps) ConciergePeach else Color.White.copy(alpha = 0.75f),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = if (ratingCount > 0) {
+                                                    String.format(Locale.US, "★ %.1f (%d)", ratingVal, ratingCount)
+                                                } else {
+                                                    if (ur) "نیا کاریگر" else "New pro"
+                                                },
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                Column {
-                                    Text(if (ur) "آج کے کام" else "Today", fontSize = 11.sp, color = TextSlateMuted)
-                                    Text("$todayCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = PineInk)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = if (ur) "مکمل شدہ طے رقم" else "Completed Agreed Value",
+                                            fontSize = 12.sp,
+                                            color = Color.White.copy(alpha = 0.76f)
+                                        )
+                                        Text(
+                                            text = "Rs $fmtCompleted",
+                                            fontFamily = HomEaseDisplayFont,
+                                            fontSize = 28.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White
+                                        )
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedJobsFilter = ProviderJobsFilter.ACTIVE
+                                            currentNavTab = "bookings"
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color.White.copy(alpha = 0.12f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalAlignment = Alignment.End
+                                        ) {
+                                            Text(
+                                                text = if (ur) "تصدیق کا انتظار" else "Awaiting Confirm",
+                                                fontSize = 10.5.sp,
+                                                color = Color.White.copy(alpha = 0.75f)
+                                            )
+                                            Text(
+                                                text = "Rs $fmtAwaiting",
+                                                fontFamily = HomEaseDisplayFont,
+                                                fontSize = 16.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = ConciergePeach
+                                            )
+                                        }
+                                    }
                                 }
-                                Column {
-                                    Text(if (ur) "آئندہ" else "Upcoming", fontSize = 11.sp, color = TextSlateMuted)
-                                    Text("$upcomingCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = PineInk)
-                                }
-                                Column {
-                                    Text(if (ur) "پیشکشیں" else "Offers", fontSize = 11.sp, color = TextSlateMuted)
-                                    Text("$pendingOffersCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = DeepIndigo)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(if (ur) "مکمل" else "Completed", fontSize = 11.sp, color = TextSlateMuted)
-                                    Text("$completedCount", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = StatusGreen)
-                                }
+
+                                Text(
+                                    text = if (ur) "صرف طے شدہ بکنگ رقم؛ ایپ میں نقد ادائیگی کی تصدیق شامل نہیں ہے۔"
+                                    else "Agreed booking values only; in-app cash settlement is not tracked.",
+                                    fontSize = 11.sp,
+                                    color = Color.White.copy(alpha = 0.68f)
+                                )
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column {
-                                    Text(if (ur) "مکمل شدہ طے رقم" else "Completed Agreed Value", fontSize = 11.sp, color = TextSlateMuted)
-                                    Text("Rs $completedVal", fontSize = 16.sp, fontWeight = FontWeight.Black, color = StatusGreen)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(if (ur) "تصدیق کا انتظار" else "Awaiting Confirm", fontSize = 11.sp, color = TextSlateMuted)
-                                    Text("Rs $awaitingVal", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
-                                }
-                            }
-                            Text(
-                                text = if (ur) "طے شدہ بکنگ رقم؛ ایپ میں نقد ادائیگی کی تصدیق شامل نہیں ہے۔" else "Agreed booking values only; in-app cash settlement is not tracked.",
-                                fontSize = 10.5.sp,
-                                color = TextSlateMuted
+                        }
+
+                        // Compact, individually tappable operational metric tiles -> filtered views
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            data class OpMetricTile(
+                                val count: Int,
+                                val label: String,
+                                val highlight: Boolean,
+                                val onTap: () -> Unit
                             )
+
+                            val tiles = listOf(
+                                OpMetricTile(
+                                    count = newCount,
+                                    label = if (ur) "نئی" else "New",
+                                    highlight = newCount > 0,
+                                    onTap = {
+                                        onSelectOpportunityFilter("all")
+                                        coroutineScope.launch {
+                                            workListState.animateScrollToItem(2)
+                                        }
+                                    }
+                                ),
+                                OpMetricTile(
+                                    count = todayCount,
+                                    label = if (ur) "آج" else "Today",
+                                    highlight = todayCount > 0,
+                                    onTap = {
+                                        selectedJobsFilter = ProviderJobsFilter.TODAY
+                                        currentNavTab = "bookings"
+                                    }
+                                ),
+                                OpMetricTile(
+                                    count = upcomingCount,
+                                    label = if (ur) "آئندہ" else "Upcoming",
+                                    highlight = false,
+                                    onTap = {
+                                        selectedJobsFilter = ProviderJobsFilter.UPCOMING
+                                        currentNavTab = "bookings"
+                                    }
+                                ),
+                                OpMetricTile(
+                                    count = pendingOffersCount,
+                                    label = if (ur) "پیشکش" else "Offers",
+                                    highlight = pendingOffersCount > 0,
+                                    onTap = {
+                                        selectedJobsFilter = ProviderJobsFilter.OFFERS
+                                        currentNavTab = "bookings"
+                                    }
+                                ),
+                                OpMetricTile(
+                                    count = completedCount,
+                                    label = if (ur) "مکمل" else "Done",
+                                    highlight = false,
+                                    onTap = {
+                                        selectedJobsFilter = ProviderJobsFilter.COMPLETED
+                                        currentNavTab = "bookings"
+                                    }
+                                )
+                            )
+
+                            tiles.forEach { tile ->
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        tile.onTap()
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = ConciergeCard,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (tile.highlight) ConciergePine.copy(alpha = 0.25f) else ConciergeHairline
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${tile.count}",
+                                            fontFamily = HomEaseDisplayFont,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (tile.highlight) ConciergePine else ConciergeInk,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = tile.label,
+                                            fontFamily = HomEaseUiFont,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ConciergeQuiet,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
                 val newRequestsSection: @Composable () -> Unit = {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1075,27 +1010,29 @@ fun ProviderHomeScreen(
                         ) {
                             Text(
                                 text = if (language == AppLanguage.URDU) "نئی درخواستیں" else "NEW REQUESTS",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black,
-                                color = TextSlate,
-                                letterSpacing = 0.5.sp
+                                fontFamily = HomEaseUiFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergeQuiet,
+                                letterSpacing = 0.7.sp
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(DeepIndigoContainer)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (incomingJobs.isNotEmpty()) ConciergePineSoft else ConciergeTint,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (incomingJobs.isNotEmpty()) ConciergePine.copy(alpha = 0.2f) else ConciergeHairline
+                                )
                             ) {
                                 Text(
                                     text = "${incomingJobs.size} ${if (language == AppLanguage.URDU) "دستیاب" else "Available"}",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = DeepIndigo
+                                    color = if (incomingJobs.isNotEmpty()) ConciergePine else ConciergeQuiet,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(8.dp))
 
                         val filterOptions = listOf(
                             "all" to if (language == AppLanguage.URDU) "سب" else "All",
@@ -1106,15 +1043,30 @@ fun ProviderHomeScreen(
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(filterOptions) { (key, label) ->
-                                FilterChip(
-                                    selected = selectedOpportunityFilter == key,
-                                    onClick = { onSelectOpportunityFilter(key) },
-                                    label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                                )
+                                val selected = selectedOpportunityFilter == key
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectOpportunityFilter(key)
+                                    },
+                                    shape = CircleShape,
+                                    color = if (selected) ConciergePine else ConciergeCard,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (selected) ConciergePine else ConciergeHairline
+                                    )
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontFamily = HomEaseUiFont,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) Color.White else ConciergeQuiet,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(10.dp))
 
                         val rankedMap = rankedOpportunities.associateBy { it.id }
                         val displayJobs = if (rankedOpportunities.isNotEmpty() && selectedOpportunityFilter != "all") {
@@ -1124,33 +1076,82 @@ fun ProviderHomeScreen(
                             incomingJobs
                         }
 
-                        if (displayJobs.isEmpty()) {
-                            Card(
+                        if (!isOnline && displayJobs.isEmpty()) {
+                            Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                                shape = RoundedCornerShape(18.dp),
+                                color = ConciergeCard,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, ConciergeHairline)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(ConciergeTint),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.HourglassTop, contentDescription = null, tint = ConciergeQuiet, modifier = Modifier.size(20.dp))
+                                    }
                                     Text(
-                                        text = "No job requests in your radius right now.",
-                                        color = TextSlate,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Medium
+                                        text = if (language == AppLanguage.URDU) "آپ اس وقت آف لائن ہیں" else "You're currently offline",
+                                        color = ConciergeInk,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Keep your status ONLINE to receive incoming pings automatically.",
-                                        color = TextSlateMuted,
-                                        fontSize = 13.sp
+                                        text = if (language == AppLanguage.URDU) "اپنے دائرہ کار میں کام کی درخواستیں دیکھنے کے لیے اوپر آن لائن سوئچ آن کریں۔"
+                                        else "Switch Online above to start receiving matching service requests within your radius.",
+                                        color = ConciergeQuiet,
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        } else if (displayJobs.isEmpty()) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                color = ConciergeCard,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, ConciergeHairline)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(ConciergePineSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Radar, contentDescription = null, tint = ConciergePine, modifier = Modifier.size(20.dp))
+                                    }
+                                    Text(
+                                        text = if (language == AppLanguage.URDU) "اس وقت کوئی نئی درخواست نہیں" else "No matching requests in your radius",
+                                        color = ConciergeInk,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = if (language == AppLanguage.URDU) "آن لائن رہیں — نئی درخواستیں فوری یہاں ظاہر ہوں گی۔"
+                                        else "Stay online — incoming requests will ping and appear here automatically.",
+                                        color = ConciergeQuiet,
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
                         } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 displayJobs.forEach { job ->
                                     val submittedOffer = job.remoteId?.let { submittedOffersByJobId[it] }
                                     val rankedMeta = job.remoteId?.let { rankedMap[it] }
@@ -1161,7 +1162,7 @@ fun ProviderHomeScreen(
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = ConciergePine,
-                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                                modifier = Modifier.padding(horizontal = 2.dp)
                                             )
                                         }
                                         SimplifiedJobPingCard(
@@ -1192,47 +1193,11 @@ fun ProviderHomeScreen(
                 // Error banner for action failures (e.g. job already claimed by another provider)
                 if (!providerActionError.isNullOrBlank()) {
                     item {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEE2E2)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = "Error",
-                                    tint = Color(0xFFDC2626),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = providerActionError,
-                                    color = Color(0xFF991B1B),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = onClearProviderActionError,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Dismiss",
-                                        tint = Color(0xFF991B1B),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
+                        HomEaseFeedbackBanner(
+                            message = providerActionError,
+                            tone = HomEaseModalTone.Destructive,
+                            onDismiss = onClearProviderActionError
+                        )
                     }
                 }
 
@@ -1245,18 +1210,17 @@ fun ProviderHomeScreen(
                 if (activeJob != null) {
                     item {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
                                 text = Strings.get("active_job", language).uppercase(),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black,
-                                color = DeepIndigo,
-                                letterSpacing = 0.5.sp
+                                fontFamily = HomEaseUiFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergePine,
+                                letterSpacing = 0.7.sp
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
 
                             SimplifiedActiveJobCard(
                                 job = activeJob,
@@ -1289,52 +1253,6 @@ fun ProviderHomeScreen(
 
                 if (incomingJobs.isEmpty() || activeJob != null) {
                     item { newRequestsSection() }
-                }
-
-                // 3. Simple Earnings Summary
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    ) {
-                        val totalEarned = completedJobs.sumOf { it.agreedPriceRs }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassCard(shape = RoundedCornerShape(16.dp))
-                                .padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = Strings.get("completed_jobs", language),
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextSlate
-                                )
-                                Text(
-                                    text = "${completedJobs.size} ${Strings.get("jobs_completed_badge", language)}",
-                                    fontSize = 13.sp,
-                                    color = TextSlateMuted
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = if (language == AppLanguage.URDU) "کل کمائی" else "Total Earned",
-                                    fontSize = 12.sp,
-                                    color = TextSlateMuted
-                                )
-                                Text(
-                                    text = "Rs $totalEarned",
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = StatusGreen
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1709,11 +1627,12 @@ fun SimplifiedJobPingCard(
                 }
             }
 
-            // Booking model + dispatch mode + safety + urgency metadata chips
+            val hapticCard = LocalHapticFeedback.current
+            // 1. Cohesive Metadata Badges
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BookingModelBadge(bookingType = job.bookingType, language = language)
@@ -1723,7 +1642,7 @@ fun SimplifiedJobPingCard(
                     } else {
                         if (language == AppLanguage.URDU) "پیشکش موڈ" else "Compare offers"
                     },
-                    tone = if (job.dispatchMode.equals("fastest_available", true)) GlassBadgeTone.BLUE else GlassBadgeTone.VIOLET
+                    tone = GlassBadgeTone.JADE
                 )
                 GlassBadge(
                     text = job.urgencyLevel.lowercase().replaceFirstChar { it.uppercase() },
@@ -1737,7 +1656,7 @@ fun SimplifiedJobPingCard(
                     text = if (language == AppLanguage.URDU) "⚠ فوری حفاظتی توجہ درکار" else "⚠ Safety-sensitive issue flagged",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = AppleSystemOrangeDark
+                    color = CedarAmber
                 )
             }
 
@@ -1757,7 +1676,7 @@ fun SimplifiedJobPingCard(
                     text = "${Strings.get("intake_asset_label", language)}: ${job.assetName}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = SageSecondary
+                    color = ConciergeQuiet
                 )
             }
 
@@ -1767,25 +1686,24 @@ fun SimplifiedJobPingCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SageTintSurface)
-                        .border(1.dp, HairlineStone, RoundedCornerShape(12.dp))
+                        .background(ConciergeTint)
+                        .border(1.dp, ConciergeHairline, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = Strings.get("provider_ai_brief", language).uppercase(),
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SageSecondary,
+                        fontWeight = FontWeight.Bold,
+                        color = ConciergeQuiet,
                         letterSpacing = 0.6.sp
                     )
                     if (job.description.isNotBlank()) {
                         Text(
                             text = job.description,
                             fontSize = 13.5.sp,
-                            color = PineInk,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Normal
+                            color = ConciergeInk,
+                            lineHeight = 19.sp
                         )
                     }
                     if (!job.priorServiceContext.isNullOrBlank()) {
@@ -1800,34 +1718,39 @@ fun SimplifiedJobPingCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // 1. Primary Evergreen Action Button (Compare offers creates/updates offer; Fastest available assigns)
+            // Primary Evergreen Action Button
             val isFastest = job.dispatchMode.equals("fastest_available", ignoreCase = true)
             if (submittedOffer != null) {
                 val offeredAmount = if (submittedOffer.counterPriceRs > 0) submittedOffer.counterPriceRs else submittedOffer.offerPriceRs
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ForestContainer)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MossJadeContainer,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MossJade.copy(alpha = 0.24f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = if (language == AppLanguage.URDU) "آپ کی بھیجی گئی پیشکش: Rs $offeredAmount" else "Pending Offer Sent: Rs $offeredAmount",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ConciergePine
-                    )
-                    TextButton(onClick = onWithdrawOffer) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = if (language == AppLanguage.URDU) "واپس لیں" else "Withdraw",
-                            fontSize = 12.5.sp,
+                            text = if (language == AppLanguage.URDU) "آپ کی پیشکش: Rs $offeredAmount" else "Pending Offer Sent: Rs $offeredAmount",
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFDC2626)
+                            color = MossJade
                         )
+                        TextButton(onClick = onWithdrawOffer) {
+                            Text(
+                                text = if (language == AppLanguage.URDU) "واپس لیں" else "Withdraw",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MadderClay
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1838,10 +1761,13 @@ fun SimplifiedJobPingCard(
                 else -> if (language == AppLanguage.URDU) "پیشکش بھیجیں · Rs ${job.budgetRs}" else "Offer at Customer Budget · Rs ${job.budgetRs}"
             }
             Button(
-                onClick = if (submittedOffer != null) onCounter else onAccept,
+                onClick = {
+                    hapticCard.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (submittedOffer != null) onCounter() else onAccept()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(50.dp)
                     .testTag("accept_job_btn_${job.id}"),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -1852,41 +1778,43 @@ fun SimplifiedJobPingCard(
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(19.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = acceptCtaLabel,
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // 2. Row of Counter Price and Decline Buttons
+            // Secondary Counter & Decline Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Counter Price Button
                 Button(
-                    onClick = onCounter,
+                    onClick = {
+                        hapticCard.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCounter()
+                    },
                     modifier = Modifier
                         .weight(1.3f)
-                        .height(46.dp)
+                        .height(44.dp)
                         .testTag("counter_job_btn_${job.id}"),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AppleSystemOrangeContainer,
-                        contentColor = AppleSystemOrangeDark
+                        containerColor = ConciergePeachSoft,
+                        contentColor = ConciergePeachText
                     ),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, AppleSystemOrange.copy(alpha = 0.35f))
+                    border = androidx.compose.foundation.BorderStroke(1.dp, ConciergePeach.copy(alpha = 0.42f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -1896,30 +1824,29 @@ fun SimplifiedJobPingCard(
                     )
                 }
 
-                // Decline / Reject Button
-                Button(
+                OutlinedButton(
                     onClick = onReject,
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(44.dp)
                         .testTag("reject_job_btn_${job.id}"),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF2F2F7),
-                        contentColor = AppleLabelSecondary
-                    ),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x14000000))
+                    border = androidx.compose.foundation.BorderStroke(1.dp, ConciergeHairline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = ConciergeTint,
+                        contentColor = ConciergeQuiet
+                    )
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = Strings.get("decline_job", language),
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -1928,7 +1855,8 @@ fun SimplifiedJobPingCard(
 }
 
 /**
- * Noticeably simpler Active Job Card with direct Call, Trip Tracking, & Complete buttons.
+ * Refined Active Job Workspace Card with labeled state progression, unified communication bar,
+ * discreet overflow menu for destructive cancellation, and clean single primary CTA.
  */
 @Composable
 fun SimplifiedActiveJobCard(
@@ -1943,85 +1871,140 @@ fun SimplifiedActiveJobCard(
     onStartCall: () -> Unit = {},
     onCancelJob: () -> Unit = {}
 ) {
-    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var repairQuoteInput by remember(job.id) { mutableStateOf("") }
-    Box(
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    val statusUpper = job.status.uppercase()
+    val canCancel = statusUpper in setOf("ACCEPTED", "ON_THE_WAY", "ARRIVED")
+
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("provider_active_job_card")
-            .liquidGlassCard(shape = RoundedCornerShape(22.dp))
+            .testTag("provider_active_job_card"),
+        shape = RoundedCornerShape(22.dp),
+        color = ConciergeCard,
+        border = androidx.compose.foundation.BorderStroke(1.dp, ConciergePine.copy(alpha = 0.25f)),
+        shadowElevation = 1.dp
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            // Top Status & Agreed Price Row
+        Column(modifier = Modifier.padding(18.dp)) {
+            // Header: Status pill, Newsreader Price, Discreet Overflow Menu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Trip Status Chip
-                val (statusText, statusColor) = when (job.status.uppercase()) {
-                    "ON_THE_WAY" -> Pair(
-                        if (language == AppLanguage.URDU) "راستے میں ہے • لائیو ٹریکنگ" else "ON THE WAY • LIVE SHARING",
-                        AppleSystemBlue
+                val (statusText, statusTint, statusBg) = when (statusUpper) {
+                    "ON_THE_WAY" -> Triple(
+                        if (language == AppLanguage.URDU) "راستے میں • لائیو شیئرنگ" else "ON THE WAY · LIVE",
+                        ConciergePine,
+                        ConciergePineSoft
                     )
-                    "ARRIVED" -> Pair(
-                        if (language == AppLanguage.URDU) "پتہ پر پہنچ چکے ہیں" else "ARRIVED AT LOCATION",
-                        AppleSystemIndigo
+                    "ARRIVED" -> Triple(
+                        if (language == AppLanguage.URDU) "پتہ پر پہنچ چکے ہیں" else "ARRIVED ON SITE",
+                        MossJade,
+                        MossJadeContainer
                     )
-                    "IN_PROGRESS" -> Pair(
-                        if (language == AppLanguage.URDU) "کام جاری ہے" else "WORK IN PROGRESS",
-                        AppleSystemOrange
+                    "IN_PROGRESS" -> Triple(
+                        if (language == AppLanguage.URDU) "کام جاری ہے" else "IN PROGRESS",
+                        ConciergePeachText,
+                        ConciergePeachSoft
                     )
-                    "AWAITING_CUSTOMER_CONFIRMATION" -> Pair(
-                        if (language == AppLanguage.URDU) "کسٹمر کی تصدیق کا انتظار" else "AWAITING CONFIRMATION",
-                        AppleLabelSecondary
+                    "AWAITING_CUSTOMER_CONFIRMATION" -> Triple(
+                        if (language == AppLanguage.URDU) "کسٹمر کی تصدیق کا انتظار" else "AWAITING CONFIRM",
+                        CedarAmber,
+                        CedarAmberContainer
                     )
-                    else -> Pair(
-                        if (language == AppLanguage.URDU) "روانگی کے لیے تیار" else "READY FOR DEPARTURE",
-                        AppleSystemBlue
+                    else -> Triple(
+                        if (language == AppLanguage.URDU) "روانگی کے لیے تیار" else "ASSIGNED VISIT",
+                        ConciergePine,
+                        ConciergePineSoft
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(statusColor.copy(alpha = 0.12f))
-                        .border(0.5.dp, statusColor.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = statusBg,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, statusTint.copy(alpha = 0.24f))
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(statusColor)
+                                .background(statusTint)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = statusText,
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = statusColor,
-                            letterSpacing = 0.3.sp
+                            color = statusTint,
+                            letterSpacing = 0.4.sp
                         )
                     }
                 }
 
-                val agreedOrBudget = if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs
-                val formattedPrice = NumberFormat.getNumberInstance(Locale.US).format(agreedOrBudget)
-                Text(
-                    text = "Rs $formattedPrice",
-                    fontFamily = HomEaseDisplayFont,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = ConciergePine,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val agreedOrBudget = if (job.agreedPriceRs > 0) job.agreedPriceRs else job.budgetRs
+                    val formattedPrice = NumberFormat.getNumberInstance(Locale.US).format(agreedOrBudget)
+                    Text(
+                        text = "Rs $formattedPrice",
+                        fontFamily = HomEaseDisplayFont,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ConciergePine,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    if (canCancel) {
+                        Box {
+                            IconButton(
+                                onClick = { showOverflowMenu = true },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("provider_active_job_more_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "More job options",
+                                    tint = ConciergeQuiet,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                                containerColor = ConciergeCard
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (language == AppLanguage.URDU) "کام منسوخ کریں" else "Cancel Job",
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MadderClay
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Close, contentDescription = null, tint = MadderClay, modifier = Modifier.size(17.dp))
+                                    },
+                                    modifier = Modifier.testTag("provider_cancel_job_btn"),
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onCancelJob()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
+            // Service Identity Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2047,7 +2030,7 @@ fun SimplifiedActiveJobCard(
                         )
                         Text(
                             text = "${if (language == AppLanguage.URDU) "کسٹمر:" else "Customer:"} ${job.customerName}",
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = ConciergeQuiet
                         )
@@ -2056,8 +2039,10 @@ fun SimplifiedActiveJobCard(
                 InitialsAvatar(name = job.customerName, isProvider = false, size = 38.dp)
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            val activeStepIdx = when (job.status.uppercase()) {
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Compact Labeled State Timeline
+            val activeStepIdx = when (statusUpper) {
                 "ACCEPTED" -> 1
                 "ON_THE_WAY" -> 2
                 "ARRIVED" -> 3
@@ -2066,19 +2051,39 @@ fun SimplifiedActiveJobCard(
                 else -> 1
             }
             ConciergeHorizontalProgress(currentStep = activeStepIdx, totalSteps = 5)
+            Spacer(modifier = Modifier.height(6.dp))
+            val stepLabels = if (language == AppLanguage.URDU) {
+                listOf("قبول", "روانہ", "پہنچا", "کام", "مکمل")
+            } else {
+                listOf("Assigned", "En route", "Arrived", "Working", "Done")
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                stepLabels.forEachIndexed { idx, lbl ->
+                    val reached = (idx + 1) <= activeStepIdx
+                    Text(
+                        text = lbl,
+                        fontSize = 10.sp,
+                        fontWeight = if ((idx + 1) == activeStepIdx) FontWeight.Bold else FontWeight.Medium,
+                        color = if (reached) ConciergePine else ConciergeQuiet.copy(alpha = 0.65f)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Next Required Action & Lifecycle Timeline
-            val nextStepHint = when (job.status.uppercase()) {
+            // Next Required Action Callout
+            val nextStepHint = when (statusUpper) {
                 "ACCEPTED" -> if (language == AppLanguage.URDU) "گاہک کے مقام کی طرف روانہ ہوں" else "Depart toward the customer's address"
                 "ON_THE_WAY" -> if (language == AppLanguage.URDU) "پہنچنے پر اطلاع دیں" else "Mark arrived when at the property"
                 "ARRIVED" -> if (job.bookingType.equals("diagnostic", true) && job.quotedRepairPriceRs == null) {
-                    if (language == AppLanguage.URDU) "معائنہ کر کے مرمت کی قیمت بھیجیں یا کام شروع کریں" else "Inspect on-site and submit diagnostic repair quote"
+                    if (language == AppLanguage.URDU) "معائنہ کر کے مرمت کی قیمت بھیجیں" else "Inspect on-site and submit repair quote"
                 } else {
-                    if (language == AppLanguage.URDU) "معائنہ مکمل ہو تو کام شروع کریں" else "Begin repair work once ready"
+                    if (language == AppLanguage.URDU) "معائنہ مکمل ہو تو کام شروع کریں" else "Start work once ready on site"
                 }
-                "IN_PROGRESS" -> if (language == AppLanguage.URDU) "مکمل ہونے پر کسٹمر تصدیق کے لیے نشان زد کریں" else "Complete work and request customer confirmation"
+                "IN_PROGRESS" -> if (language == AppLanguage.URDU) "مکمل ہونے پر کسٹمر تصدیق کے لیے نشان زد کریں" else "Mark job completed to request confirmation"
                 else -> Strings.get("stage_awaiting_confirm", language)
             }
 
@@ -2086,213 +2091,143 @@ fun SimplifiedActiveJobCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(ForestContainer)
+                    .background(ConciergePineSoft)
                     .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Text(
                     text = Strings.get("provider_next_action", language).uppercase(),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ForestPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ConciergePine,
                     letterSpacing = 0.6.sp
                 )
                 Text(
                     text = nextStepHint,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PineInk
+                    fontWeight = FontWeight.SemiBold,
+                    color = ConciergeInk
                 )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Unlocked Customer Address Box
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(SageTintSurface)
-                    .border(1.dp, HairlineStone, RoundedCornerShape(14.dp))
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = null,
-                            tint = AppleSystemBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (language == AppLanguage.URDU) "سروس کا پتہ:" else "SERVICE ADDRESS",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AppleLabelSecondary,
-                            letterSpacing = 0.5.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        text = job.fullAddress.ifBlank { job.cityArea },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AppleLabelPrimary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Secondary Communication Actions (Glassy Surface buttons so Primary Trip CTA dominates)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                GlassButton(
-                    onClick = onStartCall,
-                    variant = GlassButtonVariant.SURFACE,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).testTag("provider_call_customer_btn")
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(17.dp), tint = AppleSystemGreen)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (language == AppLanguage.URDU) "صوتی کال" else "Voice Call", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppleLabelPrimary)
-                    }
-                }
-
-                GlassButton(
-                    onClick = onOpenChat,
-                    variant = GlassButtonVariant.SURFACE,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).testTag("provider_chat_customer_btn")
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Message, contentDescription = null, modifier = Modifier.size(17.dp), tint = AppleSystemBlue)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (language == AppLanguage.URDU) "چیٹ کریں" else "Job Chat", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppleLabelPrimary)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Quiet Tertiary Fallback Options (WhatsApp & Cellular Dial)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = {
-                        val phone = job.customerPhone.replace("+", "")
-                        val url = "https://api.whatsapp.com/send?phone=$phone"
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                        context.startActivity(intent)
-                    }
-                ) {
-                    Text("WhatsApp", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF14A874))
-                }
-
-                Box(modifier = Modifier.width(1.dp).height(14.dp).background(Color(0x220F172A)))
-
-                TextButton(
-                    onClick = {
-                        val phone = job.customerPhone
-                        val intent = android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:$phone"))
-                        context.startActivity(intent)
-                    }
-                ) {
-                    Text(if (language == AppLanguage.URDU) "سیلولر ڈائلر" else "Cellular Dial", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = TextSlateMuted)
-                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // ================================================================
-            // Single Primary Action: Contextual Trip Progression CTA
-            // ================================================================
-            when (job.status.uppercase()) {
+            // Unlocked Service Address Box
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = ConciergeTint,
+                border = androidx.compose.foundation.BorderStroke(1.dp, ConciergeHairline)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = ConciergePine,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (language == AppLanguage.URDU) "سروس کا پتہ" else "SERVICE ADDRESS",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ConciergeQuiet,
+                            letterSpacing = 0.5.sp
+                        )
+                    }
+                    Text(
+                        text = job.fullAddress.ifBlank { job.cityArea },
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ConciergeInk
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Unified Communication Bar (Voice Call · Job Chat · WhatsApp · Cellular Dial)
+            HomEaseCommunicationBar(
+                phoneNumber = job.customerPhone,
+                language = language,
+                onStartCall = onStartCall,
+                onOpenChat = onOpenChat
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Contextual Primary Progression CTA
+            when (statusUpper) {
                 "ACCEPTED" -> {
-                    GlassButton(
-                        onClick = onStartTrip,
-                        variant = GlassButtonVariant.PROMINENT,
-                        shape = RoundedCornerShape(15.dp),
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onStartTrip()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ConciergePine, contentColor = Color.White),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
                             .testTag("provider_on_the_way_btn")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Navigation,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (language == AppLanguage.URDU) "راستے میں ہیں (شروع کریں)" else "On the way",
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(19.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (language == AppLanguage.URDU) "راستے میں ہیں (شروع کریں)" else "Start Trip · On the way",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
                 "ON_THE_WAY" -> {
-                    GlassButton(
-                        onClick = onArrived,
-                        variant = GlassButtonVariant.PROMINENT,
-                        shape = RoundedCornerShape(15.dp),
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onArrived()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ConciergePine, contentColor = Color.White),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
                             .testTag("provider_arrived_btn")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (language == AppLanguage.URDU) "پتہ پر پہنچ گئے ہیں" else "Arrived",
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(19.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (language == AppLanguage.URDU) "پتہ پر پہنچ گئے ہیں" else "Mark Arrived on Site",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
                 "ARRIVED", "IN_PROGRESS" -> {
-                    val statusUpper = job.status.uppercase()
-                    // Diagnostic repair quote submission when on-site (editable until customer approves)
                     val isDiagnosticJob = job.bookingType.equals("diagnostic", ignoreCase = true) || job.quotedRepairPriceRs != null
                     if (isDiagnosticJob) {
                         val existingQuote = job.quotedRepairPriceRs
                         if (existingQuote != null && existingQuote > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (job.quoteApprovedAt != null) Color(0xFFECFDF5) else Color(0xFFFFFBEB))
-                                    .padding(12.dp)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (job.quoteApprovedAt != null) MossJadeContainer else CedarAmberContainer,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    (if (job.quoteApprovedAt != null) MossJade else CedarAmber).copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = if (job.quoteApprovedAt != null) {
                                         if (language == AppLanguage.URDU) "مرمت کی قیمت منظور: Rs $existingQuote" else "Repair Quote Approved: Rs $existingQuote"
                                     } else {
-                                        if (language == AppLanguage.URDU) "بھیجی گئی قیمت: Rs $existingQuote (کسٹمر کی منظوری کا انتظار)" else "Repair Quote Sent: Rs $existingQuote (Awaiting customer approval)"
+                                        if (language == AppLanguage.URDU) "بھیجی گئی قیمت: Rs $existingQuote (کسٹمر کی منظوری کا انتظار)" else "Repair Quote Sent: Rs $existingQuote (Awaiting approval)"
                                     },
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (job.quoteApprovedAt != null) Color(0xFF047857) else Color(0xFFB45309)
+                                    color = if (job.quoteApprovedAt != null) MossJade else CedarAmber,
+                                    modifier = Modifier.padding(12.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(10.dp))
@@ -2321,12 +2256,17 @@ fun SimplifiedActiveJobCard(
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("provider_quote_input"),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = ConciergePine,
+                                        unfocusedBorderColor = ConciergeHairline
+                                    )
                                 )
                                 Button(
                                     onClick = {
                                         val amount = repairQuoteInput.toIntOrNull()
                                         if (amount != null && amount > 0) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             onSubmitQuote(amount)
                                         }
                                     },
@@ -2335,13 +2275,13 @@ fun SimplifiedActiveJobCard(
                                     modifier = Modifier
                                         .height(52.dp)
                                         .testTag("provider_submit_quote_btn"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = AppleSystemIndigo)
+                                    colors = ButtonDefaults.buttonColors(containerColor = ConciergePine, contentColor = Color.White)
                                 ) {
                                     Text(
                                         text = if (existingQuote != null && existingQuote > 0) {
                                             if (language == AppLanguage.URDU) "اپ ڈیٹ" else "Update"
                                         } else {
-                                            if (language == AppLanguage.URDU) "بھیجیں" else "Send Quote"
+                                            if (language == AppLanguage.URDU) "بھیجیں" else "Send"
                                         },
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
@@ -2355,7 +2295,10 @@ fun SimplifiedActiveJobCard(
                     if (statusUpper == "ARRIVED") {
                         val canStartWork = !job.bookingType.equals("diagnostic", ignoreCase = true) || job.quoteApprovedAt != null
                         Button(
-                            onClick = onStartWork,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onStartWork()
+                            },
                             enabled = canStartWork,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2363,15 +2306,13 @@ fun SimplifiedActiveJobCard(
                                 .testTag("provider_start_work_btn"),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AppleSystemTeal,
-                                contentColor = Color.White
+                                containerColor = ConciergePine,
+                                contentColor = Color.White,
+                                disabledContainerColor = ConciergeTint,
+                                disabledContentColor = ConciergeQuiet
                             )
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Work,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.Work, contentDescription = null, modifier = Modifier.size(19.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = when {
@@ -2379,32 +2320,31 @@ fun SimplifiedActiveJobCard(
                                     language == AppLanguage.URDU -> "کام شروع کریں"
                                     else -> "Start Work"
                                 },
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     } else {
                         Button(
-                            onClick = onComplete,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onComplete()
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .height(52.dp)
                                 .testTag("provider_complete_job_btn"),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AppleSystemGreen,
+                                containerColor = MossJade,
                                 contentColor = Color.White
                             )
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = Strings.get("job_completed", language),
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -2412,48 +2352,25 @@ fun SimplifiedActiveJobCard(
                 }
 
                 else -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFF2F2F7))
-                            .padding(14.dp),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = CedarAmberContainer,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CedarAmber.copy(alpha = 0.24f))
                     ) {
-                        Text(
-                            text = if (language == AppLanguage.URDU) "کسٹمر کی تصدیق کا انتظار ہے..." else "Awaiting customer confirmation...",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = AppleLabelSecondary
-                        )
+                        Box(
+                            modifier = Modifier.padding(14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (language == AppLanguage.URDU) "کسٹمر کی تصدیق کا انتظار ہے..." else "Work submitted · awaiting customer confirmation",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CedarAmber
+                            )
+                        }
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // InDrive-style Cancel / Reject Assignment Button
-            TextButton(
-                onClick = onCancelJob,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .testTag("provider_cancel_job_btn"),
-                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF3B30))
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = Color(0xFFFF3B30)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (language == AppLanguage.URDU) "کام منسوخ کریں" else "Cancel Job",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = Color(0xFFFF3B30)
-                )
             }
         }
     }

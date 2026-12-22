@@ -85,58 +85,33 @@ fun ProviderCompleteConfirmationDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = StatusGreen,
-                    modifier = Modifier.size(26.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = Strings.get("mark_complete_title", language),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    color = TextSlate
-                )
-            }
-        },
-        text = {
-            Column {
-                Text(
-                    text = jobTitle,
-                    fontWeight = FontWeight.Bold,
-                    color = DeepIndigo,
-                    fontSize = 15.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = Strings.get("mark_complete_sub", language),
-                    fontSize = 14.sp,
-                    color = TextSlate,
-                    lineHeight = 20.sp
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
-                modifier = Modifier.testTag("confirm_complete_btn")
-            ) {
-                Text(Strings.get("confirm_completion_btn", language), fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(Strings.get("cancel_btn", language), color = TextSlateMuted)
-            }
+    HomEaseConfirmationDialog(
+        title = Strings.get("mark_complete_title", language),
+        message = Strings.get("mark_complete_sub", language),
+        language = language,
+        tone = HomEaseModalTone.Success,
+        icon = Icons.Default.CheckCircle,
+        confirmText = Strings.get("confirm_completion_btn", language),
+        dismissText = Strings.get("cancel_btn", language),
+        confirmTestTag = "confirm_complete_btn",
+        onConfirm = onConfirm,
+        onDismiss = onDismiss
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = com.example.ui.theme.ConciergeTint,
+            border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.ConciergeHairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = jobTitle,
+                fontWeight = FontWeight.Bold,
+                color = com.example.ui.theme.ConciergeInk,
+                fontSize = 14.5.sp,
+                modifier = Modifier.padding(12.dp)
+            )
         }
-    )
+    }
 }
 
 /**
@@ -427,147 +402,154 @@ fun ReportIssueDialog(
     var issueDescription by remember { mutableStateOf("") }
     var isSubmitted by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.ReportProblem,
-                    contentDescription = null,
-                    tint = SoftOrange,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = Strings.get("report_issue_title", language),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = TextSlate
-                )
-            }
-        },
-        text = {
-            if (isSubmitted) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+    HomEaseBottomSheet(
+        title = Strings.get("report_issue_title", language),
+        subtitle = "${if (language == AppLanguage.URDU) "کام:" else "Job:"} ${job.serviceTitle}",
+        language = language,
+        tone = HomEaseModalTone.Warning,
+        icon = Icons.Default.ReportProblem,
+        onDismiss = onDismiss
+    ) {
+        if (isSubmitted) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(com.example.ui.theme.MossJadeContainer),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = StatusGreen,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (language == AppLanguage.URDU) "مسئلہ کامیابی سے جمع ہو گیا" else "Issue Submitted Successfully",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = TextSlate
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (language == AppLanguage.URDU) "ہماری ہوم ایز سیفٹی ٹیم اس رپورٹ کا جائزہ لے کر 24 گھنٹوں کے اندر رابطہ کرے گی۔" else "Our HomEase Trust & Safety team will review this report and contact you within 24 hours.",
-                        fontSize = 13.sp,
-                        color = TextSlateMuted,
-                        lineHeight = 18.sp
+                        tint = com.example.ui.theme.MossJade,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
-            } else {
-                Column {
-                    Text(
-                        text = "${if (language == AppLanguage.URDU) "کام:" else "Job:"} ${job.serviceTitle}",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        color = DeepIndigo
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = Strings.get("issue_category", language),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextSlateMuted
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    ExposedDropdownMenuBox(
-                        expanded = expandedDropdown,
-                        onExpandedChange = { expandedDropdown = !expandedDropdown }
-                    ) {
-                        OutlinedTextField(
-                            value = selectedCategory,
-                            onValueChange = {},
-                            readOnly = true,
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDropdown) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(),
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        ExposedDropdownMenu(
-                            expanded = expandedDropdown,
-                            onDismissRequest = { expandedDropdown = false }
-                        ) {
-                            categories.forEach { cat ->
-                                DropdownMenuItem(
-                                    text = { Text(cat) },
-                                    onClick = {
-                                        selectedCategory = cat
-                                        expandedDropdown = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = Strings.get("details_label", language),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextSlateMuted
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    OutlinedTextField(
-                        value = issueDescription,
-                        onValueChange = { issueDescription = it },
-                        placeholder = { Text(if (language == AppLanguage.URDU) "براہ کرم مسئلے کی تفصیل بتائیں..." else "Please describe what went wrong...") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(100.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            if (isSubmitted) {
+                Text(
+                    text = if (language == AppLanguage.URDU) "مسئلہ کامیابی سے جمع ہو گیا" else "Issue Submitted Successfully",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = com.example.ui.theme.ConciergeInk
+                )
+                Text(
+                    text = if (language == AppLanguage.URDU) "ہماری ہوم ایز سیفٹی ٹیم اس رپورٹ کا جائزہ لے کر 24 گھنٹوں کے اندر رابطہ کرے گی۔" else "Our HomEase Trust & Safety team will review this report and contact you within 24 hours.",
+                    fontSize = 13.sp,
+                    color = com.example.ui.theme.ConciergeQuiet,
+                    lineHeight = 19.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Button(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.ConciergePine)
                 ) {
-                    Text(Strings.get("close_btn", language))
+                    Text(Strings.get("close_btn", language), fontWeight = FontWeight.Bold, color = Color.White)
                 }
-            } else {
+            }
+        } else {
+            Text(
+                text = Strings.get("issue_category", language),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = com.example.ui.theme.ConciergeInk
+            )
+
+            ExposedDropdownMenuBox(
+                expanded = expandedDropdown,
+                onExpandedChange = { expandedDropdown = !expandedDropdown }
+            ) {
+                OutlinedTextField(
+                    value = selectedCategory,
+                    onValueChange = {},
+                    readOnly = true,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDropdown) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = com.example.ui.theme.ConciergePine,
+                        unfocusedBorderColor = com.example.ui.theme.ConciergeHairline,
+                        focusedContainerColor = com.example.ui.theme.ConciergeCard,
+                        unfocusedContainerColor = com.example.ui.theme.ConciergeCard
+                    )
+                )
+                ExposedDropdownMenu(
+                    expanded = expandedDropdown,
+                    onDismissRequest = { expandedDropdown = false }
+                ) {
+                    categories.forEach { cat ->
+                        DropdownMenuItem(
+                            text = { Text(cat) },
+                            onClick = {
+                                selectedCategory = cat
+                                expandedDropdown = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = Strings.get("details_label", language),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = com.example.ui.theme.ConciergeInk
+            )
+
+            OutlinedTextField(
+                value = issueDescription,
+                onValueChange = { issueDescription = it },
+                placeholder = { Text(if (language == AppLanguage.URDU) "براہ کرم مسئلے کی تفصیل بتائیں..." else "Please describe what went wrong...") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = com.example.ui.theme.ConciergePine,
+                    unfocusedBorderColor = com.example.ui.theme.ConciergeHairline,
+                    focusedContainerColor = com.example.ui.theme.ConciergeCard,
+                    unfocusedContainerColor = com.example.ui.theme.ConciergeCard
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(0.42f).height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.ConciergeHairline)
+                ) {
+                    Text(Strings.get("cancel", language), color = com.example.ui.theme.ConciergeQuiet)
+                }
                 Button(
                     onClick = {
                         onSubmit(selectedCategory, issueDescription)
                         isSubmitted = true
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = SoftOrange)
+                    modifier = Modifier.weight(0.58f).height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = com.example.ui.theme.ConciergePine,
+                        contentColor = Color.White
+                    )
                 ) {
                     Text(Strings.get("submit_report", language), fontWeight = FontWeight.Bold)
                 }
             }
-        },
-        dismissButton = {
-            if (!isSubmitted) {
-                TextButton(onClick = onDismiss) {
-                    Text(Strings.get("cancel", language), color = TextSlateMuted)
-                }
-            }
         }
-    )
+    }
 }
 
 /**
@@ -817,10 +799,10 @@ fun JobDetailDialog(
                 Button(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.ConciergePine)
                 ) {
-                    Text(Strings.get("close_btn", language), fontWeight = FontWeight.Bold)
+                    Text(Strings.get("close_btn", language), fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }
@@ -836,63 +818,39 @@ fun HelpSupportDialog(
     language: AppLanguage = AppLanguage.ENGLISH,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp)),
-            color = Color.White
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(22.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = Strings.get("help_and_support", language),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Black,
-                        color = TextSlate
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSlateMuted)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
+    HomEaseBottomSheet(
+        title = Strings.get("help_and_support", language),
+        language = language,
+        tone = HomEaseModalTone.Primary,
+        onDismiss = onDismiss
+    ) {
                 // Direct Contact buttons
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDF4)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBBF7D0))
+                    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.ConciergePineSoft),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.ConciergePine.copy(alpha = 0.2f))
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = Strings.get("live_helpline", language),
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = Color(0xFF166534)
+                            color = com.example.ui.theme.ConciergePine
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (language == AppLanguage.URDU) "لاہور سپورٹ سنٹر پر 24 گھنٹے مفت رابطہ کریں۔" else "Call or message our Lahore support centre 24/7 for prompt resolution.",
+                            text = if (language == AppLanguage.URDU) "لاہور سپورٹ سنٹر پر 24 گھنٹے مفت رابطہ کریں۔" else "Call or message our support centre 24/7 for prompt resolution.",
                             fontSize = 12.sp,
-                            color = TextSlateMuted
+                            color = com.example.ui.theme.ConciergeQuiet
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = { /* Call intent stub */ },
                                 modifier = Modifier.weight(1f).height(44.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.ConciergePine)
                             ) {
                                 Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -901,8 +859,8 @@ fun HelpSupportDialog(
                             Button(
                                 onClick = { /* WhatsApp intent stub */ },
                                 modifier = Modifier.weight(1f).height(44.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366))
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.MossJade)
                             ) {
                                 Icon(Icons.Default.Message, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -955,13 +913,11 @@ fun HelpSupportDialog(
                 Button(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepIndigo)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.ConciergePine)
                 ) {
-                    Text(Strings.get("got_it", language), fontWeight = FontWeight.Bold)
+                    Text(Strings.get("got_it", language), fontWeight = FontWeight.Bold, color = Color.White)
                 }
-            }
-        }
     }
 }
 
