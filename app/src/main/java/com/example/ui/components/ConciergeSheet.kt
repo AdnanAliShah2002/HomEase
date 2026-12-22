@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Refresh
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -83,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,10 +132,14 @@ import com.example.ui.theme.MadderClayContainer
 import com.example.ui.theme.MossJade
 import com.example.ui.theme.MossJadeContainer
 import com.example.ui.theme.homEaseFontFor
+import com.example.util.GeoapifyPlace
+import com.example.util.GeoapifyService
+import com.example.util.LocationHelper
 import com.example.voice.VoiceCapabilities
 import com.example.voice.VoiceInteractionState
 import com.example.voice.VoiceLanguageMode
 import com.example.voice.VoiceLatencyMetrics
+import kotlinx.coroutines.launch
 import kotlin.math.sin
 
 @Composable
@@ -164,12 +171,17 @@ fun ConciergeSheet(
     liveBookings: List<ConciergeBookingSnapshot> = emptyList(),
     liveFallbackActive: Boolean = false,
     requiresAddressModal: Boolean = false,
+    addressModalMode: String = "missing",
+    isGeocodingPopupAddress: Boolean = false,
     savedAddresses: List<String> = emptyList(),
     defaultCityArea: String = "",
     defaultFullAddress: String = "",
+    defaultLat: Double? = null,
+    defaultLng: Double? = null,
     onRequestAddressModal: () -> Unit = {},
     onDismissAddressModal: () -> Unit = {},
-    onSavePopupAddress: (area: String, address: String) -> Unit = { _, _ -> },
+    onConfirmExistingAddress: () -> Unit = {},
+    onSavePopupAddress: (area: String, address: String, lat: Double?, lng: Double?, saveAsDefault: Boolean) -> Unit = { _, _, _, _, _ -> },
     onStartVoiceListening: (Boolean) -> Unit = {},
     onStopVoiceListening: () -> Unit = {},
     onVoiceLanguageSelected: (VoiceLanguageMode) -> Unit = {},
@@ -196,6 +208,16 @@ fun ConciergeSheet(
     var confirmMinimized by remember(pendingConfirmation?.id) { mutableStateOf(false) }
     var modalArea by remember(defaultCityArea, requiresAddressModal) { mutableStateOf(defaultCityArea.ifBlank { "Islamabad" }) }
     var modalAddress by remember(defaultFullAddress, requiresAddressModal) { mutableStateOf(defaultFullAddress) }
+    var modalLat by remember(defaultLat, requiresAddressModal) { mutableStateOf(defaultLat) }
+    var modalLng by remember(defaultLng, requiresAddressModal) { mutableStateOf(defaultLng) }
+    var modalSaveAsDefault by remember(requiresAddressModal) { mutableStateOf(false) }
+    var modalSearchQuery by remember(requiresAddressModal) { mutableStateOf("") }
+    var modalSuggestions by remember(requiresAddressModal) { mutableStateOf<List<GeoapifyPlace>>(emptyList()) }
+    var modalIsLocatingGps by remember(requiresAddressModal) { mutableStateOf(false) }
+    var modalEditingLocation by remember(requiresAddressModal, addressModalMode, defaultFullAddress) {
+        mutableStateOf(defaultFullAddress.isBlank() || addressModalMode == "missing")
+    }
+    val modalScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -844,13 +866,21 @@ fun ConciergeSheet(
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        text = copy("Confirm Service Address", "سروس کا پتہ درج کریں"),
+                                        text = if (modalEditingLocation) {
+                                            copy("Update Service Location", "سروس کا نیا پتہ منتخب کریں")
+                                        } else {
+                                            copy("Use Your Saved Location?", "کیا یہی محفوظ پتہ استعمال کریں؟")
+                                        },
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp,
                                         color = ConciergeInk
                                     )
                                     Text(
-                                        text = copy("Needed so nearby specialists can quote & arrive accurately", "تاکہ قریبی ماہر درست مقام پر پہنچ سکیں"),
+                                        text = if (modalEditingLocation) {
+                                            copy("Pin GPS or choose an area for this booking only", "اس درخواست کے لیے درست مقام اور جی پی ایس منتخب کریں")
+                                        } else {
+                                            copy("Confirm this location for your current service request", "اپنی موجودہ درخواست کے لیے اس پتے کی تصدیق کریں")
+                                        },
                                         fontSize = 12.sp,
                                         color = ConciergeQuiet
                                     )
@@ -860,60 +890,240 @@ fun ConciergeSheet(
                                 }
                             }
 
-                            if (savedAddresses.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            if (!modalEditingLocation && modalAddress.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ConciergeTint,
+                                    border = BorderStroke(1.dp, ConciergeEmerald.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    savedAddresses.take(2).forEach { addr ->
-                                        FilterChip(
-                                            selected = modalAddress.equals(addr, ignoreCase = true),
-                                            onClick = { modalAddress = addr },
-                                            label = { Text(addr, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.5.sp) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = ConciergeEmeraldSoft,
-                                                selectedLabelColor = ConciergeEmeraldDeep
-                                            )
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = if (modalLat != null && modalLng != null) {
+                                                copy("Pinned Location Ready", "پن شدہ مقام تیار ہے")
+                                            } else {
+                                                copy("Saved Address", "محفوظ پتہ")
+                                            },
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ConciergeEmeraldDeep
                                         )
+                                        Text(
+                                            text = modalAddress,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ConciergeInk
+                                        )
+                                        if (modalArea.isNotBlank()) {
+                                            Text(
+                                                text = modalArea,
+                                                fontSize = 12.5.sp,
+                                                color = ConciergeQuiet
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            OutlinedTextField(
-                                value = modalArea,
-                                onValueChange = { modalArea = it },
-                                label = { Text(copy("City / Area / Sector", "علاقہ / سیکٹر")) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                                Button(
+                                    onClick = onConfirmExistingAddress,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ConciergePine),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("concierge_use_saved_address_btn")
+                                ) {
+                                    Text(copy("Use This Location", "یہی مقام استعمال کریں"), fontWeight = FontWeight.Bold)
+                                }
 
-                            OutlinedTextField(
-                                value = modalAddress,
-                                onValueChange = { modalAddress = it },
-                                label = { Text(copy("House, Street & Landmark", "مکان نمبر، گلی اور قریبی نشان")) },
-                                maxLines = 2,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("concierge_modal_address_input")
-                            )
+                                OutlinedButton(
+                                    onClick = { modalEditingLocation = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .testTag("concierge_change_address_btn")
+                                ) {
+                                    Text(copy("Change Location", "مقام تبدیل کریں"), fontWeight = FontWeight.Bold, color = ConciergePine)
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = modalIsLocatingGps,
+                                        onClick = {
+                                            modalScope.launch {
+                                                modalIsLocatingGps = true
+                                                val loc = runCatching { LocationHelper.getCurrentLocation(context) }.getOrNull()
+                                                modalIsLocatingGps = false
+                                                if (loc != null) {
+                                                    modalLat = loc.latitude
+                                                    modalLng = loc.longitude
+                                                    if (loc.cityArea.isNotBlank()) modalArea = loc.cityArea
+                                                    if (loc.fullAddress.isNotBlank()) modalAddress = loc.fullAddress
+                                                }
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            if (modalIsLocatingGps) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(Icons.Default.MyLocation, null, modifier = Modifier.size(16.dp), tint = ConciergeEmeraldDeep)
+                                            }
+                                        },
+                                        label = { Text(copy("Use Current GPS", "موجودہ جی پی ایس"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                    )
+                                }
 
-                            Button(
-                                onClick = {
-                                    if (modalAddress.trim().length >= 4) {
-                                        onSavePopupAddress(modalArea.trim(), modalAddress.trim())
+                                OutlinedTextField(
+                                    value = modalSearchQuery,
+                                    onValueChange = { q ->
+                                        modalSearchQuery = q
+                                        modalScope.launch {
+                                            modalSuggestions = if (q.trim().length >= 3) {
+                                                GeoapifyService.searchAutocomplete(
+                                                    query = q,
+                                                    proximityLat = modalLat ?: 33.6844,
+                                                    proximityLng = modalLng ?: 73.0479,
+                                                    limit = 4
+                                                )
+                                            } else {
+                                                emptyList()
+                                            }
+                                        }
+                                    },
+                                    label = { Text(copy("Search sector, street or landmark...", "سیکٹر یا سڑک تلاش کریں...")) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                if (modalSuggestions.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                        modalSuggestions.take(3).forEach { place ->
+                                            Surface(
+                                                onClick = {
+                                                    modalAddress = place.formatted
+                                                    modalArea = if (place.suburb.isNotBlank()) {
+                                                        "${place.city.ifBlank { "Islamabad" }} - ${place.suburb}"
+                                                    } else {
+                                                        place.city.ifBlank { modalArea }
+                                                    }
+                                                    modalLat = place.lat
+                                                    modalLng = place.lng
+                                                    modalSuggestions = emptyList()
+                                                    modalSearchQuery = ""
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = ConciergeTint
+                                            ) {
+                                                Row(modifier = Modifier.fillMaxWidth().padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(Icons.Default.LocationOn, null, tint = ConciergeEmeraldDeep, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(place.displayTitle, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = ConciergeInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(place.displaySubtitle, fontSize = 11.sp, color = ConciergeQuiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                },
-                                enabled = modalAddress.trim().length >= 4,
-                                colors = ButtonDefaults.buttonColors(containerColor = ConciergePine),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("concierge_save_address_btn")
-                            ) {
-                                Text(copy("Save Address & Continue", "پتہ محفوظ کریں اور آگے بڑھیں"), fontWeight = FontWeight.Bold)
+                                }
+
+                                if (savedAddresses.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        savedAddresses.take(2).forEach { addr ->
+                                            FilterChip(
+                                                selected = modalAddress.equals(addr, ignoreCase = true),
+                                                onClick = {
+                                                    modalAddress = addr
+                                                    modalLat = null
+                                                    modalLng = null
+                                                },
+                                                label = { Text(addr, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.5.sp) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = ConciergeEmeraldSoft,
+                                                    selectedLabelColor = ConciergeEmeraldDeep
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = modalArea,
+                                    onValueChange = { modalArea = it },
+                                    label = { Text(copy("City / Area / Sector", "علاقہ / سیکٹر")) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = modalAddress,
+                                    onValueChange = { next ->
+                                        modalAddress = next
+                                        if (!next.trim().equals(defaultFullAddress.trim(), ignoreCase = true)) {
+                                            modalLat = null
+                                            modalLng = null
+                                        }
+                                    },
+                                    label = { Text(copy("House, Street & Landmark", "مکان نمبر، گلی اور قریبی نشان")) },
+                                    maxLines = 2,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("concierge_modal_address_input")
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { modalSaveAsDefault = !modalSaveAsDefault },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = modalSaveAsDefault,
+                                        onCheckedChange = { modalSaveAsDefault = it }
+                                    )
+                                    Text(
+                                        text = copy("Also save as my default home address", "اسے میرا مستقل گھریلو پتہ بھی بنائیں"),
+                                        fontSize = 12.5.sp,
+                                        color = ConciergeInk
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        if (modalAddress.trim().length >= 4) {
+                                            onSavePopupAddress(
+                                                modalArea.trim(),
+                                                modalAddress.trim(),
+                                                modalLat,
+                                                modalLng,
+                                                modalSaveAsDefault
+                                            )
+                                        }
+                                    },
+                                    enabled = modalAddress.trim().length >= 4 && !isGeocodingPopupAddress,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ConciergePine),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("concierge_save_address_btn")
+                                ) {
+                                    if (isGeocodingPopupAddress) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                    } else {
+                                        Text(copy("Confirm Location for Request", "اس درخواست کے لیے مقام کی تصدیق کریں"), fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }

@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,17 +39,21 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -79,6 +86,7 @@ import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -103,10 +111,19 @@ import com.example.data.db.UserEntity
 import com.example.data.localization.AppLanguage
 import com.example.data.localization.Strings
 import com.example.data.model.ServiceCatalog
+import com.example.data.remote.ConciergeMessage
+import com.example.data.remote.ProviderOnboardingDraft
 import com.example.ui.components.AutoLocationFetcher
 import com.example.ui.components.LocationPickerInput
 import com.example.ui.components.HomeaseLogoMark
 import com.example.ui.components.PrimaryCtaButton
+import com.example.ui.theme.ConciergeEmerald
+import com.example.ui.theme.ConciergeEmeraldSoft
+import com.example.ui.theme.ConciergePine
+import com.example.ui.theme.ConciergePineDark
+import com.example.voice.VoiceInteractionState
+import org.json.JSONArray
+import org.json.JSONObject
 import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.BorderStroke
 import com.example.ui.theme.DeepIndigo
@@ -130,6 +147,22 @@ fun ProviderRegistrationScreen(
     existingApplication: UserEntity? = null,
     rejectionReason: String? = null,
     isResubmission: Boolean = false,
+    voiceConnected: Boolean = false,
+    voiceState: VoiceInteractionState = VoiceInteractionState.IDLE,
+    voiceMuted: Boolean = false,
+    voiceUserTranscript: String = "",
+    voiceAssistantTranscript: String = "",
+    voiceError: String? = null,
+    onboardingDraft: ProviderOnboardingDraft? = null,
+    onboardingTurns: List<ConciergeMessage> = emptyList(),
+    requestedDocumentTarget: String? = null,
+    requestedLocationPin: Boolean = false,
+    onStartVoiceOnboarding: (JSONObject) -> Unit = {},
+    onStopVoiceOnboarding: () -> Unit = {},
+    onToggleVoiceMute: () -> Unit = {},
+    onSendVoiceTextTurn: (String) -> Unit = {},
+    onSyncOnboardingDraft: (ProviderOnboardingDraft, JSONObject) -> Unit = { _, _ -> },
+    onClearVoiceTriggers: () -> Unit = {},
     onSubmit: (UserEntity, () -> Unit) -> Unit = { _, _ -> },
     onGoToDashboard: () -> Unit = {},
     onClearError: () -> Unit = {}
@@ -210,18 +243,161 @@ fun ProviderRegistrationScreen(
     // Photo selection target & bottom sheet state
     var pendingPhotoTarget by remember { mutableStateOf<PhotoUploadTarget?>(null) }
     var tempCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var isVoiceOnboardingMode by remember { mutableStateOf(true) }
+    var voiceQuickReply by remember { mutableStateOf("") }
+
+    fun buildSeedAndPatch(focus: String = when (currentStep) {
+        2 -> "skills"
+        3 -> "payout"
+        4 -> "payout"
+        else -> "identity"
+    }): Pair<ProviderOnboardingDraft, JSONObject> {
+        val expNum = experienceYears.filter { it.isDigit() }.toIntOrNull()
+        val catsList = selectedCategories.toList()
+        val obj = ProviderOnboardingDraft(
+            fullName = fullName.trim().ifBlank { null },
+            cnicNumber = cnicNumber.trim().ifBlank { null },
+            dateOfBirth = dateOfBirth.trim().ifBlank { null },
+            cityArea = cityArea.trim().ifBlank { null },
+            homeAddress = homeAddress.trim().ifBlank { null },
+            lat = providerLat,
+            lng = providerLng,
+            serviceCategories = catsList,
+            yearsOfExperience = expNum,
+            serviceRadiusKm = radiusKm.toInt().coerceIn(2, 40),
+            businessName = shopName.trim().ifBlank { null },
+            bio = bio.trim().ifBlank { null },
+            referenceName = referenceName.trim().ifBlank { null },
+            referencePhone = referencePhone.trim().ifBlank { null },
+            payoutMethod = payoutMethod,
+            payoutAccountNumber = if (payoutMethod == "Cash") "" else payoutAccountNumber.trim(),
+            focusedCard = focus,
+            hasProfilePhoto = !profilePhotoUri.isNullOrBlank(),
+            hasCnicFront = !cnicFrontUri.isNullOrBlank(),
+            hasCnicBack = !cnicBackUri.isNullOrBlank(),
+            hasBusinessPhoto = !businessPhotoUri.isNullOrBlank()
+        )
+        val json = JSONObject().apply {
+            obj.fullName?.let { put("full_name", it) }
+            if (isValidPakistaniCnic(cnicNumber)) put("cnic_number", cnicNumber.trim())
+            if (isAdultDateOfBirth(dateOfBirth)) put("date_of_birth", dateOfBirth.trim())
+            obj.cityArea?.let { put("city_area", it) }
+            obj.homeAddress?.let { put("home_address", it) }
+            if (providerLat != null && providerLng != null) {
+                put("lat", providerLat)
+                put("lng", providerLng)
+            }
+            if (catsList.isNotEmpty()) put("service_categories", JSONArray(catsList))
+            if (expNum != null) put("years_of_experience", expNum)
+            put("service_radius_km", radiusKm.toInt().coerceIn(2, 40))
+            put("payout_method", payoutMethod)
+            put("payout_account_number", obj.payoutAccountNumber.orEmpty())
+            put("has_profile_photo", obj.hasProfilePhoto)
+            put("has_cnic_front", obj.hasCnicFront)
+            put("has_cnic_back", obj.hasCnicBack)
+            put("has_business_photo", obj.hasBusinessPhoto)
+            put("focused_card", focus)
+        }
+        return obj to json
+    }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val (_, json) = buildSeedAndPatch()
+            onStartVoiceOnboarding(json)
+        }
+    }
+
+    fun triggerVoiceMic() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val (_, json) = buildSeedAndPatch()
+            onStartVoiceOnboarding(json)
+        } else {
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Apply incoming Gemini Live voice onboarding draft updates straight into the contextual cards
+    LaunchedEffect(onboardingDraft) {
+        val d = onboardingDraft ?: return@LaunchedEffect
+        d.fullName?.takeIf { it.isNotBlank() }?.let { fullName = it }
+        d.cnicNumber?.takeIf { it.isNotBlank() }?.let { cnicNumber = formatPakistaniCnic(it) }
+        d.dateOfBirth?.takeIf { it.isNotBlank() }?.let { dateOfBirth = it }
+        d.cityArea?.takeIf { it.isNotBlank() }?.let { cityArea = it }
+        d.homeAddress?.takeIf { it.isNotBlank() }?.let { nextAddr ->
+            if (!nextAddr.equals(homeAddress, ignoreCase = true)) {
+                providerLat = d.lat
+                providerLng = d.lng
+            }
+            homeAddress = nextAddr
+        }
+        if (d.serviceCategories.isNotEmpty()) {
+            selectedCategories.clear()
+            selectedCategories.addAll(d.serviceCategories)
+        }
+        d.yearsOfExperience?.let { experienceYears = it.toString() }
+        d.serviceRadiusKm?.let { radiusKm = it.coerceIn(2, 40).toFloat() }
+        d.businessName?.takeIf { it.isNotBlank() }?.let { shopName = it }
+        d.bio?.takeIf { it.isNotBlank() }?.let { bio = it }
+        d.referenceName?.takeIf { it.isNotBlank() }?.let { referenceName = it }
+        d.referencePhone?.takeIf { it.isNotBlank() }?.let { referencePhone = it }
+        d.payoutMethod?.takeIf { it.isNotBlank() }?.let { payoutMethod = it }
+        d.payoutAccountNumber?.let { payoutAccountNumber = it }
+
+        when (d.focusedCard) {
+            "identity", "location", "documents" -> currentStep = 1
+            "skills" -> currentStep = 2
+            "payout", "review" -> currentStep = 4
+        }
+    }
+
+    LaunchedEffect(requestedDocumentTarget) {
+        val raw = requestedDocumentTarget ?: return@LaunchedEffect
+        currentStep = 1
+        pendingPhotoTarget = when (raw) {
+            "profile_photo" -> PhotoUploadTarget.PROFILE
+            "cnic_front" -> PhotoUploadTarget.CNIC_FRONT
+            "cnic_back" -> PhotoUploadTarget.CNIC_BACK
+            "business_photo" -> PhotoUploadTarget.BUSINESS
+            else -> null
+        }
+        onClearVoiceTriggers()
+    }
+
+    LaunchedEffect(requestedLocationPin) {
+        if (requestedLocationPin) {
+            currentStep = 1
+            onClearVoiceTriggers()
+        }
+    }
+
+    LaunchedEffect(profilePhotoUri, cnicFrontUri, cnicBackUri, businessPhotoUri) {
+        val (draftObj, patchJson) = buildSeedAndPatch()
+        onSyncOnboardingDraft(draftObj, patchJson)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onStopVoiceOnboarding() }
+    }
 
     // Camera launcher
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         if (success && tempCameraUri != null) {
-            when (pendingPhotoTarget) {
-                PhotoUploadTarget.PROFILE -> profilePhotoUri = tempCameraUri.toString()
-                PhotoUploadTarget.CNIC_FRONT -> cnicFrontUri = tempCameraUri.toString()
-                PhotoUploadTarget.CNIC_BACK -> cnicBackUri = tempCameraUri.toString()
-                PhotoUploadTarget.BUSINESS -> businessPhotoUri = tempCameraUri.toString()
-                null -> {}
+            val capturedName = when (pendingPhotoTarget) {
+                PhotoUploadTarget.PROFILE -> { profilePhotoUri = tempCameraUri.toString(); "Profile Photo" }
+                PhotoUploadTarget.CNIC_FRONT -> { cnicFrontUri = tempCameraUri.toString(); "CNIC Front Photo" }
+                PhotoUploadTarget.CNIC_BACK -> { cnicBackUri = tempCameraUri.toString(); "CNIC Back Photo" }
+                PhotoUploadTarget.BUSINESS -> { businessPhotoUri = tempCameraUri.toString(); "Workshop Photo" }
+                null -> null
+            }
+            if (capturedName != null && voiceConnected) {
+                onSendVoiceTextTurn("Uploaded $capturedName.")
             }
         }
         pendingPhotoTarget = null
@@ -246,6 +422,7 @@ fun ProviderRegistrationScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             profilePhotoUri = uri.toString()
+            if (voiceConnected) onSendVoiceTextTurn("Uploaded Profile Photo.")
         }
         pendingPhotoTarget = null
     }
@@ -255,6 +432,7 @@ fun ProviderRegistrationScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             cnicFrontUri = uri.toString()
+            if (voiceConnected) onSendVoiceTextTurn("Uploaded CNIC Front Photo.")
         }
         pendingPhotoTarget = null
     }
@@ -264,6 +442,7 @@ fun ProviderRegistrationScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             cnicBackUri = uri.toString()
+            if (voiceConnected) onSendVoiceTextTurn("Uploaded CNIC Back Photo.")
         }
         pendingPhotoTarget = null
     }
@@ -554,6 +733,106 @@ fun ProviderRegistrationScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = DeepIndigo
                                 )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Gemini Live Voice Onboarding Stage (English & Urdu)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ConciergePineDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("provider_onboarding_voice_stage")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        onClick = {
+                                            if (voiceConnected) onStopVoiceOnboarding() else triggerVoiceMic()
+                                        },
+                                        shape = CircleShape,
+                                        color = if (voiceConnected) ConciergeEmerald else ConciergePine,
+                                        modifier = Modifier.size(44.dp).testTag("provider_onboarding_voice_orb")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (voiceConnected) Icons.Default.GraphicEq else Icons.Default.Mic,
+                                                contentDescription = "Voice Onboarding",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        val headline = when {
+                                            voiceConnected && voiceState == VoiceInteractionState.SPEAKING ->
+                                                if (language == AppLanguage.URDU) "رہنما بول رہا ہے…" else "HomEase Guide is speaking…"
+                                            voiceConnected ->
+                                                if (language == AppLanguage.URDU) "اردو / انگریزی میں بولیں…" else "Listening in Urdu & English…"
+                                            else ->
+                                                if (language == AppLanguage.URDU) "بول کر رجسٹریشن مکمل کریں" else "Tap mic to onboard by voice (Urdu / EN)"
+                                        }
+                                        Text(headline, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        val caption = voiceAssistantTranscript.ifBlank {
+                                            voiceUserTranscript.ifBlank {
+                                                onboardingTurns.lastOrNull()?.content
+                                                    ?: if (language == AppLanguage.URDU) "اپنا نام، شناختی کارڈ نمبر، مہارت اور علاقہ بتائیں۔"
+                                                    else "Tell me your name, CNIC, trade skills & area — contextual cards below update live."
+                                            }
+                                        }
+                                        Text(caption, color = ConciergeEmeraldSoft, fontSize = 11.5.sp, maxLines = 2)
+                                    }
+                                    if (voiceConnected) {
+                                        IconButton(onClick = onToggleVoiceMute) {
+                                            Icon(
+                                                if (voiceMuted) Icons.Default.MicOff else Icons.Default.VolumeUp,
+                                                contentDescription = "Mute",
+                                                tint = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                                if (voiceError != null) {
+                                    Text(voiceError, color = Color(0xFFFDE68A), fontSize = 11.sp)
+                                }
+                                if (voiceConnected) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = voiceQuickReply,
+                                            onValueChange = { voiceQuickReply = it },
+                                            placeholder = {
+                                                Text(
+                                                    if (language == AppLanguage.URDU) "جواب لکھیں…" else "Or type to voice guide…",
+                                                    color = Color.White.copy(alpha = 0.6f),
+                                                    fontSize = 12.sp
+                                                )
+                                            },
+                                            singleLine = true,
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedTextColor = Color.White,
+                                                unfocusedTextColor = Color.White,
+                                                focusedBorderColor = ConciergeEmerald,
+                                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                val clean = voiceQuickReply.trim()
+                                                if (clean.isNotEmpty()) {
+                                                    onSendVoiceTextTurn(clean)
+                                                    voiceQuickReply = ""
+                                                }
+                                            }
+                                        ) {
+                                            Text("Send", color = ConciergeEmeraldSoft, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
                             }
                         }
 

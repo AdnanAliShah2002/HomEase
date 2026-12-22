@@ -155,6 +155,12 @@ class MainActivity : ComponentActivity() {
             val conciergeLiveOffers by viewModel.conciergeLiveOffers.collectAsStateWithLifecycle()
             val conciergeLiveBookings by viewModel.conciergeLiveBookings.collectAsStateWithLifecycle()
             val conciergeRequiresAddressModal by viewModel.conciergeRequiresAddressModal.collectAsStateWithLifecycle()
+            val conciergeAddressModalMode by viewModel.conciergeAddressModalMode.collectAsStateWithLifecycle()
+            val isGeocodingPopupAddress by viewModel.isGeocodingPopupAddress.collectAsStateWithLifecycle()
+            val providerOnboardingDraft by viewModel.providerOnboardingDraft.collectAsStateWithLifecycle()
+            val providerOnboardingTurns by viewModel.providerOnboardingTurns.collectAsStateWithLifecycle()
+            val providerOnboardingRequestedDocTarget by viewModel.providerOnboardingRequestedDocTarget.collectAsStateWithLifecycle()
+            val providerOnboardingRequestedLocationPin by viewModel.providerOnboardingRequestedLocationPin.collectAsStateWithLifecycle()
             val isProviderCopilotOpen by viewModel.isProviderCopilotOpen.collectAsStateWithLifecycle()
             val providerCopilotMessages by viewModel.providerCopilotMessages.collectAsStateWithLifecycle()
             val providerCopilotPendingConfirmation by viewModel.providerCopilotPendingConfirmation.collectAsStateWithLifecycle()
@@ -276,6 +282,22 @@ class MainActivity : ComponentActivity() {
                                 existingApplication = if (isProviderResubmission) currentUser else null,
                                 rejectionReason = providerRejectionReason,
                                 isResubmission = isProviderResubmission,
+                                voiceConnected = geminiLiveConnected,
+                                voiceState = geminiLiveState,
+                                voiceMuted = geminiLiveMuted,
+                                voiceUserTranscript = geminiLiveUserTranscript,
+                                voiceAssistantTranscript = geminiLiveAssistantTranscript,
+                                voiceError = geminiLiveError,
+                                onboardingDraft = providerOnboardingDraft,
+                                onboardingTurns = providerOnboardingTurns,
+                                requestedDocumentTarget = providerOnboardingRequestedDocTarget,
+                                requestedLocationPin = providerOnboardingRequestedLocationPin,
+                                onStartVoiceOnboarding = { seed -> viewModel.startProviderOnboardingVoiceSession(seed) },
+                                onStopVoiceOnboarding = { viewModel.stopProviderOnboardingVoice() },
+                                onToggleVoiceMute = { viewModel.toggleProviderOnboardingVoiceMute() },
+                                onSendVoiceTextTurn = { txt -> viewModel.sendProviderOnboardingTextTurn(txt) },
+                                onSyncOnboardingDraft = { draftObj, patchJson -> viewModel.syncProviderOnboardingDraftState(draftObj, patchJson) },
+                                onClearVoiceTriggers = { viewModel.clearProviderOnboardingTriggers() },
                                 onSubmit = { user, onSuccess ->
                                     viewModel.completeProviderRegistration(user, onSuccess)
                                 },
@@ -572,12 +594,17 @@ class MainActivity : ComponentActivity() {
                             liveBookings = conciergeLiveBookings,
                             liveFallbackActive = geminiLiveFallbackActive,
                             requiresAddressModal = conciergeRequiresAddressModal,
+                            addressModalMode = conciergeAddressModalMode,
+                            isGeocodingPopupAddress = isGeocodingPopupAddress,
                             savedAddresses = currentUser?.savedAddressesCsv?.split("|")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty(),
                             defaultCityArea = conciergeDraft?.cityArea ?: currentUser?.cityArea.orEmpty(),
-                            defaultFullAddress = conciergeDraft?.fullAddress ?: currentUser?.homeAddress.orEmpty(),
+                            defaultFullAddress = conciergeDraft?.fullAddress ?: currentUser?.savedAddressesCsv?.split("|")?.firstOrNull { it.isNotBlank() } ?: currentUser?.homeAddress.orEmpty(),
+                            defaultLat = conciergeDraft?.lat ?: currentUser?.lat,
+                            defaultLng = conciergeDraft?.lng ?: currentUser?.lng,
                             onRequestAddressModal = { viewModel.openConciergeAddressModal() },
                             onDismissAddressModal = { viewModel.dismissConciergeAddressModal() },
-                            onSavePopupAddress = { area, addr -> viewModel.saveConciergePopupAddress(area, addr) },
+                            onConfirmExistingAddress = { viewModel.confirmCurrentConciergeLocation() },
+                            onSavePopupAddress = { area, addr, lat, lng, saveDef -> viewModel.saveConciergePopupAddress(area, addr, lat, lng, saveDef) },
                             onStartVoiceListening = { autoSend -> viewModel.onStartVoiceListening(autoSend) },
                             onStopVoiceListening = { viewModel.onStopVoiceListening() },
                             onVoiceLanguageSelected = { mode -> viewModel.onVoiceLanguageSelected(mode) },

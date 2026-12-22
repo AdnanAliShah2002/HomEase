@@ -10,9 +10,14 @@ import com.example.data.localization.AppLanguage
 import com.example.data.remote.ConciergeConfirmationCard
 import com.example.data.remote.ConciergeDraftPlan
 import com.example.data.remote.ConciergeMessage
+import com.example.data.remote.ConciergeRemoteService
+import com.example.data.remote.ProviderOnboardingDraft
 import com.example.ui.components.ConciergeSheet
 import com.example.ui.theme.HomEaseTheme
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,5 +72,37 @@ class Phase2IntelligenceTests {
         composeRule.onNodeWithText("Rs 2000").assertIsDisplayed()
         composeRule.onNodeWithTag("concierge_confirm_action_btn").performClick()
         assertFalse(confirmedCalled)
+    }
+
+    @Test
+    fun `phase 9 draft parses addressConfirmed flag and provider onboarding draft`() {
+        val svc = ConciergeRemoteService()
+        val parsed = svc.parseDraft(
+            JSONObject().apply {
+                put("category_id", "ac_repair")
+                put("full_address", "House 9, Banigala Road")
+                put("city_area", "Islamabad - Banigala")
+                put("lat", 33.7115)
+                put("lng", 73.1510)
+                put("address_confirmed", true)
+            }
+        )
+        assertTrue(parsed.addressConfirmed)
+        assertEquals(33.7115, parsed.lat ?: 0.0, 0.0001)
+
+        val prov = ProviderOnboardingDraft(
+            fullName = "Bilal Tariq",
+            cnicNumber = "61101-1234567-1",
+            serviceCategories = listOf("electrical", "ac_repair"),
+            yearsOfExperience = 6,
+            serviceRadiusKm = 15,
+            focusedCard = "documents",
+            hasProfilePhoto = true,
+            hasCnicFront = true,
+            hasCnicBack = false
+        )
+        assertEquals("documents", prov.focusedCard)
+        assertTrue(prov.hasProfilePhoto)
+        assertFalse(prov.hasCnicBack)
     }
 }

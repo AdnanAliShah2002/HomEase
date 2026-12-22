@@ -565,6 +565,7 @@ class ConciergeRemoteService(
             fullAddress = obj.optClean("full_address"),
             lat = if (obj.has("lat") && !obj.isNull("lat")) obj.optDouble("lat") else null,
             lng = if (obj.has("lng") && !obj.isNull("lng")) obj.optDouble("lng") else null,
+            addressConfirmed = obj.optBoolean("address_confirmed", false),
             hazardCategory = obj.optClean("hazard_category"),
             safetyNotice = obj.optClean("safety_notice"),
             isSafetySensitive = obj.optBoolean("is_safety_sensitive", false),

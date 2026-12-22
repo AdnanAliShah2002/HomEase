@@ -28,6 +28,7 @@ import com.example.data.remote.ConciergeOfferSnapshot
 import com.example.data.remote.ConciergeRemoteService
 import com.example.data.remote.DispatchProgressSnapshot
 import com.example.data.remote.ProviderDashboardSummary
+import com.example.data.remote.ProviderOnboardingDraft
 import com.example.data.remote.ProviderRankedOpportunity
 import com.example.data.remote.SmartBookingPolicyConfig
 import com.example.data.remote.SmartBookingPolicySnapshot
@@ -53,6 +54,7 @@ import com.example.data.theme.LocalThemeStore
 import com.example.service.AgoraVoiceManager
 import com.example.service.CallState
 import com.example.service.ProviderLocationService
+import com.example.util.GeoapifyService
 import com.example.util.LocationHelper
 import com.example.util.SessionManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -280,11 +282,16 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                     conciergePrefs.edit().putString("conv_id", cid).apply()
                 }
                 if (update.draft != null) _conciergeDraft.value = update.draft
-                _conciergePendingConfirmation.value = update.pendingConfirmation
+                if (update.staleConfirmationsInvalidated) {
+                    _conciergePendingConfirmation.value = null
+                } else {
+                    _conciergePendingConfirmation.value = update.pendingConfirmation
+                }
                 if (update.requiresAddressModal) {
+                    _conciergeAddressModalMode.value = update.addressModalMode ?: if (hasSavedOrDraftAddress()) "confirm_saved" else "missing"
                     _conciergeRequiresAddressModal.value = true
                 }
-                if (update.pendingConfirmation != null) {
+                if (update.pendingConfirmation != null && !update.staleConfirmationsInvalidated) {
                     _conciergeRequiresAddressModal.value = false
                 }
                 update.offers?.let { _conciergeLiveOffers.value = it }
@@ -294,24 +301,63 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 update.smartBookingEnabled?.let { _smartBookingEnabled.value = it }
             },
             onTurnCommitted = { userTxt, assistantTxt ->
-                val additions = buildList {
-                    if (userTxt.isNotBlank()) {
-                        add(ConciergeMessage(id = "live_u_${UUID.randomUUID()}", role = "user", content = userTxt))
+                if (_currentDestination.value == AppNavDestination.PROVIDER_REGISTRATION) {
+                    val additions = buildList {
+                        if (userTxt.isNotBlank()) add(ConciergeMessage(id = "p_live_u_${UUID.randomUUID()}", role = "user", content = userTxt))
+                        if (assistantTxt.isNotBlank()) add(ConciergeMessage(id = "p_live_a_${UUID.randomUUID()}", role = "assistant", content = assistantTxt))
                     }
-                    if (assistantTxt.isNotBlank()) {
-                        add(ConciergeMessage(id = "live_a_${UUID.randomUUID()}", role = "assistant", content = assistantTxt))
+                    if (additions.isNotEmpty()) {
+                        _providerOnboardingTurns.value = _providerOnboardingTurns.value + additions
                     }
-                }
-                if (additions.isNotEmpty()) {
-                    _conciergeMessages.value = _conciergeMessages.value + additions
+                } else {
+                    val additions = buildList {
+                        if (userTxt.isNotBlank()) {
+                            add(ConciergeMessage(id = "live_u_${UUID.randomUUID()}", role = "user", content = userTxt))
+                        }
+                        if (assistantTxt.isNotBlank()) {
+                            add(ConciergeMessage(id = "live_a_${UUID.randomUUID()}", role = "assistant", content = assistantTxt))
+                        }
+                    }
+                    if (additions.isNotEmpty()) {
+                        _conciergeMessages.value = _conciergeMessages.value + additions
+                    }
                 }
             },
             onFallbackRequested = { reason ->
                 _conciergeError.value = reason
                 voiceController.setSessionActive(_isConciergeOpen.value, _language.value)
             }
-        )
+        ).apply {
+            onProviderOnboardingUpdated = { update ->
+                update.conversationId?.takeIf { it.isNotBlank() }?.let { _providerOnboardingConversationId.value = it }
+                update.draft?.let { _providerOnboardingDraft.value = it }
+                update.requestedDocumentTarget?.takeIf { it.isNotBlank() }?.let { _providerOnboardingRequestedDocTarget.value = it }
+                if (update.requestLocationPin) _providerOnboardingRequestedLocationPin.value = true
+            }
+            onboardingStateProvider = {
+                val d = _providerOnboardingDraft.value
+                JSONObject().apply {
+                    put("has_profile_photo", d?.hasProfilePhoto == true)
+                    put("has_cnic_front", d?.hasCnicFront == true)
+                    put("has_cnic_back", d?.hasCnicBack == true)
+                    put("has_business_photo", d?.hasBusinessPhoto == true)
+                }
+            }
+        }
     }
+
+    private val _providerOnboardingConversationId = MutableStateFlow<String?>(null)
+    private val _providerOnboardingDraft = MutableStateFlow<ProviderOnboardingDraft?>(null)
+    val providerOnboardingDraft: StateFlow<ProviderOnboardingDraft?> = _providerOnboardingDraft.asStateFlow()
+
+    private val _providerOnboardingTurns = MutableStateFlow<List<ConciergeMessage>>(emptyList())
+    val providerOnboardingTurns: StateFlow<List<ConciergeMessage>> = _providerOnboardingTurns.asStateFlow()
+
+    private val _providerOnboardingRequestedDocTarget = MutableStateFlow<String?>(null)
+    val providerOnboardingRequestedDocTarget: StateFlow<String?> = _providerOnboardingRequestedDocTarget.asStateFlow()
+
+    private val _providerOnboardingRequestedLocationPin = MutableStateFlow(false)
+    val providerOnboardingRequestedLocationPin: StateFlow<Boolean> = _providerOnboardingRequestedLocationPin.asStateFlow()
 
     private val _conciergeLiveOffers = MutableStateFlow<List<ConciergeOfferSnapshot>>(emptyList())
     val conciergeLiveOffers: StateFlow<List<ConciergeOfferSnapshot>> = _conciergeLiveOffers.asStateFlow()
@@ -321,6 +367,17 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
     private val _conciergeRequiresAddressModal = MutableStateFlow(false)
     val conciergeRequiresAddressModal: StateFlow<Boolean> = _conciergeRequiresAddressModal.asStateFlow()
+
+    private val _conciergeAddressModalMode = MutableStateFlow("missing")
+    val conciergeAddressModalMode: StateFlow<String> = _conciergeAddressModalMode.asStateFlow()
+
+    private val _isGeocodingPopupAddress = MutableStateFlow(false)
+    val isGeocodingPopupAddress: StateFlow<Boolean> = _isGeocodingPopupAddress.asStateFlow()
+
+    private fun hasSavedOrDraftAddress(): Boolean {
+        val draftAddr = _conciergeDraft.value?.fullAddress?.trim().orEmpty()
+        return draftAddr.isNotBlank() || !bestCustomerAddress(_currentUser.value).isNullOrBlank()
+    }
 
     private fun bestCustomerAddress(user: UserEntity?): String? {
         if (user == null) return null
@@ -1438,6 +1495,49 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _currentDestination.value = AppNavDestination.PROVIDER_REGISTRATION
     }
 
+    fun startProviderOnboardingVoiceSession(seedDraft: JSONObject) {
+        if (!supabaseClient.isAuthenticated()) return
+        voiceController.stopAll()
+        viewModelScope.launch {
+            geminiLiveClient.startProviderOnboardingSession(
+                conversationId = _providerOnboardingConversationId.value,
+                seedDraft = seedDraft,
+                isResubmission = _isProviderResubmission.value,
+                rejectionReason = _providerRejectionReason.value,
+                language = _language.value.code,
+                accessTokenProvider = { getBearerTokenOrNull() }
+            )
+        }
+    }
+
+    fun syncProviderOnboardingDraftState(draftObj: ProviderOnboardingDraft, patchJson: JSONObject) {
+        _providerOnboardingDraft.value = draftObj
+        viewModelScope.launch {
+            geminiLiveClient.syncOnboardingState(
+                draft = patchJson,
+                archive = false,
+                accessTokenProvider = { getBearerTokenOrNull() }
+            )
+        }
+    }
+
+    fun sendProviderOnboardingTextTurn(text: String) {
+        geminiLiveClient.sendLiveTextTurn(text)
+    }
+
+    fun toggleProviderOnboardingVoiceMute() {
+        geminiLiveClient.toggleMute()
+    }
+
+    fun stopProviderOnboardingVoice() {
+        geminiLiveClient.stopSession()
+    }
+
+    fun clearProviderOnboardingTriggers() {
+        _providerOnboardingRequestedDocTarget.value = null
+        _providerOnboardingRequestedLocationPin.value = false
+    }
+
     fun completeProviderRegistration(user: UserEntity, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _providerRegistrationLoading.value = true
@@ -1452,6 +1552,15 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
 
             _providerRegistrationLoading.value = false
             if (result.isSuccess) {
+                geminiLiveClient.stopSession()
+                geminiLiveClient.syncOnboardingState(
+                    draft = JSONObject().put("focused_card", "review"),
+                    archive = true,
+                    accessTokenProvider = { getBearerTokenOrNull() }
+                )
+                _providerOnboardingConversationId.value = null
+                _providerOnboardingDraft.value = null
+                _providerOnboardingTurns.value = emptyList()
                 _providerRejectionReason.value = null
                 _isProviderResubmission.value = false
                 repository.saveUser(pendingUser)
@@ -1678,6 +1787,7 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openConciergeAddressModal() {
+        _conciergeAddressModalMode.value = if (hasSavedOrDraftAddress()) "confirm_saved" else "missing"
         _conciergeRequiresAddressModal.value = true
     }
 
@@ -1685,43 +1795,145 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         _conciergeRequiresAddressModal.value = false
     }
 
-    fun saveConciergePopupAddress(cityArea: String, fullAddress: String) {
+    fun confirmCurrentConciergeLocation() {
+        val user = _currentUser.value
+        val draft = _conciergeDraft.value
+        val area = draft?.cityArea?.trim()?.takeIf { it.isNotBlank() } ?: user?.cityArea?.trim().orEmpty()
+        val addr = draft?.fullAddress?.trim()?.takeIf { it.isNotBlank() } ?: bestCustomerAddress(user).orEmpty()
+        if (addr.length < 4) {
+            _conciergeAddressModalMode.value = "missing"
+            return
+        }
+        val lat = draft?.lat ?: user?.lat
+        val lng = draft?.lng ?: user?.lng
+        _conciergeRequiresAddressModal.value = false
+
+        viewModelScope.launch {
+            val savedRes = geminiLiveClient.saveDraftAddress(
+                conversationId = _conciergeConversationId.value,
+                cityArea = area,
+                fullAddress = addr,
+                lat = lat,
+                lng = lng,
+                confirmExisting = true,
+                accessTokenProvider = { getBearerTokenOrNull() }
+            )
+            if (savedRes != null) {
+                savedRes.draft?.let { _conciergeDraft.value = it }
+                if (savedRes.staleInvalidated) _conciergePendingConfirmation.value = null
+            } else {
+                _conciergeDraft.value = (draft ?: ConciergeDraftPlan()).copy(
+                    cityArea = area.ifBlank { draft?.cityArea },
+                    fullAddress = addr,
+                    lat = lat,
+                    lng = lng,
+                    addressConfirmed = true
+                )
+            }
+            val prompt = if (area.isNotBlank()) {
+                "I confirm using $addr in $area for this request. Please prepare my booking confirmation now."
+            } else {
+                "I confirm using $addr for this request. Please prepare my booking confirmation now."
+            }
+            if (geminiLiveConnected.value) {
+                geminiLiveClient.sendLiveTextTurn(prompt)
+            } else {
+                sendConciergeMessage(prompt, fromVoice = false)
+            }
+        }
+    }
+
+    fun saveConciergePopupAddress(
+        cityArea: String,
+        fullAddress: String,
+        lat: Double? = null,
+        lng: Double? = null,
+        saveAsDefault: Boolean = false
+    ) {
         val cleanAddr = fullAddress.trim().take(220)
         val cleanArea = cityArea.trim().take(80)
         if (cleanAddr.length < 4) return
-        _conciergeRequiresAddressModal.value = false
 
-        val user = _currentUser.value
-        if (user != null) {
-            val existing = user.savedAddressesCsv.split("|").map { it.trim() }.filter { it.isNotBlank() }
-            val merged = (listOf(cleanAddr) + existing.filterNot { it.equals(cleanAddr, ignoreCase = true) }).take(6)
-            val newCsv = merged.joinToString("|")
-            val updatedArea = cleanArea.ifBlank { user.cityArea }
-            updateCustomerProfile(user.name, updatedArea, newCsv)
-            _currentUser.value = _currentUser.value?.copy(homeAddress = cleanAddr, cityArea = updatedArea, savedAddressesCsv = newCsv)
+        val prevDraft = _conciergeDraft.value
+        val prevAddr = prevDraft?.fullAddress?.trim().orEmpty()
+        val locationChanged = !prevAddr.equals(cleanAddr, ignoreCase = true) || lat != prevDraft?.lat || lng != prevDraft?.lng
+        if (locationChanged) {
+            _conciergePendingConfirmation.value = null
         }
 
         viewModelScope.launch {
-            val updatedDraft = geminiLiveClient.saveDraftAddress(
-                conversationId = _conciergeConversationId.value,
-                cityArea = cleanArea,
-                fullAddress = cleanAddr,
-                lat = _currentUser.value?.lat,
-                lng = _currentUser.value?.lng,
-                accessTokenProvider = { getBearerTokenOrNull() }
-            )
-            if (updatedDraft != null) {
-                _conciergeDraft.value = updatedDraft
-            } else {
-                _conciergeDraft.value = (_conciergeDraft.value ?: ConciergeDraftPlan()).copy(
-                    cityArea = cleanArea.ifBlank { _conciergeDraft.value?.cityArea },
-                    fullAddress = cleanAddr
+            _isGeocodingPopupAddress.value = true
+            var resolvedLat = lat
+            var resolvedLng = lng
+            var finalArea = cleanArea
+            if (resolvedLat == null || resolvedLng == null) {
+                val query = if (finalArea.isBlank()) cleanAddr else "$cleanAddr, $finalArea"
+                val match = runCatching {
+                    GeoapifyService.searchAutocomplete(
+                        query = query,
+                        proximityLat = _currentUser.value?.lat ?: 33.6844,
+                        proximityLng = _currentUser.value?.lng ?: 73.0479,
+                        limit = 1
+                    ).firstOrNull()
+                }.getOrNull()
+                if (match != null) {
+                    resolvedLat = match.lat
+                    resolvedLng = match.lng
+                    if (finalArea.isBlank() && match.city.isNotBlank()) {
+                        finalArea = if (match.suburb.isNotBlank()) "${match.city} - ${match.suburb}" else match.city
+                    }
+                } else {
+                    // Never reuse mismatched GPS coords from a prior neighborhood
+                    resolvedLat = null
+                    resolvedLng = null
+                }
+            }
+            _isGeocodingPopupAddress.value = false
+            _conciergeRequiresAddressModal.value = false
+
+            // Never overwrite default customer home address unless explicit permission granted
+            val user = _currentUser.value
+            if (saveAsDefault && user != null) {
+                val existing = user.savedAddressesCsv.split("|").map { it.trim() }.filter { it.isNotBlank() }
+                val merged = (listOf(cleanAddr) + existing.filterNot { it.equals(cleanAddr, ignoreCase = true) }).take(6)
+                val newCsv = merged.joinToString("|")
+                val updatedArea = finalArea.ifBlank { user.cityArea }
+                updateCustomerProfile(user.name, updatedArea, newCsv, resolvedLat, resolvedLng)
+                _currentUser.value = _currentUser.value?.copy(
+                    homeAddress = cleanAddr,
+                    cityArea = updatedArea,
+                    savedAddressesCsv = newCsv,
+                    lat = resolvedLat ?: user.lat,
+                    lng = resolvedLng ?: user.lng
                 )
             }
-            val prompt = if (cleanArea.isNotBlank()) {
-                "My service address is $cleanAddr in $cleanArea. Please prepare my booking confirmation now."
+
+            val savedRes = geminiLiveClient.saveDraftAddress(
+                conversationId = _conciergeConversationId.value,
+                cityArea = finalArea,
+                fullAddress = cleanAddr,
+                lat = resolvedLat,
+                lng = resolvedLng,
+                confirmExisting = false,
+                accessTokenProvider = { getBearerTokenOrNull() }
+            )
+            if (savedRes != null) {
+                savedRes.draft?.let { _conciergeDraft.value = it }
+                if (savedRes.staleInvalidated) _conciergePendingConfirmation.value = null
             } else {
-                "My service address is $cleanAddr. Please prepare my booking confirmation now."
+                _conciergeDraft.value = (_conciergeDraft.value ?: ConciergeDraftPlan()).copy(
+                    cityArea = finalArea.ifBlank { _conciergeDraft.value?.cityArea },
+                    fullAddress = cleanAddr,
+                    lat = resolvedLat,
+                    lng = resolvedLng,
+                    addressConfirmed = true
+                )
+            }
+            val coordNote = if (resolvedLat != null && resolvedLng != null) " (with matching GPS coordinates pinned)" else ""
+            val prompt = if (finalArea.isNotBlank()) {
+                "My updated service address for this request is $cleanAddr in $finalArea$coordNote. Please prepare a fresh booking confirmation now."
+            } else {
+                "My updated service address for this request is $cleanAddr$coordNote. Please prepare a fresh booking confirmation now."
             }
             if (geminiLiveConnected.value) {
                 geminiLiveClient.sendLiveTextTurn(prompt)

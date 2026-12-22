@@ -121,6 +121,7 @@ data class ConciergeDraftPlan(
     val fullAddress: String? = null,
     val lat: Double? = null,
     val lng: Double? = null,
+    val addressConfirmed: Boolean = false,
     val hazardCategory: String? = null,
     val safetyNotice: String? = null,
     val isSafetySensitive: Boolean = false,
@@ -218,6 +219,30 @@ data class ProviderScheduleSummary(
     val awaitingConfirmationCount: Int = 0,
     val completedCount: Int = 0,
     val eligibleOpportunitiesCount: Int = 0
+)
+
+data class ProviderOnboardingDraft(
+    val fullName: String? = null,
+    val cnicNumber: String? = null,
+    val dateOfBirth: String? = null,
+    val cityArea: String? = null,
+    val homeAddress: String? = null,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val serviceCategories: List<String> = emptyList(),
+    val yearsOfExperience: Int? = null,
+    val serviceRadiusKm: Int? = null,
+    val businessName: String? = null,
+    val bio: String? = null,
+    val referenceName: String? = null,
+    val referencePhone: String? = null,
+    val payoutMethod: String? = null,
+    val payoutAccountNumber: String? = null,
+    val focusedCard: String = "identity",
+    val hasProfilePhoto: Boolean = false,
+    val hasCnicFront: Boolean = false,
+    val hasCnicBack: Boolean = false,
+    val hasBusinessPhoto: Boolean = false
 )
 
 data class ProviderEarningsSummary(

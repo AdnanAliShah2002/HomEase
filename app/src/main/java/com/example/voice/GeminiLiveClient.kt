@@ -9,6 +9,7 @@ import com.example.data.remote.ConciergeConfirmationCard
 import com.example.data.remote.ConciergeDraftPlan
 import com.example.data.remote.ConciergeOfferSnapshot
 import com.example.data.remote.ConciergeRemoteService
+import com.example.data.remote.ProviderOnboardingDraft
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,11 +40,28 @@ data class GeminiLiveMarketplaceUpdate(
     val draft: ConciergeDraftPlan? = null,
     val pendingConfirmation: ConciergeConfirmationCard? = null,
     val requiresAddressModal: Boolean = false,
+    val addressModalMode: String? = null,
+    val staleConfirmationsInvalidated: Boolean = false,
     val offers: List<ConciergeOfferSnapshot>? = null,
     val bookings: List<ConciergeBookingSnapshot>? = null,
     val aiEnabled: Boolean? = null,
     val actionsEnabled: Boolean? = null,
     val smartBookingEnabled: Boolean? = null
+)
+
+data class GeminiLiveAddressSaveResult(
+    val draft: ConciergeDraftPlan? = null,
+    val pendingConfirmation: ConciergeConfirmationCard? = null,
+    val staleInvalidated: Boolean = false
+)
+
+data class GeminiLiveProviderOnboardingUpdate(
+    val conversationId: String? = null,
+    val draft: ProviderOnboardingDraft? = null,
+    val missingFields: List<String> = emptyList(),
+    val requestedDocumentTarget: String? = null,
+    val requestedDocumentSourceHint: String? = null,
+    val requestLocationPin: Boolean = false
 )
 
 /**
@@ -117,9 +135,13 @@ class GeminiLiveClient(
     private var latestLat: Double? = null
     private var latestLng: Double? = null
     private var latestLanguage: String = "en"
+    private var activeAssistantRole: String = "customer"
     private var currentSetupRequired = false
     private var currentLiveSetupJson: JSONObject? = null
     private var hasPendingConfirmation = false
+
+    var onProviderOnboardingUpdated: (GeminiLiveProviderOnboardingUpdate) -> Unit = {}
+    var onboardingStateProvider: () -> JSONObject = { JSONObject() }
 
     init {
         scope.launch {
@@ -154,6 +176,7 @@ class GeminiLiveClient(
         }
 
         stopSession(keepError = false)
+        activeAssistantRole = "customer"
         activeJwtProvider = accessTokenProvider
         activeConversationId = conversationId
         latestCityArea = cityArea
@@ -226,6 +249,138 @@ class GeminiLiveClient(
 
             openWebSocket(wsUrl)
         }
+    }
+
+    fun startProviderOnboardingSession(
+        conversationId: String?,
+        seedDraft: JSONObject,
+        isResubmission: Boolean,
+        rejectionReason: String?,
+        language: String,
+        accessTokenProvider: suspend () -> String?
+    ) {
+        if (isAgoraCallActive() || !isAppForeground()) {
+            _state.value = VoiceInteractionState.INTERRUPTED
+            _liveError.value = "Finish the active call before starting voice onboarding."
+            return
+        }
+        if (!hasMicPermission()) {
+            _state.value = VoiceInteractionState.ERROR_RECOVERY
+            _liveError.value = "Microphone permission is needed for voice onboarding."
+            return
+        }
+
+        stopSession(keepError = false)
+        activeAssistantRole = "provider_onboarding"
+        activeJwtProvider = accessTokenProvider
+        activeConversationId = conversationId
+        latestLanguage = language
+        _fallbackModeActive.value = false
+        _liveError.value = null
+        _liveUserTranscript.value = ""
+        _liveAssistantTranscript.value = ""
+        _state.value = VoiceInteractionState.UNDERSTANDING
+
+        sessionJob = scope.launch {
+            val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey }
+            if (jwt == null) {
+                triggerFallback("Please sign in with WhatsApp to start voice onboarding.")
+                return@launch
+            }
+            val reqJson = JSONObject().apply {
+                put("mode", "create_session")
+                put("assistant_role", "provider_onboarding")
+                put("language", language)
+                put("onboarding_draft", seedDraft)
+                put("is_resubmission", isResubmission)
+                if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
+                if (!rejectionReason.isNullOrBlank()) put("rejection_reason", rejectionReason)
+            }
+            val res = postEdgeJson(jwt, reqJson)
+            if (res == null || res.first !in 200..299 || !res.second.optBoolean("success", false)) {
+                triggerFallback("Voice onboarding unavailable right now. Continue using the step-by-step form below.")
+                return@launch
+            }
+            val payload = res.second
+            val wsUrl = payload.optString("ws_url", "").trim()
+            if (wsUrl.isBlank()) {
+                triggerFallback("Live voice endpoint unavailable.")
+                return@launch
+            }
+            val convObj = payload.optJSONObject("conversation")
+            val resolvedConvId = convObj?.optString("id")?.takeIf { it.isNotBlank() } ?: activeConversationId
+            activeConversationId = resolvedConvId
+            currentSetupRequired = payload.optBoolean("setup_required", false)
+            currentLiveSetupJson = payload.optJSONObject("live_setup")
+
+            val parsedDraft = payload.optJSONObject("onboarding_draft")?.let { parseOnboardingDraft(it) }
+            val missing = parseStringList(payload.optJSONArray("missing_fields"))
+            scope.launch(Dispatchers.Main) {
+                onProviderOnboardingUpdated(
+                    GeminiLiveProviderOnboardingUpdate(
+                        conversationId = resolvedConvId,
+                        draft = parsedDraft,
+                        missingFields = missing
+                    )
+                )
+            }
+            openWebSocket(wsUrl)
+        }
+    }
+
+    suspend fun syncOnboardingState(
+        draft: JSONObject,
+        archive: Boolean = false,
+        accessTokenProvider: suspend () -> String?
+    ) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey } ?: return@withContext
+        val req = JSONObject().apply {
+            put("mode", "sync_onboarding_state")
+            put("assistant_role", "provider_onboarding")
+            put("onboarding_draft", draft)
+            put("archive", archive)
+            if (!activeConversationId.isNullOrBlank()) put("conversation_id", activeConversationId)
+        }
+        val res = postEdgeJson(jwt, req)
+        if (res != null && res.first in 200..299) {
+            res.second.optString("conversation_id").takeIf { it.isNotBlank() }?.let { activeConversationId = it }
+        }
+    }
+
+    private fun parseStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() && it != "null" }?.let { add(it) }
+            }
+        }
+    }
+
+    private fun parseOnboardingDraft(obj: JSONObject): ProviderOnboardingDraft {
+        fun clean(k: String): String? = obj.optString(k, "").takeIf { it.isNotBlank() && !it.equals("null", true) }
+        return ProviderOnboardingDraft(
+            fullName = clean("full_name"),
+            cnicNumber = clean("cnic_number"),
+            dateOfBirth = clean("date_of_birth"),
+            cityArea = clean("city_area"),
+            homeAddress = clean("home_address"),
+            lat = if (obj.has("lat") && !obj.isNull("lat")) obj.optDouble("lat") else null,
+            lng = if (obj.has("lng") && !obj.isNull("lng")) obj.optDouble("lng") else null,
+            serviceCategories = parseStringList(obj.optJSONArray("service_categories")),
+            yearsOfExperience = if (obj.has("years_of_experience") && !obj.isNull("years_of_experience")) obj.optInt("years_of_experience") else null,
+            serviceRadiusKm = if (obj.has("service_radius_km") && !obj.isNull("service_radius_km")) obj.optInt("service_radius_km") else null,
+            businessName = clean("business_name"),
+            bio = clean("bio"),
+            referenceName = clean("reference_name"),
+            referencePhone = clean("reference_phone"),
+            payoutMethod = clean("payout_method"),
+            payoutAccountNumber = clean("payout_account_number"),
+            focusedCard = clean("focused_card") ?: "identity",
+            hasProfilePhoto = obj.optBoolean("has_profile_photo", false),
+            hasCnicFront = obj.optBoolean("has_cnic_front", false),
+            hasCnicBack = obj.optBoolean("has_cnic_back", false),
+            hasBusinessPhoto = obj.optBoolean("has_business_photo", false)
+        )
     }
 
     private fun openWebSocket(wsUrl: String) {
@@ -406,14 +561,19 @@ class GeminiLiveClient(
                 if (jwt != null && toolName.isNotBlank()) {
                     val body = JSONObject().apply {
                         put("mode", "execute_tool")
+                        put("assistant_role", activeAssistantRole)
                         put("tool_name", toolName)
                         put("arguments", args)
                         put("language", latestLanguage)
                         if (!activeConversationId.isNullOrBlank()) put("conversation_id", activeConversationId)
-                        if (!latestCityArea.isNullOrBlank()) put("city_area", latestCityArea)
-                        if (!latestFullAddress.isNullOrBlank()) put("full_address", latestFullAddress)
-                        if (latestLat != null && !latestLat!!.isNaN()) put("lat", latestLat)
-                        if (latestLng != null && !latestLng!!.isNaN()) put("lng", latestLng)
+                        if (activeAssistantRole == "provider_onboarding") {
+                            put("onboarding_state", onboardingStateProvider())
+                        } else {
+                            if (!latestCityArea.isNullOrBlank()) put("city_area", latestCityArea)
+                            if (!latestFullAddress.isNullOrBlank()) put("full_address", latestFullAddress)
+                            if (latestLat != null && !latestLat!!.isNaN()) put("lat", latestLat)
+                            if (latestLng != null && !latestLng!!.isNaN()) put("lng", latestLng)
+                        }
                     }
                     val res = postEdgeJson(jwt, body)
                     if (res != null && res.first in 200..299 && res.second.optBoolean("success", false)) {
@@ -421,25 +581,55 @@ class GeminiLiveClient(
                         responsePayload = json.optJSONObject("tool_response") ?: JSONObject().put("ok", true)
                         val convId = json.optString("conversation_id").takeIf { it.isNotBlank() } ?: activeConversationId
                         activeConversationId = convId
-                        val draft = json.optJSONObject("draft")?.let { conciergeService.parseDraft(it) }
-                        val confirm = json.optJSONObject("pending_confirmation")?.let { conciergeService.parseConfirmation(it) }
-                        hasPendingConfirmation = confirm != null
-                        val needsAddr = json.optBoolean("requires_address_modal", false) ||
-                            (responsePayload.optString("missing", "") == "full_address")
-                        val offers = json.optJSONArray("offers")?.let { conciergeService.parseOfferList(it) }
-                        val bookings = json.optJSONArray("bookings")?.let { conciergeService.parseBookingList(it) }
 
-                        scope.launch(Dispatchers.Main) {
-                            onMarketplaceUpdated(
-                                GeminiLiveMarketplaceUpdate(
-                                    conversationId = convId,
-                                    draft = draft,
-                                    pendingConfirmation = confirm,
-                                    requiresAddressModal = needsAddr,
-                                    offers = offers,
-                                    bookings = bookings
+                        if (activeAssistantRole == "provider_onboarding") {
+                            val onboardingDraft = json.optJSONObject("onboarding_draft")?.let { parseOnboardingDraft(it) }
+                            val missing = parseStringList(json.optJSONArray("missing_fields"))
+                            val docTarget = json.optString("requested_document_target", "").takeIf { it.isNotBlank() && !it.equals("null", true) }
+                            val docHint = json.optString("requested_document_source_hint", "").takeIf { it.isNotBlank() && !it.equals("null", true) }
+                            val pinReq = json.optBoolean("request_location_pin", false)
+                            scope.launch(Dispatchers.Main) {
+                                onProviderOnboardingUpdated(
+                                    GeminiLiveProviderOnboardingUpdate(
+                                        conversationId = convId,
+                                        draft = onboardingDraft,
+                                        missingFields = missing,
+                                        requestedDocumentTarget = docTarget,
+                                        requestedDocumentSourceHint = docHint,
+                                        requestLocationPin = pinReq
+                                    )
                                 )
-                            )
+                            }
+                        } else {
+                            val draft = json.optJSONObject("draft")?.let { conciergeService.parseDraft(it) }
+                            if (draft != null) syncActiveLocationFromDraft(draft)
+                            val confirm = json.optJSONObject("pending_confirmation")?.let { conciergeService.parseConfirmation(it) }
+                            hasPendingConfirmation = confirm != null
+                            val modalMode = json.optString("address_modal_mode", "").takeIf { it.isNotBlank() }
+                                ?: responsePayload.optString("address_modal_mode", "").takeIf { it.isNotBlank() }
+                            val missingField = responsePayload.optString("missing", "")
+                            val needsAddr = json.optBoolean("requires_address_modal", false) ||
+                                missingField == "full_address" ||
+                                missingField == "address_confirmation"
+                            val staleInvalidated = json.optBoolean("stale_confirmations_invalidated", false) ||
+                                responsePayload.optBoolean("stale_confirmations_invalidated", false)
+                            val offers = json.optJSONArray("offers")?.let { conciergeService.parseOfferList(it) }
+                            val bookings = json.optJSONArray("bookings")?.let { conciergeService.parseBookingList(it) }
+
+                            scope.launch(Dispatchers.Main) {
+                                onMarketplaceUpdated(
+                                    GeminiLiveMarketplaceUpdate(
+                                        conversationId = convId,
+                                        draft = draft,
+                                        pendingConfirmation = confirm,
+                                        requiresAddressModal = needsAddr,
+                                        addressModalMode = modalMode,
+                                        staleConfirmationsInvalidated = staleInvalidated,
+                                        offers = offers,
+                                        bookings = bookings
+                                    )
+                                )
+                            }
                         }
                     } else {
                         responsePayload = JSONObject().put(
@@ -471,6 +661,7 @@ class GeminiLiveClient(
             val jwt = activeJwtProvider?.invoke()?.takeIf { it.isNotBlank() && it != anonKey } ?: return@launch
             val req = JSONObject().apply {
                 put("mode", "log_turn")
+                put("assistant_role", activeAssistantRole)
                 put("conversation_id", convId)
                 put("user_text", userText)
                 put("assistant_text", assistantText)
@@ -480,27 +671,44 @@ class GeminiLiveClient(
         }
     }
 
+    private fun syncActiveLocationFromDraft(draft: ConciergeDraftPlan) {
+        draft.fullAddress?.takeIf { it.isNotBlank() }?.let { latestFullAddress = it }
+        draft.cityArea?.takeIf { it.isNotBlank() }?.let { latestCityArea = it }
+        latestLat = draft.lat
+        latestLng = draft.lng
+    }
+
     suspend fun saveDraftAddress(
         conversationId: String?,
         cityArea: String,
         fullAddress: String,
         lat: Double?,
         lng: Double?,
+        confirmExisting: Boolean = false,
         accessTokenProvider: suspend () -> String?
-    ): ConciergeDraftPlan? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    ): GeminiLiveAddressSaveResult? = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val jwt = accessTokenProvider()?.takeIf { it.isNotBlank() && it != anonKey } ?: return@withContext null
         val req = JSONObject().apply {
             put("mode", "set_draft_address")
+            put("confirm_existing", confirmExisting)
             if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
             if (cityArea.isNotBlank()) put("city_area", cityArea)
-            put("full_address", fullAddress)
+            if (fullAddress.isNotBlank()) put("full_address", fullAddress)
             if (lat != null && !lat.isNaN()) put("lat", lat)
             if (lng != null && !lng.isNaN()) put("lng", lng)
         }
         val res = postEdgeJson(jwt, req) ?: return@withContext null
         if (res.first in 200..299 && res.second.optBoolean("success", false)) {
             res.second.optString("conversation_id").takeIf { it.isNotBlank() }?.let { activeConversationId = it }
-            return@withContext res.second.optJSONObject("draft")?.let { conciergeService.parseDraft(it) }
+            val parsedDraft = res.second.optJSONObject("draft")?.let { conciergeService.parseDraft(it) }
+            if (parsedDraft != null) syncActiveLocationFromDraft(parsedDraft)
+            val pendingConf = res.second.optJSONObject("pending_confirmation")?.let { conciergeService.parseConfirmation(it) }
+            hasPendingConfirmation = pendingConf != null
+            return@withContext GeminiLiveAddressSaveResult(
+                draft = parsedDraft,
+                pendingConfirmation = pendingConf,
+                staleInvalidated = res.second.optBoolean("stale_confirmations_invalidated", false)
+            )
         }
         null
     }
