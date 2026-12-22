@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash matches Warm Ivory (#FAF9F5) so the 830ms Compose draw-on lockup starts cleanly without a competing launcher icon overlay -->
+    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/concierge_paper</item>
+        <item name="android:windowSplashScreenBackground">@color/concierge_paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
+        <item name="android:statusBarColor">@color/concierge_paper</item>
+        <item name="android:navigationBarColor">@color/concierge_paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

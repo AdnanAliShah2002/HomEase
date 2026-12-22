@@ -4,12 +4,12 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Exact HomEase-Brand-Kit/android-adaptive-foreground.svg mapped 240x240 -> 108x108 (scale 0.45) -->
+    <!-- HomEase-Brand-Kit mark scaled cleanly inside the 66dp circular adaptive safe zone -->
     <group
-        android:translateX="16.2"
-        android:translateY="16.2"
-        android:scaleX="0.315"
-        android:scaleY="0.315">
+        android:translateX="24.6"
+        android:translateY="25.0"
+        android:scaleX="0.245"
+        android:scaleY="0.245">
         <path
             android:fillColor="#FAF9F5"
             android:pathData="M24 119 V106 Q24 93 35 83 L105 24 Q120 11 135 24 L178 61 C177 85 156 104 121 105 C84 106 53 97 24 119 Z" />
