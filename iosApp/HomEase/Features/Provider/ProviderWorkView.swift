@@ -733,13 +733,18 @@ struct ProviderWorkView: View {
                                 HStack {
                                     BookingModelBadge(bookingType: job.bookingType, language: viewModel.language)
                                     if let existingOffer = viewModel.providerOfferForJob(job.id) {
-                                        Text(Strings.copy(en: "Offer sent: Rs \(existingOffer.effectivePriceRs)", ur: "آفر: Rs \(existingOffer.effectivePriceRs)", viewModel.language))
-                                            .font(HomEaseFont.ui(11.5, weight: .bold))
-                                            .foregroundStyle(HomEaseColors.mossJade)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(HomEaseColors.mossJadeContainer)
-                                            .clipShape(Capsule())
+                                        let hasCounter = existingOffer.negotiationState == "homease_counter_sent" && (existingOffer.homeaseCounterPriceRs ?? 0) > 0
+                                        Text(
+                                            hasCounter
+                                                ? Strings.copy(en: "Counteroffer: Rs \(existingOffer.homeaseCounterPriceRs ?? existingOffer.effectivePriceRs)", ur: "کاؤنٹر آفر: Rs \(existingOffer.homeaseCounterPriceRs ?? existingOffer.effectivePriceRs)", viewModel.language)
+                                                : Strings.copy(en: "Offer sent: Rs \(existingOffer.effectivePriceRs)", ur: "آفر: Rs \(existingOffer.effectivePriceRs)", viewModel.language)
+                                        )
+                                        .font(HomEaseFont.ui(11.5, weight: .bold))
+                                        .foregroundStyle(hasCounter ? HomEaseColors.pine : HomEaseColors.mossJade)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(hasCounter ? HomEaseColors.pineSoft : HomEaseColors.mossJadeContainer)
+                                        .clipShape(Capsule())
                                     } else {
                                         Text(job.dispatchMode.title(language: viewModel.language))
                                             .font(HomEaseFont.ui(11.5, weight: .semibold))
@@ -750,9 +755,15 @@ struct ProviderWorkView: View {
                                             .clipShape(Capsule())
                                     }
                                     Spacer()
-                                    Text(viewModel.providerOfferForJob(job.id) != nil
-                                         ? Strings.copy(en: "Revise / Withdraw", ur: "ترمیم / واپسی", viewModel.language)
-                                         : Strings.copy(en: "Respond →", ur: "جواب دیں ←", viewModel.language))
+                                    Text({
+                                        if let existing = viewModel.providerOfferForJob(job.id) {
+                                            if existing.negotiationState == "homease_counter_sent" {
+                                                return Strings.copy(en: "Review Counteroffer →", ur: "کاؤنٹر آفر دیکھیں ←", viewModel.language)
+                                            }
+                                            return Strings.copy(en: "Revise / Withdraw", ur: "ترمیم / واپسی", viewModel.language)
+                                        }
+                                        return Strings.copy(en: "Respond →", ur: "جواب دیں ←", viewModel.language)
+                                    }())
                                         .font(HomEaseFont.ui(12.5, weight: .bold))
                                         .foregroundStyle(HomEaseColors.peachText)
                                 }
@@ -824,10 +835,67 @@ struct ProviderJobRespondSheet: View {
                             }
                         }
                     } else {
+                        if let existingOffer = viewModel.providerOfferForJob(job.id),
+                           existingOffer.negotiationState == "homease_counter_sent",
+                           let counterRs = existingOffer.homeaseCounterPriceRs, counterRs > 0 {
+                            ConciergeCard(background: HomEaseColors.pineSoft.opacity(0.6), borderColor: HomEaseColors.pine) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack {
+                                        Text(Strings.copy(en: "HOMEASE COUNTEROFFER", ur: "ہوم ایز خودکار کاؤنٹر آفر", viewModel.language))
+                                            .font(HomEaseFont.ui(11, weight: .extrabold))
+                                            .foregroundStyle(HomEaseColors.pine)
+                                        Spacer()
+                                        Text("Rs \(counterRs)")
+                                            .font(HomEaseFont.display(20, weight: .bold))
+                                            .foregroundStyle(HomEaseColors.pine)
+                                    }
+                                    Text(Strings.copy(
+                                        en: "HomEase countered your Rs \(existingOffer.effectivePriceRs) quote with Rs \(counterRs). Accept now for instant confirmation.",
+                                        ur: "آپ کی Rs \(existingOffer.effectivePriceRs) پیشکش پر Rs \(counterRs) کی کاؤنٹر آفر ہے۔ فوری کنفرمیشن کے لیے قبول کریں۔",
+                                        viewModel.language
+                                    ))
+                                    .font(HomEaseFont.ui(12.5, weight: .medium, language: viewModel.language))
+                                    .foregroundStyle(HomEaseColors.ink)
+
+                                    PrimaryCTAButton(
+                                        title: Strings.copy(en: "Accept Counteroffer · Rs \(counterRs)", ur: "کاؤنٹر آفر قبول کریں · Rs \(counterRs)", viewModel.language),
+                                        language: viewModel.language,
+                                        isLoading: viewModel.providerActionLoading
+                                    ) {
+                                        Task {
+                                            let res = await viewModel.respondToHomeaseCounteroffer(offer: existingOffer, action: "accept")
+                                            switch res {
+                                            case .success: dismiss()
+                                            case .failure(let err): errorMsg = err.localizedDescription
+                                            }
+                                        }
+                                    }
+
+                                    SecondaryPillButton(
+                                        title: Strings.copy(en: "Decline Counteroffer", ur: "کاؤنٹر آفر مسترد کریں", viewModel.language),
+                                        language: viewModel.language,
+                                        tint: HomEaseColors.madderClay
+                                    ) {
+                                        Task {
+                                            let res = await viewModel.respondToHomeaseCounteroffer(offer: existingOffer, action: "decline")
+                                            switch res {
+                                            case .success: dismiss()
+                                            case .failure(let err): errorMsg = err.localizedDescription
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         ConciergeCard {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text(Strings.copy(en: "Submit Your Offer", ur: "اپنی پیشکش بھیجیں", viewModel.language))
-                                    .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
+                                Text(
+                                    (viewModel.providerOfferForJob(job.id)?.negotiationState == "homease_counter_sent")
+                                        ? Strings.copy(en: "Or Revise Your Offer", ur: "یا اپنی قیمت میں ترمیم کریں", viewModel.language)
+                                        : Strings.copy(en: "Submit Your Offer", ur: "اپنی پیشکش بھیجیں", viewModel.language)
+                                )
+                                .font(HomEaseFont.ui(14, weight: .bold, language: viewModel.language))
 
                                 TextField("Price (PKR)", text: $counterPriceText)
                                     .keyboardType(.numberPad)
@@ -857,15 +925,29 @@ struct ProviderJobRespondSheet: View {
                                 ) {
                                     let price = Int(counterPriceText.filter(\.isNumber)) ?? job.budgetRs
                                     Task {
-                                        let res = await viewModel.providerSubmitOffer(
-                                            job: job,
-                                            priceRs: max(200, price),
-                                            note: offerNote,
-                                            proposedAvailability: availabilityNote
-                                        )
-                                        switch res {
-                                        case .success: dismiss()
-                                        case .failure(let err): errorMsg = err.localizedDescription
+                                        if let existing = viewModel.providerOfferForJob(job.id),
+                                           existing.negotiationState == "homease_counter_sent" {
+                                            let res = await viewModel.respondToHomeaseCounteroffer(
+                                                offer: existing,
+                                                action: "revise",
+                                                revisedPriceRs: max(200, price),
+                                                note: offerNote
+                                            )
+                                            switch res {
+                                            case .success: dismiss()
+                                            case .failure(let err): errorMsg = err.localizedDescription
+                                            }
+                                        } else {
+                                            let res = await viewModel.providerSubmitOffer(
+                                                job: job,
+                                                priceRs: max(200, price),
+                                                note: offerNote,
+                                                proposedAvailability: availabilityNote
+                                            )
+                                            switch res {
+                                            case .success: dismiss()
+                                            case .failure(let err): errorMsg = err.localizedDescription
+                                            }
                                         }
                                     }
                                 }

@@ -93,23 +93,30 @@ struct ProviderJobsView: View {
                             Button {
                                 viewModel.providerTab = .work
                             } label: {
-                                ConciergeCard {
+                                ConciergeCard(borderColor: offer.negotiationState == "homease_counter_sent" ? HomEaseColors.pine : HomEaseColors.hairline) {
                                     VStack(alignment: .leading, spacing: 6) {
+                                        let hasCounter = offer.negotiationState == "homease_counter_sent" && (offer.homeaseCounterPriceRs ?? 0) > 0
                                         HStack {
                                             Text(matchedJob?.serviceTitle ?? Strings.copy(en: "Service Request", ur: "سروس درخواست", viewModel.language))
                                                 .font(HomEaseFont.ui(15.5, weight: .bold))
                                                 .foregroundStyle(HomEaseColors.ink)
                                             Spacer()
-                                            Text("Rs \(offer.effectivePriceRs)")
+                                            Text("Rs \(hasCounter ? (offer.homeaseCounterPriceRs ?? offer.effectivePriceRs) : offer.effectivePriceRs)")
                                                 .font(HomEaseFont.display(17, weight: .medium))
                                                 .foregroundStyle(HomEaseColors.pine)
                                         }
-                                        if let note = offer.offerNote, !note.isEmpty {
+                                        if hasCounter, let counterRs = offer.homeaseCounterPriceRs {
+                                            Text(Strings.copy(en: "HomEase counteroffer: Rs \(counterRs) (your quote Rs \(offer.effectivePriceRs))", ur: "ہوم ایز کاؤنٹر آفر: Rs \(counterRs)", viewModel.language))
+                                                .font(HomEaseFont.ui(12, weight: .bold, language: viewModel.language))
+                                                .foregroundStyle(HomEaseColors.pine)
+                                        } else if let note = offer.offerNote, !note.isEmpty {
                                             Text(note)
                                                 .font(HomEaseFont.ui(12.5, weight: .medium))
                                                 .foregroundStyle(HomEaseColors.quiet)
                                         }
-                                        Text(Strings.copy(en: "Tap to revise or manage on Work tab", ur: "ورک ٹیب پر ترمیم کریں", viewModel.language))
+                                        Text(hasCounter
+                                             ? Strings.copy(en: "Tap to Accept, Decline, or Revise on Work tab", ur: "قبول یا مسترد کرنے کے لیے ورک ٹیب کھولیں", viewModel.language)
+                                             : Strings.copy(en: "Tap to revise or manage on Work tab", ur: "ورک ٹیب پر ترمیم کریں", viewModel.language))
                                             .font(HomEaseFont.ui(11.5, weight: .semibold, language: viewModel.language))
                                             .foregroundStyle(HomEaseColors.peachText)
                                     }

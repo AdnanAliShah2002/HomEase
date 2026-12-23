@@ -393,6 +393,10 @@ struct JobOffer: Identifiable, Codable, Equatable {
     var isSamePrice: Bool
     var proximitySource: String?
     var version: Int
+    var negotiationState: String = "none"
+    var homeaseCounterPriceRs: Int? = nil
+    var homeaseCounteredAt: String? = nil
+    var homeaseCounterPolicyId: String? = nil
 
     var effectivePriceRs: Int {
         counterPriceRs > 0 ? counterPriceRs : offerPriceRs

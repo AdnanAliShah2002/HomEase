@@ -1947,7 +1947,8 @@ final class HomEaseViewModel: ObservableObject {
                     maxWaitMinutes: config.maxWaitMinutes,
                     requirePriorProvider: config.requirePriorProvider,
                     priorProviderId: config.preferredPriorProviderId,
-                    createdBy: "manual_ui"
+                    createdBy: "manual_ui",
+                    autoNegotiate: config.autoNegotiate
                 )
                 activeSmartBookingPolicy = res.policy
                 await refreshOffersAndActiveJob(jobId: jobId)
@@ -2215,6 +2216,48 @@ final class HomEaseViewModel: ObservableObject {
             return .success(offerId)
         } catch {
             providerActionError = error.localizedDescription
+            return .failure(error)
+        }
+    }
+
+    func respondToHomeaseCounteroffer(
+        offer: JobOffer,
+        action: String,
+        revisedPriceRs: Int? = nil,
+        note: String? = nil
+    ) async -> Result<[String: Any], Error> {
+        providerActionLoading = true
+        providerActionError = nil
+        providerActionNotice = nil
+        defer { providerActionLoading = false }
+        do {
+            let res = try await client.respondToHomeaseCounteroffer(
+                offerId: offer.id,
+                action: action,
+                expectedVersion: offer.version,
+                revisedPriceRs: revisedPriceRs,
+                offerNote: note
+            )
+            let act = action.lowercased()
+            let assigned = res["assigned"] as? Bool ?? false
+            let assignedToMe = res["assigned_to_caller"] as? Bool ?? false
+            if act == "accept" && assignedToMe {
+                let agreed = res["agreed_price_rs"] as? Int ?? (offer.homeaseCounterPriceRs ?? offer.effectivePriceRs)
+                providerActionNotice = Strings.copy(en: "Counteroffer accepted! Job assigned at Rs \(agreed).", ur: "کاؤنٹر آفر قبول! کام تفویض ہو گیا۔", language)
+            } else if act == "accept" && assigned {
+                providerActionNotice = Strings.copy(en: "Updated; customer preference selected another specialist.", ur: "اپڈیٹ ہو گیا۔", language)
+            } else if act == "decline" {
+                providerActionNotice = Strings.copy(en: "Counteroffer declined. Search continues for the customer.", ur: "کاؤنٹر آفر مسترد کر دی گئی۔", language)
+            } else if act == "revise" && assigned {
+                providerActionNotice = Strings.copy(en: "Revised offer accepted automatically!", ur: "ترمیم شدہ پیشکش خودکار قبول ہو گئی!", language)
+            } else {
+                providerActionNotice = Strings.copy(en: "Revised offer Rs \(revisedPriceRs ?? offer.effectivePriceRs) submitted.", ur: "ترمیم شدہ پیشکش بھیج دی گئی۔", language)
+            }
+            await refreshAllData()
+            return .success(res)
+        } catch {
+            providerActionError = error.localizedDescription
+            await refreshOpenJobs()
             return .failure(error)
         }
     }

@@ -88,6 +88,7 @@ struct SmartBookingPolicyConfig: Equatable {
     var maxWaitMinutes: Int = 30
     var requirePriorProvider: Bool = false
     var preferredPriorProviderId: String? = nil
+    var autoNegotiate: Bool = false
 }
 
 struct SmartBookingPolicySnapshot: Identifiable, Equatable {
@@ -102,6 +103,20 @@ struct SmartBookingPolicySnapshot: Identifiable, Equatable {
     var version: Int = 1
     var statusReason: String? = nil
     var selectedOfferId: String? = nil
+    var autoNegotiate: Bool = false
+    var negotiationState: String = "idle"
+    var negotiationCount: Int = 0
+}
+
+struct NegotiationEventSnapshot: Identifiable, Equatable {
+    let id: String
+    let eventType: String
+    let actor: String
+    var providerName: String? = nil
+    var amountRs: Int? = nil
+    var previousAmountRs: Int? = nil
+    let summary: String
+    var createdAt: String = ""
 }
 
 struct DispatchProgressSnapshot: Equatable {
@@ -116,6 +131,9 @@ struct DispatchProgressSnapshot: Equatable {
     var notifiedCountTotal: Int = 0
     var dispatchStatus: String = "active"
     var latestPolicy: SmartBookingPolicySnapshot? = nil
+    var negotiationStage: String = "searching"
+    var activeCounteroffersCount: Int = 0
+    var negotiationEvents: [NegotiationEventSnapshot] = []
 }
 
 struct ConciergeDraftPlan: Codable, Equatable {

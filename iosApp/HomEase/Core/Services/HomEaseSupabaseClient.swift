@@ -1219,7 +1219,8 @@ final class HomEaseSupabaseClient {
             "p_sb_require_prior_provider": smartPolicy?.requirePriorProvider ?? false,
             "p_sb_max_wait_minutes": min(max(smartPolicy?.maxWaitMinutes ?? 30, 5), 240),
             "p_sb_conversation_id": NSNull(),
-            "p_sb_created_by": "manual_ui"
+            "p_sb_created_by": "manual_ui",
+            "p_sb_auto_negotiate": smartPolicy?.autoNegotiate ?? false
         ]
         let (data, http) = try await executeAuthenticated(
             method: "POST",
@@ -1820,7 +1821,11 @@ final class HomEaseSupabaseClient {
             proposedAvailability: cleanString(obj["proposed_availability"]),
             isSamePrice: obj["is_same_price"] as? Bool ?? false,
             proximitySource: cleanString(obj["proximity_source"]),
-            version: obj["version"] as? Int ?? 1
+            version: obj["version"] as? Int ?? 1,
+            negotiationState: (cleanString(obj["negotiation_state"]) ?? "none").lowercased(),
+            homeaseCounterPriceRs: (obj["homease_counter_price_rs"] as? Int).flatMap { $0 > 0 ? $0 : nil },
+            homeaseCounteredAt: cleanString(obj["homease_countered_at"]),
+            homeaseCounterPolicyId: cleanString(obj["homease_counter_policy_id"])
         )
     }
 
@@ -1930,7 +1935,8 @@ final class HomEaseSupabaseClient {
         maxWaitMinutes: Int = 30,
         requirePriorProvider: Bool = false,
         priorProviderId: String? = nil,
-        createdBy: String = "manual_ui"
+        createdBy: String = "manual_ui",
+        autoNegotiate: Bool = false
     ) async throws -> (policy: SmartBookingPolicySnapshot?, immediateExecution: Bool) {
         let payload: [String: Any] = [
             "p_job_id": jobId,
@@ -1942,7 +1948,8 @@ final class HomEaseSupabaseClient {
             "p_require_prior_provider": requirePriorProvider,
             "p_max_wait_minutes": min(max(maxWaitMinutes, 5), 240),
             "p_conversation_id": NSNull(),
-            "p_created_by": createdBy
+            "p_created_by": createdBy,
+            "p_auto_negotiate": autoNegotiate
         ]
         let (data, http) = try await executeAuthenticated(
             method: "POST",
@@ -1988,6 +1995,20 @@ final class HomEaseSupabaseClient {
         }
         let dr = json["dispatch_run"] as? [String: Any]
         let lp = json["latest_policy"] as? [String: Any]
+        let rawEvents = json["negotiation_events"] as? [[String: Any]] ?? []
+        let negEvents: [NegotiationEventSnapshot] = rawEvents.compactMap { ev in
+            guard let id = Self.cleanString(ev["id"]) else { return nil }
+            return NegotiationEventSnapshot(
+                id: id,
+                eventType: Self.cleanString(ev["event_type"]) ?? "",
+                actor: Self.cleanString(ev["actor"]) ?? "system",
+                providerName: Self.cleanString(ev["provider_name"]),
+                amountRs: ev["amount_rs"] as? Int,
+                previousAmountRs: ev["previous_amount_rs"] as? Int,
+                summary: Self.cleanString(ev["summary"]) ?? "",
+                createdAt: Self.cleanString(ev["created_at"]) ?? ""
+            )
+        }
         return DispatchProgressSnapshot(
             jobId: Self.cleanString(json["job_id"]) ?? jobId,
             jobStatus: Self.cleanString(json["job_status"]) ?? "searching",
@@ -1999,8 +2020,44 @@ final class HomEaseSupabaseClient {
             maxRadiusKm: dr?["max_radius_km"] as? Double ?? 40.0,
             notifiedCountTotal: dr?["notified_count_total"] as? Int ?? 0,
             dispatchStatus: Self.cleanString(dr?["status"]) ?? "active",
-            latestPolicy: lp.flatMap { Self.parseSmartPolicy($0, defaultJobId: jobId) }
+            latestPolicy: lp.flatMap { Self.parseSmartPolicy($0, defaultJobId: jobId) },
+            negotiationStage: Self.cleanString(json["negotiation_stage"]) ?? "searching",
+            activeCounteroffersCount: json["active_counteroffers_count"] as? Int ?? 0,
+            negotiationEvents: negEvents
         )
+    }
+
+    func respondToHomeaseCounteroffer(
+        offerId: String,
+        action: String,
+        expectedVersion: Int,
+        revisedPriceRs: Int? = nil,
+        offerNote: String? = nil
+    ) async throws -> [String: Any] {
+        var payload: [String: Any] = [
+            "p_offer_id": offerId,
+            "p_action": action.lowercased(),
+            "p_expected_version": expectedVersion
+        ]
+        if let revisedPriceRs { payload["p_revised_price_rs"] = revisedPriceRs } else { payload["p_revised_price_rs"] = NSNull() }
+        if let clean = offerNote?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty {
+            payload["p_offer_note"] = String(clean.prefix(240))
+        } else {
+            payload["p_offer_note"] = NSNull()
+        }
+        let (data, http) = try await executeAuthenticated(
+            method: "POST",
+            urlString: "\(HomEaseConfig.supabaseURL)/rest/v1/rpc/respond_to_homease_counteroffer_atomic",
+            body: payload
+        )
+        guard (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw HomEaseAPIError.httpError(http.statusCode, Self.parseErrorMessage(data: data, fallback: "Failed to respond to counteroffer."))
+        }
+        if let ok = json["success"] as? Bool, !ok {
+            throw HomEaseAPIError.httpError(409, Self.cleanString(json["message"]) ?? "Counteroffer is no longer active.")
+        }
+        return json
     }
 
     private static func parseSmartPolicy(_ obj: [String: Any], defaultJobId: String) -> SmartBookingPolicySnapshot? {
@@ -2016,7 +2073,10 @@ final class HomEaseSupabaseClient {
             expiresAt: cleanString(obj["expires_at"]) ?? "",
             version: obj["version"] as? Int ?? 1,
             statusReason: cleanString(obj["status_reason"]),
-            selectedOfferId: cleanString(obj["selected_offer_id"])
+            selectedOfferId: cleanString(obj["selected_offer_id"]),
+            autoNegotiate: obj["auto_negotiate"] as? Bool ?? false,
+            negotiationState: cleanString(obj["negotiation_state"]) ?? "idle",
+            negotiationCount: obj["negotiation_count"] as? Int ?? 0
         )
     }
 

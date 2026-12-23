@@ -17,6 +17,7 @@ struct CustomerRequestFlowView: View {
     @State private var bookingType: BookingType = .customQuote
     @State private var dispatchMode: DispatchMode = .compareOffers
     @State private var smartBookingEnabled: Bool = false
+    @State private var smartAutoNegotiate: Bool = false
     @State private var smartMinRating: Double? = 4.5
     @State private var smartWaitMinutes: Int = 30
     @State private var smartStrategy: OfferSortStrategy = .bestOverall
@@ -416,6 +417,20 @@ struct CustomerRequestFlowView: View {
                                                 .clipShape(Capsule())
                                         }
                                     }
+                                    Button {
+                                        smartAutoNegotiate.toggle()
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: smartAutoNegotiate ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 13))
+                                            Text(Strings.copy(en: "Auto-negotiate counteroffers up to ceiling", ur: "مقررہ حد تک خودکار کاؤنٹر آفر", viewModel.language))
+                                                .font(HomEaseFont.ui(11.5, weight: .bold, language: viewModel.language))
+                                        }
+                                        .foregroundStyle(smartAutoNegotiate ? .white : HomEaseColors.pine)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(smartAutoNegotiate ? HomEaseColors.pine : HomEaseColors.card)
+                                        .clipShape(Capsule())
+                                    }
                                 }
                             }
                             .padding(10)
@@ -500,26 +515,73 @@ struct CustomerRequestFlowView: View {
 
                 if let policy = viewModel.activeSmartBookingPolicy, policy.jobId == job.id {
                     let isActive = policy.status.lowercased() == "active"
+                    let negStage = viewModel.dispatchProgress?.negotiationStage ?? "searching"
+                    let stageHeading: String = {
+                        switch negStage {
+                        case "counteroffer_submitted":
+                            return Strings.copy(en: "Counteroffer submitted", ur: "کاؤنٹر آفر بھیج دی گئی", viewModel.language)
+                        case "negotiating":
+                            return Strings.copy(en: "HomEase is negotiating an offer", ur: "ہوم ایز پیشکش پر بات چیت کر رہا ہے", viewModel.language)
+                        case "secured_within_budget":
+                            return Strings.copy(en: "Technician secured within budget", ur: "بجٹ کے اندر ماہر مقرر ہو گیا", viewModel.language)
+                        case "booking_confirmed_tracking":
+                            return Strings.copy(en: "Booking confirmed and live tracking available", ur: "بکنگ کنفرم اور لائیو ٹریکنگ دستیاب", viewModel.language)
+                        default:
+                            return isActive
+                                ? Strings.copy(en: "Searching for suitable technicians", ur: "مناسب ماہرین کی تلاش جاری ہے", viewModel.language)
+                                : "Smart Booking: \(policy.status.capitalized)"
+                        }
+                    }()
                     ConciergeCard(background: isActive ? HomEaseColors.pineSoft.opacity(0.55) : HomEaseColors.card, borderColor: isActive ? HomEaseColors.pine : HomEaseColors.hairline) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(isActive ? "Smart Booking Active" : "Smart Booking: \(policy.status.capitalized)")
-                                    .font(HomEaseFont.ui(13.5, weight: .bold))
-                                    .foregroundStyle(HomEaseColors.pine)
-                                let minTxt = policy.minRating.map { String(format: " · ≥ %.1f★", $0) } ?? ""
-                                Text("Max Rs \(policy.maxPriceRs)\(minTxt) · \(policy.strategy.replacingOccurrences(of: "_", with: " "))")
-                                    .font(HomEaseFont.ui(12, weight: .medium))
-                                    .foregroundStyle(HomEaseColors.quiet)
-                            }
-                            Spacer()
-                            if isActive {
-                                Button(Strings.copy(en: "Stop", ur: "روکیں", viewModel.language)) {
-                                    viewModel.stopSmartBooking(jobId: policy.jobId, policyId: policy.id)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(stageHeading)
+                                        .font(HomEaseFont.ui(13.5, weight: .bold))
+                                        .foregroundStyle(HomEaseColors.pine)
+                                    let minTxt = policy.minRating.map { String(format: " · ≥ %.1f★", $0) } ?? ""
+                                    let negTxt = policy.autoNegotiate ? " · Auto-negotiate ON" : ""
+                                    Text("Max Rs \(policy.maxPriceRs)\(minTxt) · \(policy.strategy.replacingOccurrences(of: "_", with: " "))\(negTxt)")
+                                        .font(HomEaseFont.ui(12, weight: .medium))
+                                        .foregroundStyle(HomEaseColors.quiet)
+                                    if let reason = policy.statusReason, !reason.isEmpty {
+                                        Text(reason)
+                                            .font(HomEaseFont.ui(11.5, weight: .medium))
+                                            .foregroundStyle(HomEaseColors.ink)
+                                    }
                                 }
-                                .font(HomEaseFont.ui(12, weight: .bold))
-                                .foregroundStyle(HomEaseColors.madderClay)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(HomEaseColors.madderClay, lineWidth: 1))
+                                Spacer()
+                                if isActive {
+                                    Button(Strings.copy(en: "Stop", ur: "روکیں", viewModel.language)) {
+                                        viewModel.stopSmartBooking(jobId: policy.jobId, policyId: policy.id)
+                                    }
+                                    .font(HomEaseFont.ui(12, weight: .bold))
+                                    .foregroundStyle(HomEaseColors.madderClay)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(HomEaseColors.madderClay, lineWidth: 1))
+                                }
+                            }
+                            if let events = viewModel.dispatchProgress?.negotiationEvents, !events.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(Strings.copy(en: "NEGOTIATION HISTORY", ur: "مذاکرات کی سرگزشت", viewModel.language))
+                                        .font(HomEaseFont.ui(10.5, weight: .bold))
+                                        .foregroundStyle(HomEaseColors.quiet)
+                                    ForEach(events.suffix(6)) { ev in
+                                        HStack(alignment: .top, spacing: 6) {
+                                            Circle()
+                                                .fill(ev.eventType == "counteroffer_sent" || ev.eventType == "assigned_within_budget" ? HomEaseColors.pine : HomEaseColors.quiet)
+                                                .frame(width: 5, height: 5)
+                                                .padding(.top, 5)
+                                            Text(ev.summary)
+                                                .font(HomEaseFont.ui(11.5, weight: .medium))
+                                                .foregroundStyle(HomEaseColors.ink)
+                                        }
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(HomEaseColors.card)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
                         }
                     }
@@ -529,14 +591,14 @@ struct CustomerRequestFlowView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(Strings.copy(en: "Enable Smart Booking?", ur: "سمارٹ بکنگ فعال کریں؟", viewModel.language))
                                     .font(HomEaseFont.ui(13, weight: .bold))
-                                Text("Auto-confirm best pro ≤ Rs \(job.budgetRs)")
+                                Text("Auto-confirm & counteroffer ≤ Rs \(job.budgetRs)")
                                     .font(HomEaseFont.ui(11.5, weight: .medium))
                                     .foregroundStyle(HomEaseColors.quiet)
                             }
                             Spacer()
                             Button(Strings.copy(en: "Activate", ur: "فعال کریں", viewModel.language)) {
                                 viewModel.enableSmartBookingOnActiveJob(
-                                    SmartBookingPolicyConfig(enabled: true, maxPriceRs: max(job.budgetRs, 200), minRating: 4.5, strategy: viewModel.offerSortStrategy.rawValue, maxWaitMinutes: 30)
+                                    SmartBookingPolicyConfig(enabled: true, maxPriceRs: max(job.budgetRs, 200), minRating: 4.5, strategy: viewModel.offerSortStrategy.rawValue, maxWaitMinutes: 30, autoNegotiate: true)
                                 )
                             }
                             .font(HomEaseFont.ui(12.5, weight: .bold))
@@ -871,7 +933,8 @@ struct CustomerRequestFlowView: View {
             maxPriceRs: max(budget, 200),
             minRating: smartMinRating,
             strategy: smartStrategy.rawValue,
-            maxWaitMinutes: smartWaitMinutes
+            maxWaitMinutes: smartWaitMinutes,
+            autoNegotiate: smartAutoNegotiate
         ) : nil
 
         Task {

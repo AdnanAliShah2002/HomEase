@@ -919,12 +919,28 @@ struct CustomerConciergeView: View {
             Image(systemName: "sparkles")
                 .foregroundStyle(HomEaseColors.conciergeEmeraldDeep)
             VStack(alignment: .leading, spacing: 2) {
-                Text(Strings.copy(en: "Smart Booking Active", ur: "سمارٹ بکنگ فعال ہے", viewModel.language))
+                let heading: String = {
+                    if policy.negotiationState == "counteroffer_submitted" {
+                        return Strings.copy(en: "HomEase Counteroffer Submitted", ur: "ہوم ایز کاؤنٹر آفر بھیج دی گئی", viewModel.language)
+                    } else if policy.negotiationState == "negotiating" {
+                        return Strings.copy(en: "HomEase Negotiating Offer", ur: "ہوم ایز پیشکش پر بات چیت کر رہا ہے", viewModel.language)
+                    } else if policy.autoNegotiate {
+                        return Strings.copy(en: "Smart Booking · Auto-Negotiate", ur: "سمارٹ بکنگ · خودکار مذاکرات", viewModel.language)
+                    } else {
+                        return Strings.copy(en: "Smart Booking Active", ur: "سمارٹ بکنگ فعال ہے", viewModel.language)
+                    }
+                }()
+                Text(heading)
                     .font(HomEaseFont.ui(13.5, weight: .bold))
                 let minR = policy.minRating.map { String(format: " · ≥ %.1f★", $0) } ?? ""
                 Text("Cap Rs \(policy.maxPriceRs)\(minR) · \(policy.maxWaitMinutes)m")
                     .font(HomEaseFont.ui(12, weight: .medium))
                     .foregroundStyle(HomEaseColors.quiet)
+                if let reason = policy.statusReason, !reason.isEmpty {
+                    Text(reason)
+                        .font(HomEaseFont.ui(11.5, weight: .medium))
+                        .foregroundStyle(HomEaseColors.pine)
+                }
             }
             Spacer()
             Button(Strings.copy(en: "Pause", ur: "روکیں", viewModel.language)) {

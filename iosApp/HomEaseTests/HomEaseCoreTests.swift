@@ -1028,4 +1028,63 @@ final class HomEaseCoreTests: XCTestCase {
         XCTAssertFalse(redacted.contains("PK36SCBL"))
         XCTAssertTrue(redacted.contains("6 years"))
     }
+
+    func testPhase11AutonomousCounterofferAndNegotiationTimeline() {
+        let parsedOffer = HomEaseSupabaseClient.parseOffer([
+            "id": "off-p11-1",
+            "job_id": "job-p11-1",
+            "provider_id": "prov-1",
+            "provider_phone": "+923001112233",
+            "provider_name": "Zubair Electric",
+            "offer_price_rs": 1350,
+            "counter_price_rs": 1350,
+            "distance_km": 1.4,
+            "provider_rating": 4.9,
+            "status": "pending",
+            "version": 2,
+            "negotiation_state": "homease_counter_sent",
+            "homease_counter_price_rs": 1200,
+            "homease_counter_policy_id": "pol-1"
+        ])
+        XCTAssertEqual(parsedOffer?.effectivePriceRs, 1350)
+        XCTAssertEqual(parsedOffer?.negotiationState, "homease_counter_sent")
+        XCTAssertEqual(parsedOffer?.homeaseCounterPriceRs, 1200)
+        XCTAssertEqual(parsedOffer?.homeaseCounterPolicyId, "pol-1")
+
+        let cfgDefault = SmartBookingPolicyConfig(enabled: true, maxPriceRs: 1200)
+        XCTAssertFalse(cfgDefault.autoNegotiate)
+
+        let policy = SmartBookingPolicySnapshot(
+            id: "pol-1",
+            jobId: "job-p11-1",
+            status: "active",
+            maxPriceRs: 1200,
+            minRating: 4.5,
+            strategy: "lowest_price",
+            autoNegotiate: true,
+            negotiationState: "counteroffer_submitted",
+            negotiationCount: 1
+        )
+        let ev = NegotiationEventSnapshot(
+            id: "ev-1",
+            eventType: "counteroffer_sent",
+            actor: "homease_auto",
+            providerName: "Zubair Electric",
+            amountRs: 1200,
+            previousAmountRs: 1350,
+            summary: "HomEase countered Rs 1350 offer with Rs 1200"
+        )
+        let progress = DispatchProgressSnapshot(
+            jobId: "job-p11-1",
+            jobStatus: "searching",
+            latestPolicy: policy,
+            negotiationStage: "counteroffer_submitted",
+            activeCounteroffersCount: 1,
+            negotiationEvents: [ev]
+        )
+        XCTAssertEqual(progress.negotiationStage, "counteroffer_submitted")
+        XCTAssertEqual(progress.activeCounteroffersCount, 1)
+        XCTAssertEqual(progress.negotiationEvents.first?.amountRs, 1200)
+        XCTAssertTrue(progress.latestPolicy?.autoNegotiate == true)
+    }
 }
