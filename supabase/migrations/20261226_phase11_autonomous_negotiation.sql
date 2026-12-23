@@ -80,10 +80,15 @@ begin
 end;
 $$;
 
--- Backfill initial_offer_price_rs safely for existing rows
-update public.job_offers
-set initial_offer_price_rs = coalesce(nullif(counter_price_rs, 0), offer_price_rs)
-where initial_offer_price_rs is null;
+-- Backfill initial_offer_price_rs safely for existing rows (honoring RPC-only trigger)
+do $$
+begin
+  perform set_config('homease.allow_offer_mutation', 'true', true);
+  update public.job_offers
+  set initial_offer_price_rs = coalesce(nullif(counter_price_rs, 0), offer_price_rs)
+  where initial_offer_price_rs is null;
+end;
+$$;
 
 -- ----------------------------------------------------------------------------
 -- 2. Negotiation Event Audit & Timeline Table
