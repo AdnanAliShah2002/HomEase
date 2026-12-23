@@ -519,8 +519,18 @@ fun ConciergeSheet(
                                 Icon(Icons.Default.AutoAwesome, null, tint = ConciergeEmeraldDeep, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
+                                    val stageHeading = when {
+                                        activeSmartPolicy.negotiationState == "counteroffer_submitted" ->
+                                            copy("HomEase Counteroffer Submitted", "ہوم ایز نے کاؤنٹر آفر بھیج دی ہے")
+                                        activeSmartPolicy.negotiationState == "negotiating" ->
+                                            copy("HomEase Negotiating Offer", "ہوم ایز پیشکش پر بات چیت کر رہا ہے")
+                                        activeSmartPolicy.autoNegotiate ->
+                                            copy("Smart Booking · Auto-Negotiate Active", "سمارٹ بکنگ · خودکار مذاکرات فعال")
+                                        else ->
+                                            copy("Smart Booking Active", "سمارٹ بکنگ فعال ہے")
+                                    }
                                     Text(
-                                        text = copy("Smart Booking Active", "سمارٹ بکنگ فعال ہے"),
+                                        text = stageHeading,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.5.sp,
                                         color = ConciergeInk
@@ -531,6 +541,13 @@ fun ConciergeSheet(
                                         fontSize = 12.sp,
                                         color = ConciergeQuiet
                                     )
+                                    activeSmartPolicy.statusReason?.let { reason ->
+                                        Text(
+                                            text = reason,
+                                            fontSize = 11.5.sp,
+                                            color = ConciergePine
+                                        )
+                                    }
                                 }
                                 TextButton(
                                     onClick = { onStopSmartBooking(activeSmartPolicy.jobId, activeSmartPolicy.id) },

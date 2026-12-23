@@ -1533,6 +1533,7 @@ class HomEaseSupabaseClient(
                 put("p_sb_max_wait_minutes", (smartPolicyConfig?.maxWaitMinutes ?: 30).coerceIn(5, 240))
                 put("p_sb_conversation_id", JSONObject.NULL)
                 put("p_sb_created_by", "manual_ui")
+                put("p_sb_auto_negotiate", smartPolicyConfig?.autoNegotiate == true)
             }.toString()
 
             val execResult = executeAuthenticated { headers ->
@@ -1574,7 +1575,10 @@ class HomEaseSupabaseClient(
                         expiresAt = it.optString("expires_at", ""),
                         version = it.optInt("version", 1),
                         statusReason = it.optString("status_reason", "").takeIf { s -> s.isNotBlank() && s != "null" },
-                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" }
+                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" },
+                        autoNegotiate = it.optBoolean("auto_negotiate", smartPolicyConfig?.autoNegotiate == true),
+                        negotiationState = it.optString("negotiation_state", "idle"),
+                        negotiationCount = it.optInt("negotiation_count", 0)
                     )
                 }
                 val immediateExec = sbObj?.optJSONObject("execution")?.optBoolean("executed", false) == true
@@ -3082,7 +3086,8 @@ class HomEaseSupabaseClient(
         maxWaitMinutes: Int = 30,
         requirePriorProvider: Boolean = false,
         priorProviderId: String? = null,
-        createdBy: String = "manual_ui"
+        createdBy: String = "manual_ui",
+        autoNegotiate: Boolean = false
     ): Result<Pair<SmartBookingPolicySnapshot?, Boolean>> = withContext(Dispatchers.IO) {
         try {
             val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/enable_smart_booking_policy_atomic"
@@ -3097,6 +3102,7 @@ class HomEaseSupabaseClient(
                 put("p_max_wait_minutes", maxWaitMinutes.coerceIn(5, 240))
                 put("p_conversation_id", JSONObject.NULL)
                 put("p_created_by", createdBy)
+                put("p_auto_negotiate", autoNegotiate)
             }.toString()
             val execResult = executeAuthenticated { headers ->
                 Request.Builder()
@@ -3128,7 +3134,10 @@ class HomEaseSupabaseClient(
                         expiresAt = it.optString("expires_at", ""),
                         version = it.optInt("version", 1),
                         statusReason = it.optString("status_reason", "").takeIf { s -> s.isNotBlank() && s != "null" },
-                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" }
+                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" },
+                        autoNegotiate = it.optBoolean("auto_negotiate", autoNegotiate),
+                        negotiationState = it.optString("negotiation_state", "idle"),
+                        negotiationCount = it.optInt("negotiation_count", 0)
                     )
                 }
                 val executed = json.optJSONObject("execution")?.optBoolean("executed", false) == true
@@ -3206,8 +3215,31 @@ class HomEaseSupabaseClient(
                         expiresAt = it.optString("expires_at", ""),
                         version = it.optInt("version", 1),
                         statusReason = it.optString("status_reason", "").takeIf { s -> s.isNotBlank() && s != "null" },
-                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" }
+                        selectedOfferId = it.optString("selected_offer_id", "").takeIf { s -> s.isNotBlank() && s != "null" },
+                        autoNegotiate = it.optBoolean("auto_negotiate", false),
+                        negotiationState = it.optString("negotiation_state", "idle"),
+                        negotiationCount = it.optInt("negotiation_count", 0)
                     )
+                }
+                val negArr = json.optJSONArray("negotiation_events")
+                val negEvents = buildList {
+                    if (negArr != null) {
+                        for (i in 0 until negArr.length()) {
+                            val ev = negArr.optJSONObject(i) ?: continue
+                            add(
+                                NegotiationEventSnapshot(
+                                    id = ev.optString("id", ""),
+                                    eventType = ev.optString("event_type", ""),
+                                    actor = ev.optString("actor", "system"),
+                                    providerName = ev.optString("provider_name", "").takeIf { s -> s.isNotBlank() && s != "null" },
+                                    amountRs = if (ev.has("amount_rs") && !ev.isNull("amount_rs")) ev.optInt("amount_rs") else null,
+                                    previousAmountRs = if (ev.has("previous_amount_rs") && !ev.isNull("previous_amount_rs")) ev.optInt("previous_amount_rs") else null,
+                                    summary = ev.optString("summary", ""),
+                                    createdAt = ev.optString("created_at", "")
+                                )
+                            )
+                        }
+                    }
                 }
                 Result.success(
                     DispatchProgressSnapshot(
@@ -3221,9 +3253,58 @@ class HomEaseSupabaseClient(
                         maxRadiusKm = dr?.optDouble("max_radius_km", 40.0) ?: 40.0,
                         notifiedCountTotal = dr?.optInt("notified_count_total", 0) ?: 0,
                         dispatchStatus = dr?.optString("status", "active") ?: "active",
-                        latestPolicy = policy
+                        latestPolicy = policy,
+                        negotiationStage = json.optString("negotiation_stage", "searching"),
+                        activeCounteroffersCount = json.optInt("active_counteroffers_count", 0),
+                        negotiationEvents = negEvents
                     )
                 )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Provider responds to an autonomous HomEase counteroffer: accept | decline | revise.
+     */
+    suspend fun respondToHomeaseCounteroffer(
+        offerId: String,
+        action: String,
+        expectedVersion: Int,
+        revisedPriceRs: Int? = null,
+        offerNote: String? = null
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val rpcUrl = "$SUPABASE_URL/rest/v1/rpc/respond_to_homease_counteroffer_atomic"
+            val payload = JSONObject().apply {
+                put("p_offer_id", offerId)
+                put("p_action", action.lowercase())
+                put("p_expected_version", expectedVersion)
+                put("p_revised_price_rs", revisedPriceRs ?: JSONObject.NULL)
+                put("p_offer_note", offerNote?.takeIf { it.isNotBlank() }?.trim()?.take(240) ?: JSONObject.NULL)
+            }.toString()
+            val execResult = executeAuthenticated { headers ->
+                Request.Builder()
+                    .url(rpcUrl)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .build()
+            }
+            if (execResult.isFailure) return@withContext Result.failure(execResult.exceptionOrNull() ?: SessionExpiredException())
+            execResult.getOrThrow().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) {
+                    val msg = try {
+                        JSONObject(raw).optString("message", "").ifBlank { raw }
+                    } catch (_: Exception) { raw }
+                    return@withContext Result.failure(IOException(msg.ifBlank { "Unable to respond to counteroffer" }))
+                }
+                val out = JSONObject(raw)
+                if (!out.optBoolean("success", true)) {
+                    return@withContext Result.failure(IOException(out.optString("message", "Counteroffer is no longer valid.")))
+                }
+                Result.success(out)
             }
         } catch (e: Exception) {
             Result.failure(e)

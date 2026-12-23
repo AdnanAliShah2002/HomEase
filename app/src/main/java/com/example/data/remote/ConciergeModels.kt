@@ -71,7 +71,8 @@ data class SmartBookingPolicyConfig(
     val strategy: String = "best_overall",
     val maxWaitMinutes: Int = 30,
     val requirePriorProvider: Boolean = false,
-    val preferredPriorProviderId: String? = null
+    val preferredPriorProviderId: String? = null,
+    val autoNegotiate: Boolean = false
 )
 
 data class SmartBookingPolicySnapshot(
@@ -85,7 +86,21 @@ data class SmartBookingPolicySnapshot(
     val expiresAt: String = "",
     val version: Int = 1,
     val statusReason: String? = null,
-    val selectedOfferId: String? = null
+    val selectedOfferId: String? = null,
+    val autoNegotiate: Boolean = false,
+    val negotiationState: String = "idle",
+    val negotiationCount: Int = 0
+)
+
+data class NegotiationEventSnapshot(
+    val id: String,
+    val eventType: String,
+    val actor: String,
+    val providerName: String? = null,
+    val amountRs: Int? = null,
+    val previousAmountRs: Int? = null,
+    val summary: String,
+    val createdAt: String = ""
 )
 
 data class DispatchProgressSnapshot(
@@ -99,7 +114,10 @@ data class DispatchProgressSnapshot(
     val maxRadiusKm: Double = 40.0,
     val notifiedCountTotal: Int = 0,
     val dispatchStatus: String = "active",
-    val latestPolicy: SmartBookingPolicySnapshot? = null
+    val latestPolicy: SmartBookingPolicySnapshot? = null,
+    val negotiationStage: String = "searching",
+    val activeCounteroffersCount: Int = 0,
+    val negotiationEvents: List<NegotiationEventSnapshot> = emptyList()
 )
 
 data class ConciergeDraftPlan(

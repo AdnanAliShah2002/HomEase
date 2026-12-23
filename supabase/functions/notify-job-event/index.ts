@@ -1008,16 +1008,89 @@ serve(async (req) => {
       }
     }
 
-    // 2. New or revised offer -> notify job customer
+    // 2. New, revised, or HomEase-countered offer -> notify job customer or offering provider
     else if (table === "job_offers" && (type === "INSERT" || type === "UPDATE") && String(record.id ?? "")) {
       const offerId = String(record.id)
       const { data: offerRow } = await supabaseAdmin
         .from("job_offers")
-        .select("provider_name, offer_price_rs, counter_price_rs, status, is_same_price, version")
+        .select("provider_id, provider_name, offer_price_rs, counter_price_rs, initial_offer_price_rs, homease_counter_price_rs, negotiation_state, status, is_same_price, version")
         .eq("id", offerId)
         .maybeSingle()
 
-      if (offerRow && String(offerRow.status ?? "").toLowerCase() === "pending" && authoritativeJob.customer_id) {
+      const offerNegState = String(offerRow?.negotiation_state ?? "").toLowerCase()
+      const oldNegState = String(oldRecord.negotiation_state ?? "").toLowerCase()
+      const counterRs = Number(offerRow?.homease_counter_price_rs ?? 0)
+
+      if (
+        offerRow &&
+        String(offerRow.status ?? "").toLowerCase() === "pending" &&
+        offerNegState === "homease_counter_sent" &&
+        oldNegState !== "homease_counter_sent" &&
+        counterRs > 0 &&
+        offerRow.provider_id
+      ) {
+        const provId = String(offerRow.provider_id)
+        const ver = offerRow.version ?? 1
+        const origAsk = offerRow.initial_offer_price_rs ?? offerRow.counter_price_rs ?? offerRow.offer_price_rs ?? counterRs
+        const dedupeKey = `homease_counter:${offerId}:v${ver}`
+        const claim = await claimNotificationEventAtomic(supabaseAdmin, dedupeKey, "counteroffer_sent", authoritativeJob.id)
+        if (claim.error) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Could not claim notification event", retryable: true }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 503 },
+          )
+        }
+        if (!claim.claimed) {
+          skippedDuplicate = true
+        } else {
+          const { data: pTokens } = await supabaseAdmin
+            .from("device_tokens")
+            .select("fcm_token, user_id")
+            .eq("user_id", provId)
+
+          await dispatchToTargets(
+            dedupeKey,
+            (pTokens ?? []) as TokenTarget[],
+            `HomEase Counteroffer: Rs. ${counterRs}`,
+            `HomEase countered your Rs. ${origAsk} offer for ${authoritativeJob.service_title || "this job"} at Rs. ${counterRs}. Accept, Decline, or Revise.`,
+            {
+              type: "homease_counteroffer",
+              event_id: dedupeKey,
+              job_id: String(authoritativeJob.id),
+              offer_id: offerId,
+              counter_price_rs: String(counterRs),
+            },
+            "homease_offers",
+            claim.attempts,
+          )
+
+          if (authoritativeJob.customer_id) {
+            const { data: cTokens } = await supabaseAdmin
+              .from("device_tokens")
+              .select("fcm_token, user_id")
+              .eq("user_id", authoritativeJob.customer_id)
+
+            await dispatchToTargets(
+              `cust_${dedupeKey}`,
+              (cTokens ?? []) as TokenTarget[],
+              "HomEase Sent a Counteroffer",
+              `HomEase countered ${offerRow.provider_name || "a technician"}'s Rs. ${origAsk} offer with your Rs. ${counterRs} limit.`,
+              {
+                type: "negotiation_update",
+                event_id: `cust_${dedupeKey}`,
+                job_id: String(authoritativeJob.id),
+                offer_id: offerId,
+                counter_price_rs: String(counterRs),
+              },
+              "homease_offers",
+              claim.attempts,
+            )
+          }
+
+          finalOutcome = computeEventOutcome()
+          await finalizeNotificationEvent(supabaseAdmin, dedupeKey, finalOutcome.eventStatus, finalOutcome.summaryError)
+        }
+      } else if (offerRow && String(offerRow.status ?? "").toLowerCase() === "pending" && authoritativeJob.customer_id) {
         const price = offerRow.counter_price_rs ?? offerRow.offer_price_rs ?? 0
         const ver = offerRow.version ?? 1
         const dedupeKey = `offer_received:${offerId}:v${ver}`

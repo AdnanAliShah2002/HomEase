@@ -268,6 +268,7 @@ fun CustomerRequestFlowScreen(
         mutableStateOf(if (selectedBookingType == "instant") "fastest_available" else "compare_offers")
     }
     var smartBookingEnabledInPlan by remember { mutableStateOf(false) }
+    var smartBookingAutoNegotiate by remember { mutableStateOf(false) }
     var smartBookingMinRating by remember { mutableStateOf<Double?>(4.5) }
     var smartBookingWaitMinutes by remember { mutableStateOf(30) }
     var smartBookingStrategy by remember { mutableStateOf(OfferSortStrategy.BEST_OVERALL) }
@@ -432,7 +433,8 @@ fun CustomerRequestFlowScreen(
                                             minRating = smartBookingMinRating,
                                             strategy = smartBookingStrategy.wireName,
                                             maxWaitMinutes = smartBookingWaitMinutes,
-                                            preferredPriorProviderId = null
+                                            preferredPriorProviderId = null,
+                                            autoNegotiate = smartBookingAutoNegotiate
                                         )
                                     )
                                 } else {
@@ -1371,6 +1373,36 @@ fun CustomerRequestFlowScreen(
                                             }
                                         }
                                     }
+                                    Surface(
+                                        onClick = { smartBookingAutoNegotiate = !smartBookingAutoNegotiate },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (smartBookingAutoNegotiate) ConciergePine else ConciergeCard,
+                                        border = BorderStroke(1.dp, if (smartBookingAutoNegotiate) ConciergePine else ConciergeHairline),
+                                        modifier = Modifier.testTag("smart_booking_auto_negotiate_toggle")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = if (smartBookingAutoNegotiate) Color.White else ConciergePine,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (isUrdu) {
+                                                    "زیادہ پیشکشوں پر Rs ${if (isDiagnostic) inspectionFee else parsedOffer} تک خودکار کاؤنٹر آفر کریں"
+                                                } else {
+                                                    "Auto-negotiate counteroffers up to Rs ${if (isDiagnostic) inspectionFee else parsedOffer}"
+                                                },
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (smartBookingAutoNegotiate) Color.White else ConciergeInk
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1642,7 +1674,20 @@ fun FindingProvidersView(
             if (activeSmartPolicy != null && activeSmartPolicy.jobId == request.remoteId) {
                 item {
                     val isActive = activeSmartPolicy.status.equals("active", true)
-                    Row(
+                    val negStage = dispatchProgress?.negotiationStage ?: "searching"
+                    val stageTitle = when (negStage) {
+                        "counteroffer_submitted" -> if (isUrdu) "کاؤنٹر آفر بھیج دی گئی" else "Counteroffer submitted"
+                        "negotiating" -> if (isUrdu) "ہوم ایز پیشکش پر بات چیت کر رہا ہے" else "HomEase is negotiating an offer"
+                        "secured_within_budget" -> if (isUrdu) "بجٹ کے اندر ماہر مقرر ہو گیا" else "Technician secured within budget"
+                        "booking_confirmed_tracking" -> if (isUrdu) "بکنگ کنفرم اور لائیو ٹریکنگ دستیاب ہے" else "Booking confirmed and live tracking available"
+                        else -> when (activeSmartPolicy.status.lowercase()) {
+                            "active" -> if (isUrdu) "مناسب ماہرین کی تلاش جاری ہے" else "Searching for suitable technicians"
+                            "executed" -> if (isUrdu) "بجٹ کے اندر ماہر مقرر ہو گیا" else "Technician secured within budget"
+                            "expired" -> if (isUrdu) "سمارٹ بکنگ کا وقت ختم ہو گیا" else "Smart Booking expired"
+                            else -> if (isUrdu) "سمارٹ بکنگ بند ہے" else "Smart Booking stopped"
+                        }
+                    }
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
@@ -1650,84 +1695,155 @@ fun FindingProvidersView(
                             .border(1.dp, if (isActive) ConciergePine else ConciergeHairline, RoundedCornerShape(16.dp))
                             .padding(14.dp)
                             .testTag("smart_booking_status_card"),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            val titleTxt = when (activeSmartPolicy.status.lowercase()) {
-                                "active" -> if (isUrdu) "سمارٹ بکنگ فعال ہے" else "Smart Booking active"
-                                "executed" -> if (isUrdu) "سمارٹ بکنگ مکمل ہو گئی" else "Suitable offer booked"
-                                "expired" -> if (isUrdu) "سمارٹ بکنگ کا وقت ختم ہو گیا" else "Smart Booking expired"
-                                else -> if (isUrdu) "سمارٹ بکنگ بند ہے" else "Smart Booking stopped"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(stageTitle, fontFamily = uiFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
+                                val minTxt = activeSmartPolicy.minRating?.let { " · ≥ ${it}★" } ?: ""
+                                val negTxt = if (activeSmartPolicy.autoNegotiate) {
+                                    if (isUrdu) " · خودکار مذاکرات آن" else " · Auto-negotiate ON"
+                                } else ""
+                                Text(
+                                    text = "Max Rs ${activeSmartPolicy.maxPriceRs}$minTxt · ${activeSmartPolicy.strategy.replace('_', ' ')}$negTxt",
+                                    fontFamily = uiFont,
+                                    fontSize = 12.sp,
+                                    color = ConciergeQuiet
+                                )
+                                activeSmartPolicy.statusReason?.let { reason ->
+                                    Text(reason, fontFamily = uiFont, fontSize = 11.5.sp, color = ConciergeInk)
+                                }
                             }
-                            Text(titleTxt, fontFamily = uiFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ConciergePine)
-                            val minTxt = activeSmartPolicy.minRating?.let { " · ≥ ${it}★" } ?: ""
-                            Text(
-                                text = "Max Rs ${activeSmartPolicy.maxPriceRs}$minTxt · ${activeSmartPolicy.strategy.replace('_', ' ')}",
-                                fontFamily = uiFont,
-                                fontSize = 12.sp,
-                                color = ConciergeQuiet
-                            )
-                            activeSmartPolicy.statusReason?.let { reason ->
-                                Text(reason, fontFamily = uiFont, fontSize = 11.5.sp, color = ConciergeQuiet)
+                            if (isActive) {
+                                OutlinedButton(
+                                    onClick = { onStopSmartBooking(activeSmartPolicy.jobId, activeSmartPolicy.id) },
+                                    border = BorderStroke(1.dp, MadderClay),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("stop_smart_booking_btn")
+                                ) {
+                                    Text(
+                                        text = if (isUrdu) "روکیں" else "Stop",
+                                        color = MadderClay,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
-                        if (isActive) {
-                            OutlinedButton(
-                                onClick = { onStopSmartBooking(activeSmartPolicy.jobId, activeSmartPolicy.id) },
-                                border = BorderStroke(1.dp, MadderClay),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("stop_smart_booking_btn")
+
+                        val events = dispatchProgress?.negotiationEvents.orEmpty()
+                        if (events.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ConciergeCard)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = if (isUrdu) "روکیں" else "Stop",
-                                    color = MadderClay,
+                                    text = if (isUrdu) "مذاکرات کی سرگزشت" else "NEGOTIATION HISTORY",
+                                    fontFamily = uiFont,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    color = ConciergeQuiet
                                 )
+                                events.takeLast(6).forEach { ev ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 5.dp)
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (ev.eventType == "counteroffer_sent" || ev.eventType == "assigned_within_budget") ConciergePine else ConciergeQuiet)
+                                        )
+                                        Text(
+                                            text = ev.summary,
+                                            fontFamily = uiFont,
+                                            fontSize = 11.5.sp,
+                                            color = ConciergeInk,
+                                            lineHeight = 16.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             } else if (!request.remoteId.isNullOrBlank() && request.dispatchMode != "fastest_available") {
                 item {
-                    Row(
+                    var inlineAutoNegotiate by remember { mutableStateOf(true) }
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(ConciergeTint)
                             .border(1.dp, ConciergeHairline, RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = if (isUrdu) "خودکار سمارٹ بکنگ فعال کریں؟" else "Enable Smart Booking?",
-                                fontFamily = uiFont,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ConciergeInk
-                            )
-                            Text(
-                                text = if (isUrdu) "Rs ${request.budgetRs} تک بہترین اہل پیشکش فوری بک کریں" else "Auto-confirm best pro ≤ Rs ${request.budgetRs}",
-                                fontFamily = uiFont,
-                                fontSize = 11.5.sp,
-                                color = ConciergeQuiet
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                onEnableSmartBooking(
-                                    SmartBookingPolicyConfig(
-                                        enabled = true,
-                                        maxPriceRs = request.budgetRs.coerceAtLeast(200),
-                                        minRating = 4.5,
-                                        strategy = offerSortStrategy.wireName,
-                                        maxWaitMinutes = 30
-                                    )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isUrdu) "خودکار سمارٹ بکنگ فعال کریں؟" else "Enable Smart Booking?",
+                                    fontFamily = uiFont,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ConciergeInk
+                                )
+                                Text(
+                                    text = if (isUrdu) "Rs ${request.budgetRs} تک بہترین اہل پیشکش فوری بک کریں" else "Auto-confirm best pro ≤ Rs ${request.budgetRs}",
+                                    fontFamily = uiFont,
+                                    fontSize = 11.5.sp,
+                                    color = ConciergeQuiet
                                 )
                             }
+                            TextButton(
+                                onClick = {
+                                    onEnableSmartBooking(
+                                        SmartBookingPolicyConfig(
+                                            enabled = true,
+                                            maxPriceRs = request.budgetRs.coerceAtLeast(200),
+                                            minRating = 4.5,
+                                            strategy = offerSortStrategy.wireName,
+                                            maxWaitMinutes = 30,
+                                            autoNegotiate = inlineAutoNegotiate
+                                        )
+                                    )
+                                }
+                            ) {
+                                Text(if (isUrdu) "فعال کریں" else "Activate", fontWeight = FontWeight.Bold, color = ConciergePine, fontSize = 12.5.sp)
+                            }
+                        }
+                        Surface(
+                            onClick = { inlineAutoNegotiate = !inlineAutoNegotiate },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (inlineAutoNegotiate) ConciergePineSoft else ConciergeCard,
+                            border = BorderStroke(1.dp, if (inlineAutoNegotiate) ConciergePine else ConciergeHairline)
                         ) {
-                            Text(if (isUrdu) "فعال کریں" else "Activate", fontWeight = FontWeight.Bold, color = ConciergePine, fontSize = 12.5.sp)
+                            Text(
+                                text = if (inlineAutoNegotiate) {
+                                    if (isUrdu) "✓ خودکار کاؤنٹر آفر شامل (Rs ${request.budgetRs} تک)" else "✓ Auto-negotiate counteroffers at Rs ${request.budgetRs}"
+                                } else {
+                                    if (isUrdu) "خودکار کاؤنٹر آفر فعال کریں" else "+ Include auto-counteroffers up to Rs ${request.budgetRs}"
+                                },
+                                fontFamily = uiFont,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (inlineAutoNegotiate) ConciergePine else ConciergeQuiet,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }

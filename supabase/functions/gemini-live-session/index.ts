@@ -692,6 +692,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
         strategy: { type: "STRING" },
         max_wait_minutes: { type: "INTEGER" },
         require_prior_provider: { type: "BOOLEAN" },
+        auto_negotiate: { type: "BOOLEAN" },
       },
     },
   },
@@ -842,6 +843,7 @@ VOICE & LANGUAGE RULES (CRITICAL):
      * If full_address is missing, briefly ask them to enter, search, or speak their service address in the animated pop-up.
    - Once any prepare_* tool returns confirmation_created=true, an animated confirmation pop-up appears right in front of them; read back the exact key details (including the confirmed service location) calmly and ask them to tap Confirm & Proceed on the pop-up.
 9. Safety hazards (sparking, gas smell, active flooding): give calm 1122/safety guidance cleanly and set hazard_category in update_service_draft; HomEase is not an emergency responder.
+10. SMART BOOKING & AUTONOMOUS NEGOTIATION: If the customer asks to auto-book within a strict PKR ceiling (and optionally auto-counter over-budget quotes back to that ceiling via auto_negotiate=true), call prepare_smart_booking_policy for explicit confirmation. Never raise max_price_rs or change confirmed scope on your own, and use get_smart_booking_status to explain real negotiation progress.
 
 [ACTIVE_CATALOG]: ${JSON.stringify(params.activeCats)}
 [CURRENT_DRAFT]: ${JSON.stringify(draftPreview)}
@@ -2122,6 +2124,7 @@ serve(async (req) => {
             ? Math.max(5, Math.min(240, Math.round(toolArgs.max_wait_minutes)))
             : 30
           const reqPrior = Boolean(toolArgs.require_prior_provider)
+          const autoNeg = Boolean(toolArgs.auto_negotiate)
 
           if (rawJobId) {
             const { data: ownJob } = await supabaseUser
@@ -2141,6 +2144,7 @@ serve(async (req) => {
                 strategy,
                 max_wait_minutes: waitMins,
                 require_prior_provider: reqPrior,
+                auto_negotiate: autoNeg,
               }
               pendingConfirmation = await createConfirmation(supabaseAdmin, {
                 conversationId,
@@ -2200,6 +2204,7 @@ serve(async (req) => {
                 strategy,
                 max_wait_minutes: waitMins,
                 require_prior_provider: reqPrior,
+                auto_negotiate: autoNeg,
               },
             }
             await supabaseUser

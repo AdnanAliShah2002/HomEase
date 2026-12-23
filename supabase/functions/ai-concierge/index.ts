@@ -567,6 +567,7 @@ const TOOL_DEFINITIONS = [
         strategy: { type: ["string", "null"], enum: ["best_overall", "lowest_price", "highest_rated", "nearest", "prior_trusted", null] },
         max_wait_minutes: { type: ["integer", "null"] },
         require_prior_provider: { type: ["boolean", "null"] },
+        auto_negotiate: { type: ["boolean", "null"] },
       },
     },
   },
@@ -1299,6 +1300,7 @@ serve(async (req) => {
           sb_preferred_prior_provider_id: sb && typeof sb.preferred_prior_provider_id === "string" ? sb.preferred_prior_provider_id : null,
           sb_require_prior_provider: sb ? Boolean(sb.require_prior_provider) : false,
           sb_max_wait_minutes: sb ? Number(sb.max_wait_minutes ?? 30) : 30,
+          sb_auto_negotiate: sb ? Boolean(sb.auto_negotiate) : false,
         }
       } else if (conf.action_name === "accept_job_offer") {
         actionParams = {
@@ -1356,6 +1358,7 @@ serve(async (req) => {
           preferred_prior_provider_id: typeof payload.preferred_prior_provider_id === "string" ? payload.preferred_prior_provider_id : null,
           require_prior_provider: Boolean(payload.require_prior_provider),
           max_wait_minutes: Number(payload.max_wait_minutes ?? 30),
+          auto_negotiate: Boolean(payload.auto_negotiate),
         }
       } else if (conf.action_name === "adjust_booking_budget") {
         const jobId = String(conf.target_job_id ?? payload.job_id ?? "")
@@ -1995,7 +1998,7 @@ Capabilities & Rules:
    - Informational question (answer calmly without creating a draft or booking).
    - New or updated service request (use update_service_draft to capture/update ONLY explicitly provided or corrected facts).
    - Booking/offer/quote enquiry or comparison (call get_customer_bookings, compare_job_offers, get_job_offers, get_smart_booking_status, explain_booking_status, or check_prior_technician_availability).
-   - Autonomous Smart Booking intent (e.g. "find an electrician under Rs 1500 with rating 4.5+ and book automatically"): call prepare_smart_booking_policy so the customer gets an explicit, time-bound Level-3 confirmation card.
+   - Autonomous Smart Booking intent (e.g. "find an electrician under Rs 1500 with rating 4.5+ and book automatically"): call prepare_smart_booking_policy so the customer gets an explicit, time-bound Level-3 confirmation card. If they explicitly ask HomEase to negotiate or counter over-budget bids back at their max budget, set auto_negotiate=true. Never raise max_price_rs or alter scope without explicit customer approval, and always report real negotiation updates from get_smart_booking_status.
    - Budget/negotiation intent (when offers exceed customer budget, use compare_job_offers to explain exact price differences vs configured reference prices and use prepare_budget_adjustment only if the customer wants to update their budget).
    - Consequential action intent (call prepare_booking_submission, prepare_accept_offer, prepare_approve_quote, prepare_cancel_booking, prepare_reschedule_booking, prepare_smart_booking_policy, or prepare_budget_adjustment).
    - Unrelated / out-of-scope request (explain politely we support Plumbing & Water, Electrical & Power, AC & Climate, and Appliance Repair only).
@@ -2678,6 +2681,7 @@ Capabilities & Rules:
               ? Math.max(5, Math.min(240, Math.round(toolInput.max_wait_minutes)))
               : 30
             const reqPrior = Boolean(toolInput.require_prior_provider)
+            const autoNeg = Boolean(toolInput.auto_negotiate)
 
             if (rawJobId) {
               const { data: ownJob } = await supabaseUser
@@ -2698,6 +2702,7 @@ Capabilities & Rules:
                   strategy,
                   max_wait_minutes: waitMins,
                   require_prior_provider: reqPrior,
+                  auto_negotiate: autoNeg,
                 }
                 pendingConfirmation = await createConfirmation(supabaseAdmin, {
                   conversationId,
@@ -2727,6 +2732,7 @@ Capabilities & Rules:
                 strategy,
                 max_wait_minutes: waitMins,
                 require_prior_provider: reqPrior,
+                auto_negotiate: autoNeg,
               }
               const payload = {
                 category_id: draft.category_id,

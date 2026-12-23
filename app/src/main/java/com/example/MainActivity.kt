@@ -379,6 +379,11 @@ class MainActivity : ComponentActivity() {
                                 submittedOffersByJobId = providerSubmittedOffers,
                                 onEditRejectedApplication = { viewModel.openEditRejectedProviderApplication() },
                                 onWithdrawOffer = { offer -> viewModel.withdrawProviderOffer(offer) },
+                                onAcceptHomeaseCounteroffer = { offer -> viewModel.respondToHomeaseCounteroffer(offer, "accept") },
+                                onDeclineHomeaseCounteroffer = { offer -> viewModel.respondToHomeaseCounteroffer(offer, "decline") },
+                                onReviseHomeaseCounteroffer = { _, offer, price, note ->
+                                    viewModel.respondToHomeaseCounteroffer(offer, "revise", revisedPriceRs = price, note = note)
+                                },
                                 onToggleRole = { viewModel.toggleRole() },
                                 onToggleLanguage = { viewModel.toggleLanguage() },
                                 onToggleOnline = { online -> viewModel.toggleProviderOnline(online) },

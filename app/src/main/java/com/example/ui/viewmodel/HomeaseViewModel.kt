@@ -2385,7 +2385,8 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
                 maxWaitMinutes = config.maxWaitMinutes,
                 requirePriorProvider = config.requirePriorProvider,
                 priorProviderId = config.preferredPriorProviderId,
-                createdBy = "manual_ui"
+                createdBy = "manual_ui",
+                autoNegotiate = config.autoNegotiate
             )
             if (res.isFailure) {
                 _requestSubmissionError.value = formatActionError(
@@ -3299,6 +3300,12 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
         val isSamePrice = obj.optBoolean("is_same_price", false)
         val proximitySource = obj.optCleanString("proximity_source")
         val version = obj.optInt("version", 1)
+        val negotiationState = obj.optCleanString("negotiation_state") ?: "none"
+        val homeaseCounterPriceRs = if (obj.has("homease_counter_price_rs") && !obj.isNull("homease_counter_price_rs")) {
+            obj.optInt("homease_counter_price_rs", 0).takeIf { it > 0 }
+        } else null
+        val homeaseCounteredAt = obj.optCleanString("homease_countered_at")
+        val homeaseCounterPolicyId = obj.optCleanString("homease_counter_policy_id")
 
         return JobOfferEntity(
             id = 0,
@@ -3316,7 +3323,11 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             proposedAvailability = proposedAvailability,
             isSamePrice = isSamePrice,
             proximitySource = proximitySource,
-            version = version
+            version = version,
+            negotiationState = negotiationState,
+            homeaseCounterPriceRs = homeaseCounterPriceRs,
+            homeaseCounteredAt = homeaseCounteredAt,
+            homeaseCounterPolicyId = homeaseCounterPolicyId
         )
     }
 
@@ -3737,6 +3748,54 @@ class HomeaseViewModel(application: Application) : AndroidViewModel(application)
             watchProviderJobsAndOffers(resolvedPhone)
 
             _currentDestination.value = AppNavDestination.PROVIDER_HOME
+        }
+    }
+
+    /**
+     * Responds to an autonomous HomEase Smart Booking counteroffer ("accept" | "decline" | "revise").
+     */
+    fun respondToHomeaseCounteroffer(
+        offer: JobOfferEntity,
+        action: String,
+        revisedPriceRs: Int? = null,
+        note: String? = null
+    ) {
+        val offerId = offer.remoteOfferId?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            _providerActionError.value = null
+            _providerActionNotice.value = null
+            val res = supabaseClient.respondToHomeaseCounteroffer(
+                offerId = offerId,
+                action = action,
+                expectedVersion = offer.version,
+                revisedPriceRs = revisedPriceRs,
+                offerNote = note
+            )
+            if (res.isFailure) {
+                _providerActionError.value = formatActionError(
+                    "Counteroffer response failed",
+                    res.exceptionOrNull(),
+                    "Unable to update counteroffer. Refresh offers and try again."
+                )
+                refreshProviderStatus()
+                return@launch
+            }
+            val out = res.getOrThrow()
+            val assigned = out.optBoolean("assigned", false)
+            val assignedToMe = out.optBoolean("assigned_to_caller", false)
+            val act = action.lowercase()
+            _providerActionNotice.value = when {
+                act == "accept" && assignedToMe -> "Counteroffer accepted! Job assigned at Rs ${out.optInt("agreed_price_rs", offer.homeaseCounterPriceRs ?: offer.counterPriceRs)}."
+                act == "accept" && assigned -> "Offer updated; another specialist was selected per customer preference."
+                act == "decline" -> "Counteroffer declined. Customer search continues."
+                act == "revise" && assigned -> "Revised offer accepted automatically!"
+                else -> "Revised offer Rs ${revisedPriceRs ?: offer.counterPriceRs} sent to customer."
+            }
+            val resolvedPhone = _currentUser.value?.phone ?: _currentPhoneNumber.value
+            if (resolvedPhone.isNotBlank()) {
+                watchProviderJobsAndOffers(resolvedPhone)
+            }
+            refreshProviderStatus(userInitiated = false)
         }
     }
 

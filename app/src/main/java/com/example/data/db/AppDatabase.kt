@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         JobMessageEntity::class,
         CallLogEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -97,6 +97,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : androidx.room.migration.Migration(16, 17) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE job_offers ADD COLUMN negotiationState TEXT NOT NULL DEFAULT 'none'")
+                db.execSQL("ALTER TABLE job_offers ADD COLUMN homeaseCounterPriceRs INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE job_offers ADD COLUMN homeaseCounteredAt TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE job_offers ADD COLUMN homeaseCounterPolicyId TEXT DEFAULT NULL")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -104,7 +113,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "homease_database"
                 )
-                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
+                .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                 .fallbackToDestructiveMigration(true)
                 .build()
                 INSTANCE = instance

@@ -138,7 +138,11 @@ data class JobOfferEntity(
     val proposedAvailability: String? = null,
     val isSamePrice: Boolean = false,
     val proximitySource: String? = null,
-    val version: Int = 1
+    val version: Int = 1,
+    val negotiationState: String = "none",
+    val homeaseCounterPriceRs: Int? = null,
+    val homeaseCounteredAt: String? = null,
+    val homeaseCounterPolicyId: String? = null
 )
 
 @Entity(tableName = "service_categories")

@@ -39,9 +39,12 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -849,6 +852,8 @@ fun ProviderBookingsView(
     submittedOffersByJobId: Map<String, com.example.data.db.JobOfferEntity> = emptyMap(),
     availableJobsById: Map<String, ServiceRequestEntity> = emptyMap(),
     onOpenJobDetails: (ServiceRequestEntity) -> Unit = {},
+    onAcceptHomeaseCounteroffer: (com.example.data.db.JobOfferEntity) -> Unit = {},
+    onDeclineHomeaseCounteroffer: (com.example.data.db.JobOfferEntity) -> Unit = {},
     onNavigateToWork: () -> Unit = {}
 ) {
     var internalFilter by remember(selectedFilter) { mutableStateOf(selectedFilter) }
@@ -991,19 +996,23 @@ fun ProviderBookingsView(
                                     .fillMaxWidth()
                                     .clickable { onNavigateToWork() }
                             ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val hasCounter = offer.negotiationState == "homease_counter_sent" && (offer.homeaseCounterPriceRs ?: 0) > 0
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         GlassBadge(
-                                            text = if (isUr) "پیشکش زیر التوا" else "Offer Pending",
-                                            tone = GlassBadgeTone.JADE,
+                                            text = when {
+                                                hasCounter -> if (isUr) "ہوم ایز کاؤنٹر آفر" else "HomEase Counteroffer"
+                                                else -> if (isUr) "پیشکش زیر التوا" else "Offer Pending"
+                                            },
+                                            tone = if (hasCounter) GlassBadgeTone.GOLD else GlassBadgeTone.JADE,
                                             leadingDot = true
                                         )
                                         Text(
-                                            text = "Rs ${NumberFormat.getInstance().format(offeredAmount)}",
+                                            text = "Rs ${NumberFormat.getInstance().format(if (hasCounter) (offer.homeaseCounterPriceRs ?: offeredAmount) else offeredAmount)}",
                                             fontFamily = HomEaseDisplayFont,
                                             fontSize = 18.sp,
                                             color = ConciergePine
@@ -1017,10 +1026,42 @@ fun ProviderBookingsView(
                                     )
                                     val subMeta = listOfNotNull(
                                         matchingJob?.cityArea?.takeIf { it.isNotBlank() },
-                                        offer.offerNote?.takeIf { it.isNotBlank() }
+                                        if (hasCounter) "Your quote: Rs $offeredAmount" else offer.offerNote?.takeIf { it.isNotBlank() }
                                     ).joinToString(" · ")
                                     if (subMeta.isNotBlank()) {
                                         Text(text = subMeta, fontSize = 12.5.sp, color = ConciergeQuiet)
+                                    }
+                                    if (hasCounter) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { onAcceptHomeaseCounteroffer(offer) },
+                                                modifier = Modifier.weight(1f).height(40.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = ConciergePine, contentColor = Color.White)
+                                            ) {
+                                                Text(
+                                                    text = "Accept Rs ${offer.homeaseCounterPriceRs}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onDeclineHomeaseCounteroffer(offer) },
+                                                modifier = Modifier.height(40.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, MadderClay.copy(alpha = 0.4f)),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MadderClay)
+                                            ) {
+                                                Text(
+                                                    text = if (isUr) "مسترد" else "Decline",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

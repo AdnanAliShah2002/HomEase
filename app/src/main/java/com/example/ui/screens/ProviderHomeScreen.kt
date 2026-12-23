@@ -188,6 +188,9 @@ fun ProviderHomeScreen(
     submittedOffersByJobId: Map<String, com.example.data.db.JobOfferEntity> = emptyMap(),
     onEditRejectedApplication: () -> Unit = {},
     onWithdrawOffer: (com.example.data.db.JobOfferEntity) -> Unit = {},
+    onAcceptHomeaseCounteroffer: (com.example.data.db.JobOfferEntity) -> Unit = {},
+    onDeclineHomeaseCounteroffer: (com.example.data.db.JobOfferEntity) -> Unit = {},
+    onReviseHomeaseCounteroffer: (ServiceRequestEntity, com.example.data.db.JobOfferEntity, Int, String?) -> Unit = { _, _, _, _ -> },
     onToggleRole: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleOnline: (Boolean) -> Unit,
@@ -273,7 +276,11 @@ fun ProviderHomeScreen(
                 counterNoteInput = ""
             },
             onSubmit = { price, note ->
-                onCounterJob(job, price, note)
+                if (existingOffer?.negotiationState == "homease_counter_sent") {
+                    onReviseHomeaseCounteroffer(job, existingOffer, price, note)
+                } else {
+                    onCounterJob(job, price, note)
+                }
                 counterTargetJob = null
                 counterNoteInput = ""
             }
@@ -380,6 +387,8 @@ fun ProviderHomeScreen(
                             onSelectFilter = { selectedJobsFilter = it },
                             submittedOffersByJobId = submittedOffersByJobId,
                             availableJobsById = availableById,
+                            onAcceptHomeaseCounteroffer = onAcceptHomeaseCounteroffer,
+                            onDeclineHomeaseCounteroffer = onDeclineHomeaseCounteroffer,
                             onNavigateToWork = { currentNavTab = "jobs" }
                         )
                     }
@@ -1174,6 +1183,8 @@ fun ProviderHomeScreen(
                                             onAccept = { onAcceptJob(job) },
                                             onReject = { onRejectJob(job) },
                                             onWithdrawOffer = { submittedOffer?.let { onWithdrawOffer(it) } },
+                                            onAcceptHomeaseCounter = { submittedOffer?.let { onAcceptHomeaseCounteroffer(it) } },
+                                            onDeclineHomeaseCounter = { submittedOffer?.let { onDeclineHomeaseCounteroffer(it) } },
                                             onCounter = {
                                                 counterTargetJob = job
                                                 val curPrice = submittedOffer?.let {
@@ -1538,6 +1549,8 @@ fun SimplifiedJobPingCard(
     onAccept: () -> Unit,
     onReject: () -> Unit,
     onWithdrawOffer: () -> Unit = {},
+    onAcceptHomeaseCounter: () -> Unit = {},
+    onDeclineHomeaseCounter: () -> Unit = {},
     onCounter: () -> Unit
 ) {
     val distanceLabel = remember(providerLat, providerLng, job.lat, job.lng, job.distanceKm, job.proximitySource) {
@@ -1722,6 +1735,111 @@ fun SimplifiedJobPingCard(
 
             // Primary Evergreen Action Button
             val isFastest = job.dispatchMode.equals("fastest_available", ignoreCase = true)
+            val hasHomeaseCounter = submittedOffer != null &&
+                submittedOffer.negotiationState == "homease_counter_sent" &&
+                (submittedOffer.homeaseCounterPriceRs ?: 0) > 0
+
+            if (hasHomeaseCounter && submittedOffer != null) {
+                val counterRs = submittedOffer.homeaseCounterPriceRs ?: job.budgetRs
+                val originalAsk = if (submittedOffer.counterPriceRs > 0) submittedOffer.counterPriceRs else submittedOffer.offerPriceRs
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ConciergePineSoft,
+                    border = androidx.compose.foundation.BorderStroke(1.25.dp, ConciergePine),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("homease_counteroffer_card_${job.id}")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (language == AppLanguage.URDU) "ہوم ایز خودکار کاؤنٹر آفر" else "HOMEASE COUNTEROFFER",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = ConciergePine,
+                                letterSpacing = 0.5.sp
+                            )
+                            Text(
+                                text = "Rs $counterRs",
+                                fontFamily = HomEaseDisplayFont,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ConciergePine
+                            )
+                        }
+                        Text(
+                            text = if (language == AppLanguage.URDU) {
+                                "کسٹمر کے Rs $counterRs بجٹ پر فوری کنفرمیشن دستیاب ہے (آپ کی پیشکش: Rs $originalAsk)"
+                            } else {
+                                "HomEase countered your Rs $originalAsk quote with Rs $counterRs. Accept now for instant confirmation."
+                            },
+                            fontSize = 12.5.sp,
+                            color = ConciergeInk,
+                            lineHeight = 18.sp
+                        )
+                        Button(
+                            onClick = {
+                                hapticCard.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onAcceptHomeaseCounter()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("accept_homease_counter_btn_${job.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ConciergePine, contentColor = Color.White)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (language == AppLanguage.URDU) "قبول کریں · Rs $counterRs" else "Accept Counteroffer · Rs $counterRs",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onCounter,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .testTag("revise_homease_counter_btn_${job.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = ConciergePeachSoft, contentColor = ConciergePeachText)
+                            ) {
+                                Text(
+                                    text = if (language == AppLanguage.URDU) "ترمیم کریں" else "Revise Offer",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onDeclineHomeaseCounter,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .testTag("decline_homease_counter_btn_${job.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MadderClay.copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MadderClay)
+                            ) {
+                                Text(
+                                    text = if (language == AppLanguage.URDU) "مسترد کریں" else "Decline",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
             if (submittedOffer != null) {
                 val offeredAmount = if (submittedOffer.counterPriceRs > 0) submittedOffer.counterPriceRs else submittedOffer.offerPriceRs
                 Surface(
@@ -1849,6 +1967,7 @@ fun SimplifiedJobPingCard(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
             }
         }
     }
